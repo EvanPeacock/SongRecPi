@@ -48,6 +48,7 @@ import time
 import signal
 import socket
 import ipaddress
+import re
 import logging
 import datetime
 import threading
@@ -279,14 +280,14 @@ def apple_id(track: Dict[str, Any], hub: Dict[str, Any]) -> str:
     return ""
 
 
+JOECOLOR_RE = re.compile(r"([bpstq]):([0-9a-fA-F]{6})")
+
+
 def parse_joecolor(value: Any) -> Dict[str, str]:
-    """Apple Music's palette for the cover, 'b:0b0a0a;p:f0d3a1;s:d7b28b;t:..;q:..' ->
-    {"b": "#0b0a0a", "p": "#f0d3a1", ...}: b background, p/s/t/q text colors."""
-    out: Dict[str, str] = {}
-    for part in str(value or "").split(";"):
-        k, _, v = part.partition(":")
-        if k in ("b", "p", "s", "t", "q") and normalize_hex(v):
-            out[k] = normalize_hex(v)
+    """Apple Music's palette for the cover -> {"b": "#013569", "p": "#d7e0dd", ...}: b is the
+    background, p/s/t/q text colors. Shazam sends it run together, 'b:013569p:d7e0dds:c3d6df...'
+    (separators, if any, are ignored)."""
+    out = {k: "#" + v.lower() for k, v in JOECOLOR_RE.findall(str(value or ""))}
     return out if "b" in out else {}
 
 
@@ -345,7 +346,7 @@ def handle_line(raw_line: str):
 
 
 HISTORY_FIELDS = ("title", "artist", "album", "album_art", "shazam", "genre", "key", "label", "year",
-                  "isrc", "explicit", "artist_art", "preview", "apple", "adamid")
+                  "isrc", "explicit", "artist_art", "preview", "apple", "adamid", "joecolor")
 
 
 def history_entry(t: Dict[str, Any], now: int) -> Dict[str, Any]:

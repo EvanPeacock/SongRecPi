@@ -62,7 +62,7 @@ class RichFieldsTests(Base):
     LINE = json.dumps({"matches": [{"id": "x", "offset": 61.2, "timeskew": 0.0, "frequencyskew": 0.0}],
                        "track": {"key": "77", "title": "T", "subtitle": "A", "isrc": "USX1",
                                  "images": {"coverart": "https://a/c.jpg", "background": "https://a/b.jpg",
-                                            "joecolor": "b:0b0a0a;p:F0D3A1;s:d7b28b;t:zz;q:b18f70"},
+                                            "joecolor": "b:0b0a0ap:F0D3A1s:d7b28bt:zzq:b18f70"},
                                  "hub": {"explicit": True,
                                          "actions": [{"type": "applemusicplay", "id": "123"},
                                                      {"type": "uri", "uri": "https://audio-ssl.itunes.apple.com/p.m4a"}],
@@ -85,10 +85,18 @@ class RichFieldsTests(Base):
         self.assertEqual(t["offset"], 61.2)
         self.assertEqual(t["lyrics"], ["one", "two"])
 
+    def test_joecolor_real_format(self):
+        # As Shazam really sends it (no separators), and the ';' form too.
+        self.assertEqual(app.parse_joecolor("b:013569p:d7e0dds:c3d6dft:acbec6q:9cb6c8"),
+                         {"b": "#013569", "p": "#d7e0dd", "s": "#c3d6df", "t": "#acbec6", "q": "#9cb6c8"})
+        self.assertEqual(app.parse_joecolor("b:013569;p:d7e0dd")["p"], "#d7e0dd")
+        self.assertEqual(app.parse_joecolor("p:d7e0dd"), {})   # no background: unusable
+        self.assertEqual(app.parse_joecolor(None), {})
+
     def test_history_entry_skips_lyrics_text(self):
         e = app.history_entry(app.parse_track(self.LINE), 5)
         self.assertIs(e["lyrics"], True)
-        self.assertNotIn("joecolor", e)
+        self.assertEqual(e["joecolor"]["b"], "#0b0a0a")   # kept: Recently Heard and comparisons
         self.assertEqual(e["time"], 5)
 
     def test_links_by_service(self):
