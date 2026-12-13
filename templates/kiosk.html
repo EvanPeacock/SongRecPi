@@ -129,21 +129,22 @@ body.view-quiet #idle {
     font-size:0.8rem;
     color:rgba(255,255,255,0.3);
 }
-/* With history, the idle screens show the last few songs and "Listening..." sits at the bottom */
-body.has-recent.view-listening #idle {
+/* With history the idle screens show "Recently Heard" songs (layout picked on the settings
+   page: rows, single or columns) and "Listening..." moves to the bottom edge. */
+body.has-recent #idle {
     align-items:flex-end;
-    padding-bottom:8px;
-    font-size:0.85rem;
+    padding:0 14px 8px;
+    font-size:0.9rem;
 }
+body.has-recent.layout-rows #idle { justify-content:flex-end; }
 #recent {
     position:fixed;
-    left:0; right:0; top:0;
-    bottom:30px;
+    inset:0 0 30px 0;
     display:flex;
     flex-direction:column;
-    align-items:center;
     justify-content:center;
-    gap:3vh;
+    align-items:center;
+    gap:10px;
     color:#fff;
     opacity:0;
     visibility:hidden;
@@ -151,38 +152,50 @@ body.has-recent.view-listening #idle {
     transition:opacity 1.5s ease;
 }
 body.has-recent.view-listening #recent, body.has-recent.view-quiet #recent { opacity:1; visibility:visible; }
-#recent h2 {
-    margin:0;
+#recentPage { transition:opacity 0.5s ease; display:flex; flex-direction:column; align-items:center; gap:10px; width:100%; }
+#recentPage.fading { opacity:0; }
+.rh-label {
     font-size:0.8rem;
-    font-weight:600;
     letter-spacing:0.12em;
     text-transform:uppercase;
-    color:rgba(255,255,255,0.45);
-}
-#recentRow {
+    color:rgba(255,255,255,0.5);
     display:flex;
-    justify-content:center;
-    gap:4vw;
-    width:100%;
-    box-sizing:border-box;
-    padding:0 4vw;
+    align-items:center;
+    gap:8px;
+    white-space:nowrap;
 }
-.recent-item {
-    flex:0 1 min(28vw, 46vh);
-    min-width:0;
-    display:flex;
-    flex-direction:column;
-    align-items:stretch;
-    text-align:center;
-}
-.recent-item .art {
-    width:100%;
-    aspect-ratio:1 / 1;
-    background:#222 center/cover no-repeat;
-    border-radius:8px;
-    margin-bottom:6px;
-}
-.recent-item .t, .recent-item .al, .recent-item .ar {
+.rh-dots { display:inline-flex; gap:6px; }
+.rh-dots i { width:7px; height:7px; border-radius:50%; background:#444; }
+.rh-dots i.on { background:#bbb; }
+.rh-art { background:#222 center/cover no-repeat; flex-shrink:0; }
+.rh-t, .rh-a, .rh-al { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rh-a  { color:rgba(255,255,255,0.85); }
+.rh-al { color:rgba(255,255,255,0.55); }
+/* A: rows, with the label as a footer on the left ("Listening..." on the right) */
+.rows { align-self:stretch; display:flex; flex-direction:column; gap:10px; padding:0 14px; }
+.rows .r { display:flex; gap:14px; align-items:center; min-width:0; }
+.rows .rh-art { width:82px; height:82px; border-radius:8px; }
+.rows .m { min-width:0; }
+.rows .rh-t  { font-size:1.4rem; font-weight:600; }
+.rows .rh-a  { font-size:1.05rem; margin-top:3px; }
+.rows .rh-al { font-size:0.9rem; margin-top:2px; }
+#recentFoot { position:fixed; left:14px; bottom:8px; line-height:1.4; }
+body:not(.layout-rows) #recentFoot { display:none; }
+/* B: one song at a time, at the song screen's sizes */
+.single { display:flex; gap:18px; align-items:center; padding:0 18px; max-width:100%; box-sizing:border-box; }
+.single .rh-art { width:170px; height:170px; border-radius:12px; }
+.single .m { min-width:0; }
+.single .rh-t { font-size:2rem; font-weight:600; line-height:1.18; white-space:normal;
+                display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; word-break:break-word; }
+.single .rh-a  { font-size:1.05rem; margin-top:8px; }
+.single .rh-al { font-size:0.95rem; margin-top:4px; }
+/* C: two columns */
+.columns { display:flex; gap:20px; padding:0 16px; max-width:100%; box-sizing:border-box; }
+.columns .c { width:210px; min-width:0; text-align:center; }
+.columns .rh-art { width:150px; height:150px; margin:0 auto 8px; border-radius:10px; }
+.columns .rh-t  { font-size:1.3rem; font-weight:600; }
+.columns .rh-a  { font-size:1.05rem; margin-top:3px; }
+.columns .rh-al { font-size:0.9rem; margin-top:2px; }
     white-space:nowrap;
     overflow:hidden;
     text-overflow:ellipsis;
@@ -322,8 +335,8 @@ html, body, body * {
       </div>
   </div>
   <div id="recent">
-      <h2>Recently Heard</h2>
-      <div id="recentRow"></div>
+      <div id="recentPage"></div>
+      <div id="recentFoot" class="rh-label"></div>
   </div>
   <div id="idle">Listening&hellip;</div>
   <div id="muted">
@@ -376,7 +389,11 @@ let qrOpen = false;
 let lastTap = 0;
 let expectMuted = null;
 let hasRecent = false;
-let lastRecentKey = null;
+let recentRev = null;
+let recent = {layout: 'rows', range: 'latest', per_page: 3, items: []};
+let recentPage = 0;
+let recentTimer = 0;
+const PAGE_SECS = 10;          // each page of Recently Heard stays this long
 
 async function fetchTrack() {
     const ctrl = new AbortController();
@@ -395,14 +412,14 @@ async function fetchTrack() {
 function applyView() {
     if (view !== 'muted') qrOpen = false;
     document.body.className = 'view-' + view + (qrOpen ? ' qr-open' : '') +
-        (hasRecent ? ' has-recent' : '');
+        (hasRecent ? ' has-recent' : '') + ' layout-' + recent.layout;
     document.getElementById('idle').textContent =
         view === 'checking' ? 'Connecting to Wi-Fi…' : 'Listening…';
 }
 
 function render(data) {
     const settling = Date.now() - lastTap < TAP_SETTLE && data.muted !== expectMuted;
-    renderRecent(data.recent || []);
+    if (data.idle && data.idle.rev !== recentRev) loadRecent(data.idle.rev);
     if (!settling) view = data.view || 'listening';
     applyView();
     if (view === 'setup') renderSetup(data.setup);
@@ -441,30 +458,123 @@ function renderTrack(data) {
     lastId = newId;
 }
 
-function renderRecent(items) {
-    const key = JSON.stringify(items);
-    if (key === lastRecentKey) return;
-    lastRecentKey = key;
-    hasRecent = items.length > 0;
-    const row = document.getElementById('recentRow');
-    row.textContent = '';
-    for (const item of items) {
-        const col = document.createElement('div');
-        col.className = 'recent-item';
-        const art = document.createElement('div');
-        art.className = 'art';
-        if (item.album_art) {
-            art.style.backgroundImage = 'url("' + item.album_art.replace(/["\\\n]/g, '\\$&') + '")';
+// ----- Recently Heard (idle screen) -----
+const RANGE_LABELS = {latest: '', hour: 'Past hour', day: 'Past day', week: 'Past week',
+                      month: 'Past month', all: 'All time'};
+
+async function loadRecent(rev) {
+    try {
+        const res = await fetch('/api/recent', {cache: 'no-store'});
+        if (!res.ok) return;
+        const next = await res.json();
+        const sameLayout = next.layout === recent.layout && next.range === recent.range;
+        recent = next;
+        recentRev = rev;
+        hasRecent = recent.items.length > 0;
+        if (!sameLayout) recentPage = 0;
+        recentPage = Math.min(recentPage, pageCount() - 1);
+        applyView();
+        drawRecent(false);
+        clearInterval(recentTimer);
+        recentTimer = pageCount() > 1 ? setInterval(nextRecentPage, PAGE_SECS * 1000) : 0;
+    } catch (e) {
+        console.warn('recent failed:', e);
+    }
+}
+
+function pageCount() {
+    return Math.max(1, Math.ceil(recent.items.length / recent.per_page));
+}
+
+function nextRecentPage() {
+    if (view !== 'listening' && view !== 'quiet') return;   // not on screen
+    recentPage = (recentPage + 1) % pageCount();
+    drawRecent(true);
+}
+
+function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+}
+
+function artEl(item) {
+    const a = el('div', 'rh-art');
+    if (item.album_art) a.style.backgroundImage = 'url("' + item.album_art.replace(/["\\\n]/g, '\\$&') + '")';
+    return a;
+}
+
+function metaEls(item, parent) {
+    parent.appendChild(el('div', 'rh-t', item.title || ''));
+    parent.appendChild(el('div', 'rh-a', item.artist || ''));
+    parent.appendChild(el('div', 'rh-al', item.album || '\u00a0'));   // keeps rows aligned
+    return parent;
+}
+
+function labelEl() {
+    // "RECENTLY HEARD · PAST DAY ●○○" (dots for a few pages, "2/17" for many)
+    const label = el('div', 'rh-label');
+    const range = RANGE_LABELS[recent.range];
+    label.appendChild(el('span', '', 'Recently Heard' + (range ? ' · ' + range : '')));
+    const pages = pageCount();
+    if (pages > 6) {
+        label.appendChild(el('span', '', (recentPage + 1) + '/' + pages));
+    } else if (pages > 1) {
+        const dots = el('span', 'rh-dots');
+        for (let i = 0; i < pages; i++) dots.appendChild(el('i', i === recentPage ? 'on' : ''));
+        label.appendChild(dots);
+    }
+    return label;
+}
+
+function drawRecent(fade) {
+    const page = document.getElementById('recentPage');
+    const draw = () => {
+        const items = recent.items.slice(recentPage * recent.per_page, (recentPage + 1) * recent.per_page);
+        page.textContent = '';
+        const foot = document.getElementById('recentFoot');
+        foot.textContent = '';
+        if (recent.layout === 'rows') {
+            const rows = el('div', 'rows');
+            for (const item of items) {
+                const r = el('div', 'r');
+                r.appendChild(artEl(item));
+                r.appendChild(metaEls(item, el('div', 'm')));
+                rows.appendChild(r);
+            }
+            page.appendChild(rows);
+            foot.append(...labelEl().childNodes);
+        } else if (recent.layout === 'single') {
+            page.appendChild(labelEl());
+            const row = el('div', 'single');
+            if (items[0]) {
+                row.appendChild(artEl(items[0]));
+                row.appendChild(metaEls(items[0], el('div', 'm')));
+            }
+            page.appendChild(row);
+        } else {
+            page.appendChild(labelEl());
+            const cols = el('div', 'columns');
+            for (const item of items) {
+                const c = el('div', 'c');
+                c.appendChild(artEl(item));
+                cols.appendChild(metaEls(item, c));
+            }
+            page.appendChild(cols);
         }
-        col.appendChild(art);
-        for (const [cls, text] of [['t', item.title], ['al', item.album], ['ar', item.artist]]) {
-            const line = document.createElement('div');
-            line.className = cls;
-            line.textContent = text || '';
-            if (!text && cls === 'al') line.innerHTML = '&nbsp;';   // keep the columns aligned
-            col.appendChild(line);
-        }
-        row.appendChild(col);
+        preloadNextPage();
+        page.classList.remove('fading');
+    };
+    if (!fade) return draw();
+    page.classList.add('fading');
+    setTimeout(draw, 500);
+}
+
+function preloadNextPage() {
+    const start = ((recentPage + 1) % pageCount()) * recent.per_page;
+    for (const item of recent.items.slice(start, start + recent.per_page)) {
+        if (item.album_art) new Image().src = item.album_art;
     }
 }
 

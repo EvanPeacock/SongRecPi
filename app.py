@@ -7,7 +7,8 @@ Features:
   the backoff resets after a run that lasted more than a minute).
 - Mute: stops songrec entirely (the mic is not read) until unmuted. Toggled by tapping
   the screen or from the settings page; remembered across restarts.
-- Recently Heard row (last 3 songs) on the idle screen; recognition history with streaming links, kept in ~/.local/state/songrecpi.
+- Recently Heard on the idle screen (rows / single / columns, latest or a time range,
+  cycling); recognition history with streaming links, kept in ~/.local/state/songrecpi.
 - Fast shutdown: tracks subprocess; terminates on SIGINT/SIGTERM and exits.
 - /kiosk: the on-screen UI (Chromium kiosk):
     * Centered translucent panel that grows with content but keeps >=5px margin to edges.
@@ -19,7 +20,7 @@ Features:
     * Muted: black screen with a small hint, and a gear that shows the settings page QR
       and Check for Updates (pulls from GitHub and reinstalls; the Pi's own screen only).
     * WiFi setup view (two QR codes + status) while the setup hotspot is running.
-- /: settings page for phones/browsers on the home network (mute, history, WiFi).
+- /: settings page for phones/browsers on the home network (mute, history, display, WiFi).
   While the setup hotspot is up it is the WiFi setup (captive) portal instead.
 Environment Variables:
     SONGREC_PATH              (default: ~/.cargo/bin/songrec)
@@ -64,7 +65,11 @@ QUIET_AFTER = int(os.environ.get("QUIET_AFTER", "300"))
 DATA_DIR = os.environ.get("DATA_DIR", os.path.expanduser("~/.local/state/songrecpi"))
 PORTAL_URL = "http://10.42.0.1/"
 HISTORY_MAX = 200
-RECENT_COUNT = 3                  # shown on the idle screen
+# Idle screen ("Recently Heard"): layout -> songs per page, and how far back to cycle.
+IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2}
+IDLE_RANGES = {"latest": 0, "hour": 3600, "day": 86400, "week": 7 * 86400,
+               "month": 30 * 86400, "all": -1}
+LATEST_COUNT = 3
 HISTORY_REPEAT_SECS = 30 * 60   # same song again within this window isn't logged twice
 
 BACKOFF_MIN = 3
@@ -98,6 +103,7 @@ wake_event = threading.Event()   # set to wake the worker (unmute / shutdown)
 proc_ref: Optional[subprocess.Popen] = None   # reference to songrec subprocess
 history: List[Dict[str, Any]] = []
 muted = False
+display = {"layout": "rows", "range": "latest"}   # idle screen settings (settings page)
 listen_started = time.time()     # when listening (re)started: app start or unmute
 
 
@@ -122,7 +128,13 @@ def _save_json(name: str, data):
 
 def load_persisted_state():
     global muted, history
-    muted = bool(_load_json("state.json", {}).get("muted"))
+    state = _load_json("state.json", {})
+    state = state if isinstance(state, dict) else {}
+    muted = bool(state.get("muted"))
+    if state.get("layout") in IDLE_LAYOUTS:
+        display["layout"] = state["layout"]
+    if state.get("range") in IDLE_RANGES:
+        display["range"] = state["range"]
     loaded = _load_json("history.json", [])
     history = loaded[-HISTORY_MAX:] if isinstance(loaded, list) else []
 
@@ -272,12 +284,46 @@ def songrec_worker():
     log.info("songrec_worker exiting.")
 
 
+def save_state():
+    _save_json("state.json", dict(display, muted=muted))
+
+
+def set_display(layout: str, range_: str) -> bool:
+    if layout not in IDLE_LAYOUTS or range_ not in IDLE_RANGES:
+        return False
+    display.update(layout=layout, range=range_)
+    save_state()
+    log.info("Idle screen: %s, %s", layout, range_)
+    return True
+
+
+def recent_items(now: float) -> List[Dict[str, Any]]:
+    """Songs for the idle screen, newest first, each song once (its latest play)."""
+    secs = IDLE_RANGES[display["range"]]
+    # "latest": one screenful (3 rows, 2 columns), or 3 songs taking turns in the single layout
+    latest = 2 if display["layout"] == "columns" else LATEST_COUNT
+    limit = latest if secs == 0 else HISTORY_MAX
+    with track_lock:
+        items, seen = [], set()
+        for h in reversed(history):
+            if secs > 0 and now - h.get("time", 0) > secs:
+                break
+            key = (h.get("title"), h.get("artist"))
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append({k: h.get(k, "") for k in ("title", "artist", "album", "album_art", "time")})
+            if len(items) >= limit:
+                break
+    return items
+
+
 def set_muted(value: bool):
     global muted, listen_started
     if value == muted:
         return
     muted = value
-    _save_json("state.json", {"muted": muted})
+    save_state()
     log.info("Mic %s", "muted" if muted else "unmuted")
     if muted:
         terminate_songrec()
@@ -464,11 +510,26 @@ def current():
     data["muted"] = muted
     data["setup"] = wifi.read_state()
     with track_lock:
-        data["recent"] = [
-            {k: h.get(k, "") for k in ("title", "artist", "album", "album_art")}
-            for h in reversed(history[-RECENT_COUNT:])
-        ]
+        last = history[-1]["time"] if history else 0
+        count = len(history)
+    # The kiosk refetches /api/recent when this changes (time ranges slide every minute).
+    data["idle"] = {"layout": display["layout"], "range": display["range"],
+                    "rev": "%s|%s|%d|%d|%d" % (display["layout"], display["range"], count, last,
+                                               int(now // 60))}
     return jsonify(data)
+
+
+@app.route("/api/recent")
+def api_recent():
+    return jsonify({"layout": display["layout"], "range": display["range"],
+                    "per_page": IDLE_LAYOUTS[display["layout"]], "items": recent_items(time.time())})
+
+
+@app.route("/settings/display", methods=["POST"])
+def settings_display():
+    ok = set_display(request.form.get("layout", ""), request.form.get("range", ""))
+    flash("Display settings saved." if ok else "Unknown display setting.", "ok" if ok else "error")
+    return redirect(url_for("index") + "#display", code=303)
 
 
 @app.route("/api/mute", methods=["POST"])
@@ -523,7 +584,7 @@ def index():
     return render_template(
         "settings.html",
         track=track, view=kiosk_view(time.time()), muted=muted, history=history_items(),
-        saved=wifi.saved_networks(), visible=wifi.visible_networks(),
+        saved=wifi.saved_networks(), visible=wifi.visible_networks(), display=display,
         urls=settings_urls(),
     )
 
