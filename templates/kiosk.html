@@ -83,6 +83,10 @@ body {
     line-height:1.18;
 }
 .track-title.clamp1 { -webkit-line-clamp:1; }
+/* "Parentheses in titles" (Display tab): the trailing "(feat. ...)" on a line of its own,
+   in title style or smaller, like a subtitle. Sized in em, so it works in every layout. */
+.paren-newline, .paren-subtitle { display:block; overflow:hidden; text-overflow:ellipsis; }
+.paren-subtitle { font-size:0.6em; font-weight:400; line-height:1.3; margin-top:0.2em; opacity:0.8; }
 .track-title.clamp2 { -webkit-line-clamp:2; }
 .track-title.clamp3 { -webkit-line-clamp:3; }
 .track-title.clamp4 { -webkit-line-clamp:4; }
@@ -235,7 +239,7 @@ body:not(.layout-rows) #recentFoot { display:none; }
 .cf-label { position:fixed; top:8px; left:14px; line-height:1.4; }
 /* Pinned below the top row instead of centered, so the covers keep clear of it. */
 body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding-top:42px; }
-.cf-stage { position:relative; width:100%; height:192px; perspective:520px; }
+.cf-stage { position:relative; width:100%; height:182px; perspective:520px; }
 .cf-cover {
     position:absolute; left:50%; top:0; width:176px; height:176px; margin-left:-88px;
     border-radius:4px; background:#222 center/cover no-repeat;
@@ -515,8 +519,39 @@ function applyFont(stack) {
     if (recent.items && recent.items.length) drawRecent(false);
 }
 
+// "Stylo (feat. Mos Def)" -> ["Stylo", "feat. Mos Def"]. Only brackets at the end come off
+// (several are joined: "Dreams (Live) [2004 Remaster]" -> "Live · 2004 Remaster"); a title
+// that starts with one, "(I Can't Get No) Satisfaction", keeps it.
+const TRAILING_PAREN = /\s*[(\[]([^()\[\]]+)[)\]]\s*$/;
+function splitTitle(title) {
+    let main = title || '', extras = [], m;
+    while ((m = main.match(TRAILING_PAREN)) && m.index > 0) {
+        extras.unshift(m[1].trim());
+        main = main.slice(0, m.index);
+    }
+    return [main, extras.join(' · ')];
+}
+
+let titleMode = 'inline';
+function setTitle(elem, title) {
+    elem.textContent = '';
+    const [main, extra] = titleMode === 'inline' ? [title, ''] : splitTitle(title);
+    elem.appendChild(document.createTextNode(main));
+    if (extra) {
+        const sub = document.createElement('span');
+        sub.className = 'paren-' + titleMode;
+        sub.textContent = extra;
+        elem.appendChild(sub);
+    }
+    return elem;
+}
+
 function render(data) {
     applyFont(data.font);
+    if (data.titles && data.titles !== titleMode) {
+        titleMode = data.titles;
+        if (recent.items && recent.items.length) drawRecent(false);
+    }
     const settling = Date.now() - lastTap < TAP_SETTLE && data.muted !== expectMuted;
     if (data.idle) {
         labelStyle = data.idle.label || 'center';
@@ -587,7 +622,8 @@ function renderTrack(data) {
     const title = data.title || '-';
     const artist = data.artist || '-';
     const art = data.album_art || '';
-    const newId = title + '|' + artist + '|' + art + '|' + data.colors + '|' + JSON.stringify(data.joecolor || {});
+    const newId = title + '|' + artist + '|' + art + '|' + data.colors + '|' + JSON.stringify(data.joecolor || {}) +
+                  '|' + titleMode;
     renderProgress(data, title + '|' + artist);
     if (newId === lastId) return;
 
@@ -596,7 +632,7 @@ function renderTrack(data) {
     void panel.offsetWidth;
     panel.classList.add('flash');
 
-    document.getElementById('trackTitle').textContent = title;
+    setTitle(document.getElementById('trackTitle'), title);
     document.getElementById('trackArtist').textContent = artist;
 
     const artDiv = document.getElementById('albumArt');
@@ -659,7 +695,7 @@ function artEl(item) {
 }
 
 function metaEls(item, parent) {
-    parent.appendChild(el('div', 'rh-t', item.title || ''));
+    parent.appendChild(setTitle(el('div', 'rh-t'), item.title || ''));
     parent.appendChild(el('div', 'rh-a', item.artist || ''));
     parent.appendChild(el('div', 'rh-al', item.album || '\u00a0'));   // keeps rows aligned
     return parent;
@@ -767,7 +803,7 @@ function setFlowInfo() {
     if (!info || !recent.items.length) return;
     const item = recent.items[flowFront % recent.items.length];
     info.textContent = '';
-    info.appendChild(el('div', 'rh-t', item.title || ''));
+    info.appendChild(setTitle(el('div', 'rh-t'), item.title || ''));
     info.appendChild(el('div', 'rh-a', item.artist || ''));
 }
 

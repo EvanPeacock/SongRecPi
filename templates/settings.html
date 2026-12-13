@@ -85,6 +85,9 @@
         .lyrics { margin-top: 8px; padding: 10px; background: #181818; border-radius: 8px; font-size: 14px; line-height: 1.5; color: #ccc; max-height: 320px; overflow-y: auto; }
         .lyrics-foot { margin-top: 10px; font-size: 11px; color: #777; }
         .art.round { border-radius: 50%; }
+        .title-preview { display: block; margin-top: 6px; padding-left: 10px; border-left: 2px solid #444; }
+        .title-preview b { font-size: 15px; color: #eee; }
+        .title-preview small { display: block; font-size: 12px; color: #aaa; }
         .fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
         .font-choice { margin: 4px 0; padding: 10px; }
         .font-choice b { font-size: 18px; }
@@ -202,6 +205,18 @@
                 </label>
                 {% endfor %}
             </div>
+            <h3>Parentheses in titles</h3>
+            <p>For a song like “Stylo (feat. Mos Def and Bobby Womack)”.</p>
+            {% for value, name, preview in [
+                ("inline", "Inline", "<b>Stylo (feat. Mos Def and Bobby Womack)</b>"),
+                ("newline", "New line", "<b>Stylo<br>feat. Mos Def and Bobby Womack</b>"),
+                ("subtitle", "Subtitle", "<b>Stylo</b><small>feat. Mos Def and Bobby Womack</small>"),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="titles" value="{{ value }}" {% if display.titles == value %}checked{% endif %}>
+                <span><b>{{ name }}</b><span class="title-preview">{{ preview|safe }}</span></span>
+            </label>
+            {% endfor %}
             <h3>Progress bar</h3>
             <label class="choice">
                 <input type="checkbox" name="progress" {% if display.progress %}checked{% endif %}>

@@ -34,7 +34,7 @@ class Base(unittest.TestCase):
         app.blocked[:] = []
         app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
-        app.display.update(layout="rows", range="latest", label="center", confirm=False, font="classic",
+        app.display.update(layout="rows", range="latest", label="center", confirm=False, font="classic", titles="inline",
                            progress=True, colors="art")
         app.muted = False
 
@@ -129,6 +129,8 @@ class DisplaySettingsTests(Base):
             self.assertTrue(app.set_display(font="serif", progress=False))
             self.assertEqual((app.display["font"], app.display["progress"]), ("serif", False))
             self.assertFalse(app.set_display(font="comic-sans"))
+            self.assertTrue(app.set_display(titles="subtitle"))
+            self.assertFalse(app.set_display(titles="sideways"))
             self.assertFalse(app.set_display(layout="rows", bogus=1))
             self.assertEqual(app.display["font"], "serif")
 

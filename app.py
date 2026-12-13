@@ -86,6 +86,9 @@ IDLE_LABELS = ("center", "bottom")   # "Listening..." when Recently Heard is off
 IDLE_RANGES = {"latest": 0, "hour": 3600, "day": 86400, "week": 7 * 86400,
                "month": 30 * 86400, "all": -1}
 LATEST_COUNT = 3
+# A title's trailing "(feat. ...)" / "[Remastered]" on the Pi's screen: as is, on its own
+# line without the brackets, or on its own line in smaller, subtitle-style text.
+TITLE_MODES = ("inline", "newline", "subtitle")
 COLOR_SOURCES = ("art", "shazam")   # song screen colors: from the cover, or Apple's palette
 # Fonts for the Pi's screen: all already on Raspberry Pi OS (desktop), so nothing to download.
 # The rest of each stack is for a phone previewing them on the settings page.
@@ -140,7 +143,8 @@ proc_ref: Optional[subprocess.Popen] = None   # reference to songrec subprocess
 history: List[Dict[str, Any]] = []
 muted = False
 display = {"layout": "rows", "range": "latest", "label": "center",   # idle screen (settings page)
-           "confirm": False, "colors": "art", "font": "classic", "progress": True}
+           "confirm": False, "colors": "art", "font": "classic", "progress": True,
+           "titles": "inline"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam"}   # settings page look, streaming links
 blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
 pending_token = 0                   # confirm mode: bumped by every match
@@ -180,6 +184,8 @@ def load_persisted_state():
     display["confirm"] = bool(state.get("confirm"))
     if state.get("colors") in COLOR_SOURCES:
         display["colors"] = state["colors"]
+    if state.get("titles") in TITLE_MODES:
+        display["titles"] = state["titles"]
     if state.get("font") in FONTS:
         display["font"] = state["font"]
     if isinstance(state.get("progress"), bool):
@@ -582,7 +588,7 @@ def unblock_song(index: int) -> bool:
 
 
 DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
-                   "colors": COLOR_SOURCES, "font": FONTS}
+                   "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES}
 
 
 def set_display(**changes) -> bool:
@@ -883,6 +889,7 @@ def current():
     data["online"] = wifi.online()
     data["colors"] = display["colors"]
     data["font"] = FONTS[display["font"]][1]
+    data["titles"] = display["titles"]
     with track_lock:
         matched_at, dur = current_track["matched_at"], current_track["duration"]
         pos = current_track["offset"] + (now - matched_at)
@@ -910,7 +917,7 @@ def settings_display():
     f = request.form
     ok = set_display(layout=f.get("layout", display["layout"]), range=f.get("range", display["range"]),
                      label=f.get("label", display["label"]), colors=f.get("colors", display["colors"]),
-                     font=f.get("font", display["font"]),
+                     font=f.get("font", display["font"]), titles=f.get("titles", display["titles"]),
                      confirm=f.get("confirm") == "on", progress=f.get("progress") == "on")
     flash("Display settings saved." if ok else "Unknown display setting.", "ok" if ok else "error")
     return redirect(url_for("index") + "#display", code=303)
