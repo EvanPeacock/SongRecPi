@@ -16,7 +16,8 @@ Features:
     * Flash animation on track change.
     * "Listening..." after IDLE_TIMEOUT without a new recognition; after QUIET_AFTER more,
       a small still "Listening..." at the bottom.
-    * Muted: black screen with a small hint, and a gear that shows the settings page QR.
+    * Muted: black screen with a small hint, and a gear that shows the settings page QR
+      and Check for Updates (pulls from GitHub and reinstalls; the Pi's own screen only).
     * WiFi setup view (two QR codes + status) while the setup hotspot is running.
 - /: settings page for phones/browsers on the home network (mute, history, WiFi).
   While the setup hotspot is up it is the WiFi setup (captive) portal instead.
@@ -30,6 +31,7 @@ Environment Variables:
     SONGRECPI_CONF            (default: /etc/songrecpi.conf)
     SETUP_STATE_FILE          (default: /run/songrecpi/setup.json)
     DATA_DIR                  (default: ~/.local/state/songrecpi)
+    SONGRECPI_REPO            (the git clone for Check for Updates; set by songrec.service)
 """
 
 import io
@@ -357,6 +359,69 @@ def qr_svg(payload: str) -> Optional[bytes]:
     return buf.getvalue()
 
 # --------------------------------------------------------------------------------------
+# Updates (Check for Updates on the Pi's screen)
+# --------------------------------------------------------------------------------------
+# Checking runs git as the app's user (no password); installing starts
+# songrecpi-update.service, which the app's user may start via sudo without a password
+# and which runs scripts/self-update.sh as root.
+REPO_DIR = os.environ.get("SONGRECPI_REPO") or os.path.dirname(os.path.abspath(__file__))
+UPDATE_FILE = os.path.join(os.path.dirname(wifi.STATE_FILE), "update.json")
+
+
+def _git(*args, timeout=30) -> subprocess.CompletedProcess:
+    cmd = ["git", "-C", REPO_DIR] + list(args)
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return subprocess.CompletedProcess(cmd, 1, "", str(e))
+
+
+def update_check() -> Dict[str, Any]:
+    """{"current", "behind", "latest": {"commit", "date", "subject"}, "dirty"} or {"error"}."""
+    if not os.path.isdir(os.path.join(REPO_DIR, ".git")):
+        return {"error": "This copy wasn't installed from git, so it can't update itself."}
+    if _git("fetch", "--quiet", "origin", timeout=60).returncode:
+        return {"error": "Couldn't reach GitHub to check for updates."}
+    behind = _git("rev-list", "--count", "HEAD..@{u}")
+    if behind.returncode:
+        return {"error": "This copy isn't following a branch on GitHub."}
+    latest = (_git("log", "-1", "--format=%h%x09%cs%x09%s", "@{u}").stdout.strip().split("\t")
+              + ["", "", ""])[:3]
+    return {
+        "current": _git("rev-parse", "--short", "HEAD").stdout.strip(),
+        "behind": int(behind.stdout.strip() or 0),
+        "latest": {"commit": latest[0], "date": latest[1], "subject": latest[2]},
+        "dirty": bool(_git("status", "--porcelain", "--untracked-files=no").stdout.strip()),
+    }
+
+
+def update_status() -> Optional[Dict[str, Any]]:
+    """The last update's progress from self-update.sh: {"state", "message", "time"}."""
+    state = _load_path_json(UPDATE_FILE)
+    return state if isinstance(state, dict) else None
+
+
+def update_start() -> Optional[str]:
+    """Start installing the latest version. Returns an error message, or None."""
+    cmd = wifi.SUDO + ["systemctl", "start", "--no-block", "songrecpi-update.service"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return "Couldn't start the update (%s)." % e
+    if proc.returncode:
+        return ("Couldn't start the update. Run update.sh on the Pi once to allow it. (%s)"
+                % (proc.stderr.strip() or proc.returncode))
+    return None
+
+
+def _load_path_json(path: str) -> Any:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+# --------------------------------------------------------------------------------------
 # Flask App
 # --------------------------------------------------------------------------------------
 app = Flask(__name__)
@@ -482,6 +547,30 @@ def wifi_forget():
     error = wifi.forget_network(request.form.get("uuid", ""))
     flash(error or "Network forgotten.", "error" if error else "ok")
     return redirect(url_for("index") + "#wifi", code=303)
+
+def from_this_pi() -> bool:
+    return request.remote_addr in ("127.0.0.1", "::1")
+
+
+@app.route("/api/update")
+def api_update():
+    """Update progress, and with ?check=1 whether GitHub has a newer version (screen only)."""
+    if not from_this_pi():
+        abort(403)
+    out = {"status": update_status()}
+    if request.args.get("check") == "1":
+        out["check"] = update_check()
+    return jsonify(out)
+
+
+@app.route("/api/update/install", methods=["POST"])
+def api_update_install():
+    # Only the Pi's own screen, and only JSON (a plain cross-site form can't send it).
+    if not from_this_pi() or not request.is_json:
+        abort(403)
+    error = update_start()
+    return jsonify({"error": error}) if error else jsonify({"ok": True})
+
 
 # ----- WiFi setup portal (only while the setup hotspot is up) --------------------------
 OTHER = "__other__"

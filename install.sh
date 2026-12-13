@@ -11,7 +11,8 @@
 #   --desktop / --lite   Kiosk mode; auto-detected (desktop if the Pi boots to a
 #                        graphical session, otherwise Lite).
 #   --songrec            Rebuild songrec even if a binary already exists.
-#   --update             Deploy only (used by update.sh): copy files, render units,
+#   --update             Deploy only (used by update.sh and Check for Updates on the
+#                        screen, via scripts/self-update.sh): copy files, render units,
 #                        migrate an old install, restart the app and kiosk. Skips
 #                        the LCD overlay and boot-behaviour changes.
 #
@@ -31,24 +32,39 @@ for arg in "$@"; do
         --lite)    MODE=lite ;;
         --update)  UPDATE=1 ;;
         --songrec) BUILD_SONGREC=1 ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
 
+AS_ROOT=0
 if [ "$(id -u)" -eq 0 ]; then
-    echo "Run this as your normal user (e.g. pi), not with sudo; it uses sudo itself." >&2
-    exit 1
+    # The one exception: Check for Updates on the Pi's screen, through
+    # songrecpi-update.service (scripts/self-update.sh), which runs as root and
+    # names the app's user.
+    if [ -n "${SONGRECPI_USER:-}" ] && [ "$UPDATE" = 1 ]; then
+        AS_ROOT=1
+        RUN_USER=$SONGRECPI_USER
+    else
+        echo "Run this as your normal user (e.g. pi), not with sudo; it uses sudo itself." >&2
+        exit 1
+    fi
+else
+    RUN_USER=$(id -un)
 fi
-RUN_USER=$(id -un)
 RUN_HOME=$(getent passwd "$RUN_USER" | cut -d: -f6)
 RUN_UID=$(id -u "$RUN_USER")
+RUN_GROUP=$(id -gn "$RUN_USER")
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 run() {
     if [ "$DRY_RUN" = 1 ]; then echo "  + $*"; else "$@"; fi
 }
 as_root() { run sudo "$@"; }
+# as_user: run a command as the app's user (files in their home stay theirs).
+as_user() {
+    if [ "$AS_ROOT" = 1 ]; then run runuser -u "$RUN_USER" -- "$@"; else run "$@"; fi
+}
 # put_file DEST MODE OWNER: write stdin to DEST (only if the content changed).
 # Returns 0 if the file was (or would be) changed, 1 if it was already up to date.
 put_file() {
@@ -63,6 +79,8 @@ put_file() {
         echo "  + write $dest ($mode $owner)"
     elif [ "$owner" = root ]; then
         sudo install -D -m "$mode" -o root -g root "$tmp" "$dest"
+    elif [ "$AS_ROOT" = 1 ]; then
+        install -D -m "$mode" -o "$owner" -g "$(id -gn "$owner")" "$tmp" "$dest"
     else
         install -D -m "$mode" "$tmp" "$dest"
     fi
@@ -173,7 +191,7 @@ fi
 
 # ── 4. App files ──────────────────────────────────────────────────────────────
 step 4/9 "App files → $APP_DIR"
-for f in app.py wifi.py scripts/wifi-portal-start.sh scripts/kiosk.sh scripts/kiosk-x.sh; do
+for f in app.py wifi.py scripts/wifi-portal-start.sh scripts/kiosk.sh scripts/kiosk-x.sh scripts/self-update.sh; do
     put_file "$APP_DIR/$(basename "$f")" 755 root < "$REPO_DIR/$f" && echo "  updated $(basename "$f")" || true
 done
 for src in "$REPO_DIR"/templates/*.html; do
@@ -193,10 +211,11 @@ fi
 step 5/9 "Systemd services"
 render() {
     sed -e "s|@USER@|$RUN_USER|g" -e "s|@HOME@|$RUN_HOME|g" \
-        -e "s|@APP_DIR@|$APP_DIR|g" -e "s|@SONGREC_PATH@|$SONGREC_PATH|g" "$1"
+        -e "s|@APP_DIR@|$APP_DIR|g" -e "s|@SONGREC_PATH@|$SONGREC_PATH|g" \
+        -e "s|@REPO_DIR@|$REPO_DIR|g" "$1"
 }
 UNITS_CHANGED=0
-for u in songrec wifi-portal; do
+for u in songrec wifi-portal songrecpi-update; do
     if render "$REPO_DIR/services/$u.service" | put_file "/etc/systemd/system/$u.service" 644 root; then
         echo "  updated $u.service"; UNITS_CHANGED=1
     fi
@@ -211,13 +230,14 @@ if echo "d /run/songrecpi 0755 $RUN_USER $RUN_USER -" | put_file /etc/tmpfiles.d
     as_root systemd-tmpfiles --create /etc/tmpfiles.d/songrecpi.conf
 fi
 
-# The app changes WiFi settings (setup page, settings page) via `sudo -n nmcli`.
+# The app changes WiFi settings (setup page, settings page) via `sudo -n nmcli`, and
+# Check for Updates on the Pi's screen starts songrecpi-update.service.
 SUDOERS_TMP=$(mktemp)
-echo "$RUN_USER ALL=(root) NOPASSWD: $(command -v nmcli || echo /usr/bin/nmcli)" > "$SUDOERS_TMP"
+echo "$RUN_USER ALL=(root) NOPASSWD: $(command -v nmcli || echo /usr/bin/nmcli), $(command -v systemctl) start --no-block songrecpi-update.service" > "$SUDOERS_TMP"
 if ! sudo visudo -cqf "$SUDOERS_TMP"; then
     echo "Generated sudoers rule is invalid; not installing it." >&2
 elif put_file /etc/sudoers.d/songrecpi 440 root < "$SUDOERS_TMP"; then
-    echo "  allowed $RUN_USER to run nmcli via sudo (/etc/sudoers.d/songrecpi)"
+    echo "  allowed $RUN_USER to run nmcli and start updates via sudo (/etc/sudoers.d/songrecpi)"
 fi
 rm -f "$SUDOERS_TMP"
 
@@ -253,13 +273,13 @@ EOF
 
 # ── 8. Migrate an older install ───────────────────────────────────────────────
 step 8/9 "Migrating old install (if any)"
-if crontab -l 2>/dev/null | grep -q 'wifi-networks.txt'; then
+if crontab -u "$RUN_USER" -l 2>/dev/null | grep -q 'wifi-networks.txt'; then
     if [ "$DRY_RUN" = 1 ]; then echo "  + remove old cleanup line from user crontab"
-    else crontab -l | grep -v 'wifi-networks.txt' | crontab -; fi
+    else crontab -u "$RUN_USER" -l | grep -v 'wifi-networks.txt' | crontab -u "$RUN_USER" -; fi
     echo "  removed old weekly line from the user crontab"
 fi
 if [ -f "$RUN_HOME/app.py" ] && [ ! -L "$RUN_HOME/app.py" ]; then
-    run mv "$RUN_HOME/app.py" "$RUN_HOME/app.py.old"
+    as_user mv "$RUN_HOME/app.py" "$RUN_HOME/app.py.old"
     echo "  moved ~/app.py to ~/app.py.old (now runs from $APP_DIR)"
 fi
 for old in /usr/local/bin/wifi-portal.py /usr/local/bin/wifi-portal-start.sh; do
@@ -278,7 +298,7 @@ for f in "$AUTOSTART"/*.desktop; do
     [ -f "$f" ] || continue
     [ "$(basename "$f")" = songrecpi-kiosk.desktop ] && continue
     if grep -qE '(localhost|127\.0\.0\.1):5000|^Exec=unclutter' "$f"; then
-        run mv "$f" "$f.old"
+        as_user mv "$f" "$f.old"
         echo "  retired $(basename "$f")"
     fi
 done
@@ -286,7 +306,7 @@ done
 strip_profile_block() {
     [ -f "$PROFILE" ] && grep -qF "$MARK_BEGIN" "$PROFILE" || return 0
     if [ "$DRY_RUN" = 1 ]; then echo "  + remove kiosk block from $PROFILE"; return 0; fi
-    sed -i "/$MARK_BEGIN/,/$MARK_END/d" "$PROFILE"
+    as_user sed -i "/$MARK_BEGIN/,/$MARK_END/d" "$PROFILE"
 }
 
 if [ "$MODE" = desktop ]; then
@@ -301,7 +321,7 @@ Terminal=false
 X-GNOME-Autostart-enabled=true
 EOF
 else
-    [ -f "$AUTOSTART/songrecpi-kiosk.desktop" ] && run rm -f "$AUTOSTART/songrecpi-kiosk.desktop"
+    [ -f "$AUTOSTART/songrecpi-kiosk.desktop" ] && as_user rm -f "$AUTOSTART/songrecpi-kiosk.desktop"
     # Xorg configs for an fbtft SPI panel; kiosk-x.sh picks the right one at boot.
     for n in 0 1 2; do
         put_file "/etc/X11/songrecpi-fb$n.conf" 644 root <<EOF || true
@@ -317,8 +337,8 @@ EOF
         if [ "$DRY_RUN" = 1 ]; then echo "  + add kiosk block to $PROFILE"
         else
             # A new ~/.bash_profile stops bash reading ~/.profile, so source it.
-            [ -f "$PROFILE" ] || echo '[ -f ~/.profile ] && . ~/.profile' > "$PROFILE"
-            cat >> "$PROFILE" <<EOF
+            [ -f "$PROFILE" ] || echo '[ -f ~/.profile ] && . ~/.profile' | as_user tee "$PROFILE" >/dev/null
+            as_user tee -a "$PROFILE" >/dev/null <<EOF
 $MARK_BEGIN
 if [ -z "\${DISPLAY:-}" ] && [ "\$(tty)" = /dev/tty1 ]; then
     exec $APP_DIR/kiosk-x.sh
@@ -358,6 +378,15 @@ if [ "$UPDATE" = 1 ]; then
         run pkill -u "$RUN_USER" -f '^[^ ]*chromium[^ ]* .*--app=http://(localhost|127\.0\.0\.1)[:/]' || true
         [ "$DRY_RUN" = 0 ] && sleep 2
         if [ "$DRY_RUN" = 1 ]; then echo "  + ${KIOSK_ENV[*]} setsid $APP_DIR/kiosk.sh &"
+        elif [ "$AS_ROOT" = 1 ]; then
+            # From the update service: a transient unit of its own, so the kiosk isn't
+            # stopped along with the service when the update finishes.
+            SR_ENV=(HOME="$RUN_HOME" XDG_RUNTIME_DIR="/run/user/$RUN_UID"
+                    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$RUN_UID/bus" "${KIOSK_ENV[@]}")
+            SR_ARGS=()
+            for e in "${SR_ENV[@]}"; do SR_ARGS+=("--setenv=$e"); done
+            systemd-run --quiet --collect --uid="$RUN_USER" --gid="$RUN_GROUP" \
+                "${SR_ARGS[@]}" "$APP_DIR/kiosk.sh"
         else env "${KIOSK_ENV[@]}" setsid "$APP_DIR/kiosk.sh" </dev/null >/dev/null 2>&1 & fi
         echo "  kiosk relaunched"
     else

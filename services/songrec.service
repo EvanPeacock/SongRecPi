@@ -1,4 +1,4 @@
-# Rendered by install.sh: @USER@, @HOME@, @APP_DIR@ and @SONGREC_PATH@ are replaced.
+# Rendered by install.sh: @USER@, @HOME@, @APP_DIR@, @SONGREC_PATH@ and @REPO_DIR@ are replaced.
 [Unit]
 Description=SongRecPi song recognition, kiosk screen and settings page
 After=network-online.target sound.target
@@ -14,6 +14,8 @@ WorkingDirectory=@HOME@
 ExecStart=/usr/bin/python3 @APP_DIR@/app.py
 Environment=PYTHONUNBUFFERED=1
 Environment=SONGREC_PATH=@SONGREC_PATH@
+# The git clone, for Check for Updates on the screen.
+Environment=SONGRECPI_REPO=@REPO_DIR@
 # Optional overrides (HOST, PORT, IDLE_TIMEOUT, ...) go in this file.
 EnvironmentFile=-/etc/default/songrecpi
 # Python handles SIGINT cleanly and stops songrec; KillMode signals the whole cgroup.

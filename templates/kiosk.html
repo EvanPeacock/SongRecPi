@@ -228,26 +228,52 @@ body.view-muted:not(.qr-open) #muted { display:block; }
     color:#5a5a5a;
 }
 #gear svg { width:22px; height:22px; }
+/* Gear screen: settings QR on the left, Check for Updates on the right */
 body.view-muted.qr-open #settingsQr {
     position:fixed;
     inset:0;
     display:flex;
-    flex-direction:column;
     align-items:center;
-    justify-content:center;
-    gap:2vh;
+    justify-content:space-evenly;
+    padding-bottom:4vh;
+    box-sizing:border-box;
     color:#ddd;
     text-align:center;
 }
+#settingsQr .col {
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:1.5vh;
+    width:42vw;
+}
 #settingsQr img {
-    width:min(45vw, 58vh);
-    height:min(45vw, 58vh);
+    width:min(38vw, 58vh);
+    height:min(38vw, 58vh);
     background:#fff;
     border-radius:8px;
     image-rendering:pixelated;
 }
 #settingsQr .cap { font-size:0.95rem; font-weight:600; }
 #settingsQr .sub { font-size:0.75rem; color:#888; }
+#settingsQr .close-hint { position:fixed; left:0; right:0; bottom:8px; font-size:0.7rem; color:#666; }
+/* The whole right column absorbs taps (they don't close the screen); the button is big
+   because resistive touch panels are imprecise. */
+#updateBox { align-self:stretch; justify-content:center; }
+#updateBtn {
+    width:100%;
+    min-height:64px;
+    padding:10px;
+    border:1px solid #444;
+    border-radius:10px;
+    background:#1c1c1c;
+    color:#eee;
+    font:600 1rem Arial,sans-serif;
+}
+#updateBtn.ready   { background:#1f3d22; border-color:#3c7a43; }
+#updateBtn.confirm { background:#5a4513; border-color:#a07d22; }
+#updateBtn:disabled { color:#777; }
+#updateMsg { font-size:0.75rem; line-height:1.3; color:#aaa; min-height:3.9em; }
 
 /* WiFi setup view, sized for a 480x320 panel */
 #setup {
@@ -310,10 +336,16 @@ html, body, body * {
       </div>
   </div>
   <div id="settingsQr">
-      <img id="settingsQrImg" alt="">
-      <div class="cap">Scan for settings</div>
-      <div class="sub" id="settingsUrl"></div>
-      <div class="sub">Tap to close</div>
+      <div class="col">
+          <img id="settingsQrImg" alt="">
+          <div class="cap">Scan for settings</div>
+          <div class="sub" id="settingsUrl"></div>
+      </div>
+      <div class="col" id="updateBox">
+          <button id="updateBtn" type="button">Check for Updates</button>
+          <div id="updateMsg"></div>
+      </div>
+      <div class="close-hint">Tap the left side to close</div>
   </div>
   <div id="setup">
       <h1>Wi-Fi setup</h1>
@@ -374,6 +406,7 @@ function render(data) {
     if (!settling) view = data.view || 'listening';
     applyView();
     if (view === 'setup') renderSetup(data.setup);
+    if (!updateResultShown && view !== 'loading') showUpdateResult();
     renderTrack(data);
 }
 
@@ -455,7 +488,11 @@ function renderSetup(setup) {
 // a QR code for the settings page instead; tapping again closes it.
 document.addEventListener('click', (e) => {
     if (view === 'setup' || view === 'checking' || view === 'loading') return;
-    if (qrOpen) { qrOpen = false; applyView(); return; }
+    if (qrOpen) {
+        if (e.target.closest('#updateBtn')) updateTap();
+        else if (!e.target.closest('#updateBox')) { qrOpen = false; applyView(); }
+        return;
+    }
     if (view === 'muted' && e.target.closest('#gear')) { openSettingsQr(); return; }
     if (Date.now() - lastTap < 800) return;   // swallow double taps
     lastTap = Date.now();
@@ -469,8 +506,107 @@ document.addEventListener('click', (e) => {
     }).catch((err) => console.warn('mute request failed:', err));
 });
 
+// Check for Updates: the app asks GitHub whether there's a newer version (git fetch). If
+// there is, the button becomes Install Update (tap twice); the update runs as a system
+// service (self-update.sh) and the screen restarts on the new version.
+let updateReady = false, updateConfirm = 0, updatePoll = 0;
+const updateBtn = document.getElementById('updateBtn');
+const updateMsg = (text) => { document.getElementById('updateMsg').textContent = text || ''; };
+
+async function getUpdate(check) {
+    const res = await fetch('/api/update' + (check ? '?check=1' : ''), {cache: 'no-store'});
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+}
+
+function setUpdateButton(text, cls, disabled) {
+    updateBtn.textContent = text;
+    updateBtn.className = cls || '';
+    updateBtn.disabled = !!disabled;
+}
+
+function resetUpdateButton() {
+    setUpdateButton(updateReady ? 'Install Update' : 'Check for Updates', updateReady ? 'ready' : '');
+}
+
+async function updateTap() {
+    if (updateBtn.disabled) return;
+    if (updateReady) {
+        if (!updateConfirm) {   // it restarts the screen: a second tap confirms
+            setUpdateButton('Tap again to install', 'confirm');
+            updateConfirm = setTimeout(() => { updateConfirm = 0; resetUpdateButton(); }, 4000);
+            return;
+        }
+        clearTimeout(updateConfirm);
+        updateConfirm = 0;
+        setUpdateButton('Installing…', '', true);
+        try {
+            const res = await fetch('/api/update/install', {
+                method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+            const out = await res.json();
+            if (out.error) throw new Error(out.error);
+            updateMsg('Starting the update… the screen restarts when it’s done.');
+            watchUpdate();
+        } catch (err) {
+            updateMsg(err.message || 'Couldn’t start the update.');
+            resetUpdateButton();
+        }
+        return;
+    }
+    setUpdateButton('Checking…', '', true);
+    updateMsg('');
+    try {
+        const c = (await getUpdate(true)).check || {};
+        if (c.error) {
+            updateMsg(c.error);
+        } else if (c.behind > 0) {
+            updateReady = true;
+            updateMsg(c.behind + (c.behind === 1 ? ' new change: ' : ' new changes, latest: ') +
+                      c.latest.subject + (c.dirty ? ' (this copy has local edits, which may block it)' : ''));
+        } else {
+            updateMsg('Up to date (' + c.current + ').');
+        }
+    } catch (err) {
+        updateMsg('Couldn’t check for updates.');
+    }
+    resetUpdateButton();
+}
+
+function watchUpdate() {
+    clearInterval(updatePoll);
+    updatePoll = setInterval(async () => {
+        try {
+            const st = (await getUpdate(false)).status;
+            if (!st) return;
+            updateMsg(st.message);
+            if (st.state === 'failed') {
+                clearInterval(updatePoll);
+                updatePoll = 0;
+                updateReady = false;
+                resetUpdateButton();
+            }
+        } catch (e) { /* the app restarts during the install */ }
+    }, 2000);
+}
+
+// After the screen restarts on a new version, show how the update went once.
+let updateResultShown = false;
+async function showUpdateResult() {
+    updateResultShown = true;
+    try {
+        const st = (await getUpdate(false)).status;
+        if (!st || st.state === 'updating' || Date.now() / 1000 - st.time > 300) return;
+        if (localStorage.getItem('updateShown') === String(st.time)) return;
+        localStorage.setItem('updateShown', String(st.time));
+        if (view !== 'muted') return;
+        await openSettingsQr();
+        updateMsg(st.message);
+    } catch (e) { /* not on the Pi's own screen */ }
+}
+
 async function openSettingsQr() {
     qrOpen = true;
+    if (!updatePoll && !updateConfirm) { updateReady = false; resetUpdateButton(); updateMsg(''); }
     document.getElementById('settingsQrImg').src = '/qr/settings.svg?ts=' + Date.now();
     applyView();
     try {

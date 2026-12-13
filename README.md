@@ -19,7 +19,7 @@ A Raspberry Pi kiosk that continuously listens to ambient audio and displays the
 ## Mute and settings
 
 - **Tap the screen** to mute: songrec stops completely (the microphone isn't read) and the screen goes black, with a small "Tap the screen to wake and unmute" hint. Tap again to unmute. Mute is remembered across reboots.
-- While muted, the **gear** at the top right shows a QR code for the settings page. Tap again to close it.
+- While muted, the **gear** at the top right shows a QR code for the settings page and a **Check for Updates** button (see [Updating](#updating)). Tap the left side to close it.
 - The **settings page** is at `http://<hostname>.local` (e.g. `http://vinyl.local`) from any phone or computer on the same network. It has:
   - mute / unmute;
   - recognition history (last 200 songs) with Spotify, Apple Music, YouTube Music and Shazam links;
@@ -64,7 +64,9 @@ sudo reboot
 
 ## Updating
 
-From the clone on the Pi:
+On the Pi's screen: tap to mute, tap the **gear**, then **Check for Updates**. If GitHub has a newer version the button becomes **Install Update**; tap it twice. The Pi pulls the code and redeploys exactly as `update.sh` does, then the screen restarts on the new version and shows how the update went (the full output is in `/run/songrecpi/update.log`). The button only works on the Pi's own screen, not from the settings page on your phone.
+
+Or from the clone on the Pi:
 
 ```bash
 cd ~/SongRecPi
@@ -97,10 +99,12 @@ songrecpi/
 ├── scripts/
 │   ├── kiosk.sh                  # Waits for the app, then runs Chromium in kiosk mode
 │   ├── kiosk-x.sh                # Lite only: starts a bare X server for kiosk.sh
+│   ├── self-update.sh            # Check for Updates on the screen: git pull + install.sh --update
 │   └── wifi-portal-start.sh      # Boot: waits for a network, else starts the setup hotspot
 └── services/
     ├── songrec.service           # Systemd unit template for the Flask app (port 80)
-    └── wifi-portal.service       # Systemd unit template for the boot-time hotspot check
+    ├── wifi-portal.service       # Systemd unit template for the boot-time hotspot check
+    └── songrecpi-update.service  # Runs self-update.sh as root when the screen asks for an update
 ```
 
 ## Environment Variables

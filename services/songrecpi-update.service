@@ -1,0 +1,15 @@
+# Rendered by install.sh: @USER@, @APP_DIR@ and @REPO_DIR@ are replaced.
+# Check for Updates on the Pi's screen starts this (the app's user may, without a
+# password: see /etc/sudoers.d/songrecpi). It pulls the latest code and redeploys;
+# scripts/self-update.sh has the details.
+[Unit]
+Description=SongRecPi update (started from Check for Updates on the screen)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=SONGRECPI_USER=@USER@
+Environment=SONGRECPI_REPO=@REPO_DIR@
+ExecStart=/bin/bash @APP_DIR@/self-update.sh
+TimeoutStartSec=30min
