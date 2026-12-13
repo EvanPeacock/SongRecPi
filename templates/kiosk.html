@@ -269,7 +269,9 @@ body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding-top
     position:absolute; left:50%; top:0; width:176px; height:176px; margin-left:-88px;
     border-radius:4px; background:#222 center/cover no-repeat;
     -webkit-box-reflect: below 3px linear-gradient(transparent 62%, rgba(255,255,255,0.22));
-    transition: transform 1.1s cubic-bezier(.3,.7,.25,1), opacity 1.1s ease;
+    /* Slow on purpose: the SPI panel shows ~10 frames a second, so a longer glide moves each
+       cover less between frames and looks less jumpy. */
+    transition: transform 1.6s cubic-bezier(.35,.6,.25,1), opacity 1.6s ease;
     will-change: transform;
     backface-visibility:hidden;
 }
@@ -482,7 +484,7 @@ let labelStyle = 'center';     // "Listening..." without Recently Heard: center 
 let recentPage = 0;
 let recentTimer = 0;
 const PAGE_SECS = 10;          // each page of Recently Heard stays this long
-const FLOW_SECS = 4;           // Cover Flow: each cover stays in front this long (the glide included)
+const FLOW_SECS = 8;           // Cover Flow: each cover stays in front this long (the glide included)
 const FLOW_MIN = 9;            // ...and the loop repeats short lists up to this many covers (the wrap stays out of sight)
 
 async function fetchTrack() {
@@ -894,7 +896,7 @@ function advanceFlow() {
     placeFlow(false);
     requestAnimationFrame(() => requestAnimationFrame(() =>
         flowCovers.forEach(c => c.classList.remove('jump'))));
-    setTimeout(() => { setFlowInfo(); info.classList.remove('out'); }, 850);   // ...the new one as they settle
+    setTimeout(() => { setFlowInfo(); info.classList.remove('out'); }, 1300);   // ...the new one as they settle
 }
 
 function preloadNextPage() {
