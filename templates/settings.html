@@ -47,6 +47,7 @@
         details.day .count { color: #777; font-size: 13px; font-weight: normal; }
         .history li:last-child { border-bottom: none; }
         .history .wrong { margin-left: auto; align-self: center; }
+        button.block { background: none; color: rgb(235,87,87); border: 1px solid rgba(235,87,87,0.6); font-weight: 600; font-size: 12px; padding: 4px 10px; }
         button.ghost { background: none; color: #777; border: 1px solid #333; font-weight: normal; font-size: 12px; padding: 4px 8px; white-space: nowrap; }
         .blocked { margin-top: 24px; }
         .blocked summary { color: #999; cursor: pointer; font-size: 14px; }
@@ -334,11 +335,11 @@
             historyLimit = +more.dataset.limit;
             loadHistory(historyLimit, more, 'Loading…');
         });
-        // "Wrong song": confirm first (the title comes from a data attribute, never from code).
+        // "Block": confirm first (the title comes from a data attribute, never from code).
         document.addEventListener('submit', function (e) {
             var f = e.target;
             if (!f.classList.contains('wrong')) return;
-            if (!confirm('Wrong song? “' + f.dataset.title + '” will be removed from history and never shown or saved again. You can unblock it later.')) e.preventDefault();
+            if (!confirm('Block “' + f.dataset.title + '”? It will be removed from history and never shown or saved again. You can unblock it later.')) e.preventDefault();
         });
 
         document.getElementById('serviceForm').addEventListener('change', function () { this.submit(); });

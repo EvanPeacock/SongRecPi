@@ -9,7 +9,7 @@ Features:
   the screen or from the settings page; remembered across restarts.
 - Recently Heard on the idle screen (rows / single / columns, latest or a time range,
   cycling); history with streaming links and genres, kept in ~/.local/state/songrecpi.
-- Wrong matches: "Wrong song" blocks a song for good; A -> B -> A drops B from history;
+- Wrong matches: "Block" in History blocks a song for good; A -> B -> A drops B from history;
   optional "wait to confirm" holds a new song for CONFIRM_SECS.
 - Fast shutdown: tracks subprocess; terminates on SIGINT/SIGTERM and exits.
 - /kiosk: the on-screen UI (Chromium kiosk):
@@ -128,7 +128,7 @@ muted = False
 display = {"layout": "rows", "range": "latest", "label": "center",   # idle screen (settings page)
            "confirm": False, "colors": "art"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam"}   # settings page look, streaming links
-blocked: List[Dict[str, Any]] = []  # "Wrong song" in History: never shown or saved again
+blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
 pending_token = 0                   # confirm mode: bumped by every match
 listen_started = time.time()     # when listening (re)started: app start or unmute
 
@@ -533,7 +533,7 @@ def accent_text(hex_color: str) -> str:
 
 
 def block_song(when: int, title: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """'Wrong song' on a history entry: block it and remove all its plays. Returns it."""
+    """'Block' on a history entry: block it and remove all its plays. Returns it."""
     with track_lock:
         match = next((h for h in reversed(history) if h.get("time") == when and
                       (title is None or h.get("title") == title)), None)

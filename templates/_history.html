@@ -20,7 +20,7 @@
             <form method="POST" action="/history/block" class="wrong" data-title="{{ item.title }}">
                 <input type="hidden" name="time" value="{{ item.time }}">
                 <input type="hidden" name="title" value="{{ item.title }}">
-                <button type="submit" class="small ghost" title="Wrong song: remove and never show again">Wrong song</button>
+                <button type="submit" class="small block" title="Block: remove this song from history and never show it again">Block</button>
             </form>
         </li>
         {% endfor %}

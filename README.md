@@ -25,7 +25,7 @@ A Raspberry Pi kiosk that continuously listens to ambient audio and displays the
 - **No internet** for two minutes (songrec needs it to look songs up): "Listening…" turns into an amber **No Internet**, and the settings screen suggests Wi-Fi Setup.
 - The **settings page** is at `http://<hostname>.local` (e.g. `http://vinyl.local`) from any phone or computer on the same network. It has:
   - mute / unmute;
-  - **History**: everything heard, grouped by day (Today, Yesterday, then dates; tap a day to fold it), with album, year, label, genre, an explicit badge, a 30-second **Preview**, **Lyrics**, and a link to your music service. **Wrong song** on an entry removes all its plays and blocks it: it's never shown or saved again (unblock at the bottom of History);
+  - **History**: everything heard, grouped by day (Today, Yesterday, then dates; tap a day to fold it), with album, year, label, genre, an explicit badge, a 30-second **Preview**, **Lyrics**, and a link to your music service. **Block** on an entry (for wrong matches) removes all its plays and blocks it: it's never shown or saved again (unblock at the bottom of History);
   - **Stats**: plays, songs, artists and days for the past week, month, year or all time; charts of plays per day, time of day and day of the week; top songs and artists with play counts; and genres (recorded for songs heard since this feature arrived);
   - **Display**: the Recently Heard screen (above), and **Wait to confirm new songs**: a new song shows after 20 seconds, and only if nothing else was heard in between, which filters out one-off wrong matches at the cost of a short delay;
   - **Wi-Fi**: saved networks (forget any except the one in use) and adding a network for later;
