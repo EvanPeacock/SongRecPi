@@ -216,6 +216,15 @@ class RecentAndStatsTests(Base):
         app.display.update(layout="off")
         self.assertEqual(app.recent_items(now), [])
 
+    def test_recent_coverflow_counts(self):
+        now = 10_000_000
+        for i in range(60):
+            app.history.append({"title": "S%d" % i, "artist": "X", "time": now - 60 + i})
+        app.display.update(layout="coverflow", range="latest")
+        self.assertEqual(len(app.recent_items(now)), app.COVERFLOW_LATEST)
+        app.display.update(range="all")
+        self.assertEqual(len(app.recent_items(now)), app.COVERFLOW_MAX)
+
     def test_stats(self):
         now = time.time()
         for i in range(5):

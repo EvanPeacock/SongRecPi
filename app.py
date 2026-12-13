@@ -79,7 +79,9 @@ CONFIRM_SECS = 20       # "Wait to confirm new songs": how long a new match must
 BLIP_SECS = 120         # A, B, then A again within this: B is dropped from history
 SONG_END_GRACE = 45     # the screen goes idle this long after a song's known end
 # Idle screen ("Recently Heard"): layout -> songs per page, and how far back to cycle.
-IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "off": 1}
+IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "coverflow": 1, "off": 1}
+COVERFLOW_LATEST = 12   # Cover Flow on "latest": enough covers for a good loop
+COVERFLOW_MAX = 40      # ...and at most this many on longer ranges (the Pi animates them all)
 IDLE_LABELS = ("center", "bottom")   # "Listening..." when Recently Heard is off
 IDLE_RANGES = {"latest": 0, "hour": 3600, "day": 86400, "week": 7 * 86400,
                "month": 30 * 86400, "all": -1}
@@ -603,8 +605,8 @@ def recent_items(now: float) -> List[Dict[str, Any]]:
         return []
     secs = IDLE_RANGES[display["range"]]
     # "latest": one screenful (3 rows, 2 columns), or 3 songs taking turns in the single layout
-    latest = 2 if display["layout"] == "columns" else LATEST_COUNT
-    limit = latest if secs == 0 else HISTORY_MAX
+    latest = {"columns": 2, "coverflow": COVERFLOW_LATEST}.get(display["layout"], LATEST_COUNT)
+    limit = latest if secs == 0 else (COVERFLOW_MAX if display["layout"] == "coverflow" else HISTORY_MAX)
     with track_lock:
         items, seen = [], set()
         for h in reversed(history):
