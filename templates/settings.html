@@ -85,6 +85,9 @@
         .lyrics { margin-top: 8px; padding: 10px; background: #181818; border-radius: 8px; font-size: 14px; line-height: 1.5; color: #ccc; max-height: 320px; overflow-y: auto; }
         .lyrics-foot { margin-top: 10px; font-size: 11px; color: #777; }
         .art.round { border-radius: 50%; }
+        .fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+        .font-choice { margin: 4px 0; padding: 10px; }
+        .font-choice b { font-size: 18px; }
         /* Site */
         .color-row { display: flex; gap: 8px; align-items: center; }
         .color-row input[type=color] { width: 52px; height: 44px; padding: 0; border: none; background: none; flex-shrink: 0; }
@@ -188,6 +191,21 @@
             </select>
             <p>When there are more songs than fit, the screen cycles through them every 10 seconds, newest first.</p>
             </div>
+            <h3>Font</h3>
+            <p>For everything on the Pi's screen. Your phone shows the closest font it has.</p>
+            <div class="fonts">
+                {% for value, (name, stack) in fonts.items() %}
+                <label class="choice font-choice">
+                    <input type="radio" name="font" value="{{ value }}" {% if display.font == value %}checked{% endif %}>
+                    <span style="font-family: {{ stack }}"><b>{{ name }}</b>Dreams · Fleetwood Mac</span>
+                </label>
+                {% endfor %}
+            </div>
+            <h3>Progress bar</h3>
+            <label class="choice">
+                <input type="checkbox" name="progress" {% if display.progress %}checked{% endif %}>
+                <span><b>Show a progress bar</b>Along the bottom of the song screen, when the song's length is known.</span>
+            </label>
             <h3>Song screen colors</h3>
             {% for value, name, desc in [
                 ("art", "From the album art", "The background is mixed from the cover's own colors."),

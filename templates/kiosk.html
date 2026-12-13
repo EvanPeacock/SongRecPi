@@ -19,7 +19,7 @@ html,body {
     width:100vw;
     height:100vh;
     overflow:hidden;
-    font-family:Arial,sans-serif;
+    font-family:var(--font, Arial, sans-serif);   /* the Display tab's font */
     background:linear-gradient(135deg,var(--fallback-bg-1),var(--fallback-bg-2));
     transition:background 0.9s ease;
 }
@@ -292,7 +292,7 @@ body.qr-open #settingsQr {
     border-radius:10px;
     background:#1c1c1c;
     color:#eee;
-    font:600 1rem Arial,sans-serif;
+    font:600 1rem var(--font, Arial, sans-serif);
 }
 #updateBtn.ready   { background:#1f3d22; border-color:#3c7a43; }
 #updateBtn.confirm { background:#5a4513; border-color:#a07d22; }
@@ -308,7 +308,7 @@ body.qr-open #settingsQr {
     border-radius:10px;
     background:#1c1c1c;
     color:#ddd;
-    font:600 0.85rem Arial,sans-serif;
+    font:600 0.85rem var(--font, Arial, sans-serif);
 }
 #deviceBtns button.confirm { background:#5a4513; border-color:#a07d22; color:#fff; }
 #deviceBtns button:disabled { color:#777; }
@@ -320,7 +320,7 @@ body.qr-open #settingsQr {
     border-radius:10px;
     background:#1c1c1c;
     color:#ccc;
-    font:600 0.85rem Arial,sans-serif;
+    font:600 0.85rem var(--font, Arial, sans-serif);
 }
 
 /* WiFi setup view, sized for a 480x320 panel */
@@ -477,7 +477,19 @@ function isOffline() {
            !['setup', 'checking', 'loading'].includes(view);
 }
 
+// The Display tab's font: set it, then refit (text measures differently in each font).
+let fontStack = '';
+function applyFont(stack) {
+    if (!stack || stack === fontStack) return;
+    fontStack = stack;
+    document.documentElement.style.setProperty('--font', stack);
+    const refit = () => { resetLayoutAllowances(); fitPanel(); };
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit); else refit();
+    if (recent.items && recent.items.length) drawRecent(false);
+}
+
 function render(data) {
+    applyFont(data.font);
     const settling = Date.now() - lastTap < TAP_SETTLE && data.muted !== expectMuted;
     if (data.idle) {
         labelStyle = data.idle.label || 'center';

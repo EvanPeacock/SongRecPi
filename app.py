@@ -84,6 +84,17 @@ IDLE_RANGES = {"latest": 0, "hour": 3600, "day": 86400, "week": 7 * 86400,
                "month": 30 * 86400, "all": -1}
 LATEST_COUNT = 3
 COLOR_SOURCES = ("art", "shazam")   # song screen colors: from the cover, or Apple's palette
+# Fonts for the Pi's screen: all already on Raspberry Pi OS (desktop), so nothing to download.
+# The rest of each stack is for a phone previewing them on the settings page.
+FONTS = {
+    "classic":   ("Classic", "Arial, 'Liberation Sans', Helvetica, sans-serif"),
+    "modern":    ("Modern", "Piboto, Roboto, 'Helvetica Neue', 'Segoe UI', sans-serif"),
+    "rounded":   ("Rounded", "Quicksand, 'Arial Rounded MT Bold', ui-rounded, 'Varela Round', sans-serif"),
+    "geometric": ("Geometric", "'URW Gothic', 'URW Gothic L', 'Century Gothic', Futura, 'Avant Garde', sans-serif"),
+    "condensed": ("Condensed", "'Piboto Condensed', 'Nimbus Sans Narrow', 'Arial Narrow', 'Roboto Condensed', sans-serif-condensed, sans-serif"),
+    "serif":     ("Serif", "P052, 'URW Palladio L', Palatino, 'Palatino Linotype', 'Book Antiqua', Georgia, serif"),
+    "mono":      ("Typewriter", "'DejaVu Sans Mono', 'Nimbus Mono PS', Menlo, Consolas, monospace"),
+}
 SERVICES = {"shazam": "Shazam", "spotify": "Spotify", "apple": "Apple Music",
             "youtube": "YouTube Music", "deezer": "Deezer", "all": "All of them"}
 DEFAULT_ACCENT = "#1db954"
@@ -126,7 +137,7 @@ proc_ref: Optional[subprocess.Popen] = None   # reference to songrec subprocess
 history: List[Dict[str, Any]] = []
 muted = False
 display = {"layout": "rows", "range": "latest", "label": "center",   # idle screen (settings page)
-           "confirm": False, "colors": "art"}
+           "confirm": False, "colors": "art", "font": "classic", "progress": True}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam"}   # settings page look, streaming links
 blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
 pending_token = 0                   # confirm mode: bumped by every match
@@ -166,6 +177,10 @@ def load_persisted_state():
     display["confirm"] = bool(state.get("confirm"))
     if state.get("colors") in COLOR_SOURCES:
         display["colors"] = state["colors"]
+    if state.get("font") in FONTS:
+        display["font"] = state["font"]
+    if isinstance(state.get("progress"), bool):
+        display["progress"] = state["progress"]
     if state.get("service") in SERVICES:
         site["service"] = state["service"]
     site["accent"] = normalize_hex(state.get("accent", "")) or DEFAULT_ACCENT
@@ -563,13 +578,21 @@ def unblock_song(index: int) -> bool:
     return True
 
 
-def set_display(layout: str, range_: str, label: str, confirm: bool, colors: str = "art") -> bool:
-    if (layout not in IDLE_LAYOUTS or range_ not in IDLE_RANGES or label not in IDLE_LABELS
-            or colors not in COLOR_SOURCES):
-        return False
-    display.update(layout=layout, range=range_, label=label, confirm=bool(confirm), colors=colors)
+DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
+                   "colors": COLOR_SOURCES, "font": FONTS}
+
+
+def set_display(**changes) -> bool:
+    """Change some display settings (the Display tab): choices are checked against
+    DISPLAY_CHOICES, the yes/no ones (confirm, progress) made bool. Nothing changes on a bad value."""
+    for k, v in changes.items():
+        if k in DISPLAY_CHOICES and v not in DISPLAY_CHOICES[k]:
+            return False
+        if k not in DISPLAY_CHOICES and k not in ("confirm", "progress"):
+            return False
+    display.update({k: (bool(v) if k in ("confirm", "progress") else v) for k, v in changes.items()})
     save_state()
-    log.info("Idle screen: %s, %s, label %s; confirm new songs: %s", layout, range_, label, confirm)
+    log.info("Display settings: %s", ", ".join("%s=%s" % kv for kv in sorted(display.items())))
     return True
 
 
@@ -856,12 +879,13 @@ def current():
     data["setup"] = wifi.read_state()
     data["online"] = wifi.online()
     data["colors"] = display["colors"]
+    data["font"] = FONTS[display["font"]][1]
     with track_lock:
         matched_at, dur = current_track["matched_at"], current_track["duration"]
         pos = current_track["offset"] + (now - matched_at)
     # The kiosk's progress bar: where in the song we are now, and how long it is.
     data["progress"] = ({"pos": round(max(0.0, min(pos, dur)), 1), "duration": round(dur, 1)}
-                        if dur and matched_at else None)
+                        if dur and matched_at and display["progress"] else None)
     with track_lock:
         last = history[-1]["time"] if history else 0
         count = len(history)
@@ -880,9 +904,11 @@ def api_recent():
 
 @app.route("/settings/display", methods=["POST"])
 def settings_display():
-    ok = set_display(request.form.get("layout", ""), request.form.get("range", ""),
-                     request.form.get("label", display["label"]), request.form.get("confirm") == "on",
-                     request.form.get("colors", display["colors"]))
+    f = request.form
+    ok = set_display(layout=f.get("layout", display["layout"]), range=f.get("range", display["range"]),
+                     label=f.get("label", display["label"]), colors=f.get("colors", display["colors"]),
+                     font=f.get("font", display["font"]),
+                     confirm=f.get("confirm") == "on", progress=f.get("progress") == "on")
     flash("Display settings saved." if ok else "Unknown display setting.", "ok" if ok else "error")
     return redirect(url_for("index") + "#display", code=303)
 
@@ -1216,7 +1242,7 @@ def logout():
 @app.context_processor
 def site_vars():
     return {"accent": site["accent"], "accent_text": accent_text(site["accent"]),
-            "services": SERVICES, "service": site["service"],
+            "services": SERVICES, "service": site["service"], "fonts": FONTS,
             "login_on": bool(auth), "logged_in_as": session.get("user") if auth else None}
 
 

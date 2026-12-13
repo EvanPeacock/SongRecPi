@@ -34,7 +34,8 @@ class Base(unittest.TestCase):
         app.blocked[:] = []
         app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
-        app.display.update(layout="rows", range="latest", label="center", confirm=False)
+        app.display.update(layout="rows", range="latest", label="center", confirm=False, font="classic",
+                           progress=True, colors="art")
         app.muted = False
 
 
@@ -112,6 +113,25 @@ class RichFieldsTests(Base):
         self.assertEqual(app.kiosk_view(now), "listening")
         app.current_track["duration"] = 0                          # unknown length: IDLE_TIMEOUT
         self.assertEqual(app.kiosk_view(now), "song")
+
+
+class DisplaySettingsTests(Base):
+    def test_set_display_validates(self):
+        with mock.patch.object(app, "save_state"):
+            self.assertTrue(app.set_display(font="serif", progress=False))
+            self.assertEqual((app.display["font"], app.display["progress"]), ("serif", False))
+            self.assertFalse(app.set_display(font="comic-sans"))
+            self.assertFalse(app.set_display(layout="rows", bogus=1))
+            self.assertEqual(app.display["font"], "serif")
+
+    def test_progress_off_hides_bar(self):
+        c = app.app.test_client()
+        app.current_track.update(matched_at=time.time(), duration=200.0, offset=10.0)
+        app.display["progress"] = True
+        self.assertIsNotNone(c.get("/current").get_json()["progress"])
+        app.display["progress"] = False
+        self.assertIsNone(c.get("/current").get_json()["progress"])
+        app.display["progress"] = True
 
 
 class HistoryTests(Base):
