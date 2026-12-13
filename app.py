@@ -296,7 +296,7 @@ def handle_line(raw_line: str):
         # over and over.
         line = raw_line.strip()
         if line and (line != _songrec_said["line"] or time.time() - _songrec_said["t"] > 600):
-            log.warning("songrec: %s", line[:300])
+            log.info("songrec: %s", line[:300])
             _songrec_said.update(line=line, t=time.time())
         return
     t = parse_track(raw_line)
