@@ -271,7 +271,9 @@ body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding-top
     -webkit-box-reflect: below 3px linear-gradient(transparent 62%, rgba(255,255,255,0.22));
     /* Slow on purpose: the SPI panel shows ~10 frames a second, so a longer glide moves each
        cover less between frames and looks less jumpy. */
-    transition: transform 1.6s cubic-bezier(.35,.6,.25,1), opacity 1.6s ease;
+    /* z-index changes halfway through the glide, not at the start: the cover coming to the
+       front stays behind the old one until that one has turned out of the way. */
+    transition: transform 1.6s cubic-bezier(.35,.6,.25,1), opacity 1.6s ease, z-index 0.8s steps(1, end);
     will-change: transform;
     backface-visibility:hidden;
 }
