@@ -7,7 +7,7 @@ Features:
   the backoff resets after a run that lasted more than a minute).
 - Mute: stops songrec entirely (the mic is not read) until unmuted. Toggled by tapping
   the screen or from the settings page; remembered across restarts.
-- Recognition history with streaming links, kept in ~/.local/state/songrecpi.
+- Recently Heard row (last 3 songs) on the idle screen; recognition history with streaming links, kept in ~/.local/state/songrecpi.
 - Fast shutdown: tracks subprocess; terminates on SIGINT/SIGTERM and exits.
 - /kiosk: the on-screen UI (Chromium kiosk):
     * Centered translucent panel that grows with content but keeps >=5px margin to edges.
@@ -62,6 +62,7 @@ QUIET_AFTER = int(os.environ.get("QUIET_AFTER", "300"))
 DATA_DIR = os.environ.get("DATA_DIR", os.path.expanduser("~/.local/state/songrecpi"))
 PORTAL_URL = "http://10.42.0.1/"
 HISTORY_MAX = 200
+RECENT_COUNT = 3                  # shown on the idle screen
 HISTORY_REPEAT_SECS = 30 * 60   # same song again within this window isn't logged twice
 
 BACKOFF_MIN = 3
@@ -144,6 +145,7 @@ def handle_line(raw_line: str):
     if not album_art.startswith("https://"):
         album_art = ""   # it ends up inside CSS url(); only accept plain https links
     shazam_url = track.get("url") or ""
+    album = track_album(track)
     now = int(time.time())
 
     with track_lock:
@@ -163,8 +165,8 @@ def handle_line(raw_line: str):
         repeat = bool(last and last["title"] == title and last["artist"] == artist and
                       now - last["time"] < HISTORY_REPEAT_SECS)
         if changed and not repeat:
-            history.append({"title": title, "artist": artist, "album_art": album_art,
-                            "shazam": shazam_url, "time": now})
+            history.append({"title": title, "artist": artist, "album": album,
+                            "album_art": album_art, "shazam": shazam_url, "time": now})
             del history[:-HISTORY_MAX]
             snapshot = list(history)
 
@@ -172,6 +174,17 @@ def handle_line(raw_line: str):
         log.info("Track: %s - %s", artist, title)
         if not repeat:
             _save_json("history.json", snapshot)
+
+
+def track_album(track: Dict[str, Any]) -> str:
+    """Shazam puts the album in the SONG section's metadata: [{"title": "Album", "text": ...}]."""
+    for section in track.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        for meta in section.get("metadata") or []:
+            if isinstance(meta, dict) and meta.get("title") == "Album":
+                return str(meta.get("text") or "")
+    return ""
 
 
 def terminate_songrec():
@@ -385,6 +398,11 @@ def current():
     data["view"] = kiosk_view(now)
     data["muted"] = muted
     data["setup"] = wifi.read_state()
+    with track_lock:
+        data["recent"] = [
+            {k: h.get(k, "") for k in ("title", "artist", "album", "album_art")}
+            for h in reversed(history[-RECENT_COUNT:])
+        ]
     return jsonify(data)
 
 

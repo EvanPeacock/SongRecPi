@@ -14,7 +14,7 @@ A Raspberry Pi kiosk that continuously listens to ambient audio and displays the
 - A Flask app (`songrec.service`, running as your user) reads the JSON stream and serves the kiosk screen at `http://127.0.0.1/kiosk` and a settings page on your network
 - Chromium launches in kiosk mode pointing at the kiosk screen (`/opt/songrecpi/kiosk.sh`)
 - Album art is fetched from Shazam's CDN and the background gradient adapts to the dominant color of the art
-- After 10 minutes without a new recognition the screen goes black with a "Listening…" label; 5 minutes later the label moves to the bottom and stops pulsing
+- After 10 minutes without a new recognition the screen goes black and shows a "Recently Heard" row (album art, title, album and artist of the last 3 songs) with a pulsing "Listening…" at the bottom; 5 minutes later the label stops pulsing
 
 ## Mute and settings
 
@@ -114,7 +114,7 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 | `PORT` | `80` | Flask port (the setup portal needs 80) |
 | `POLL_INTERVAL` | `1.0` | How often the UI polls for track updates (seconds) |
 | `IDLE_TIMEOUT` | `600` | Seconds without a new recognition before the "Listening…" view; `0` disables |
-| `QUIET_AFTER` | `300` | Seconds of "Listening…" before it moves to the bottom and stops pulsing; `0` disables |
+| `QUIET_AFTER` | `300` | Seconds of "Listening…" before the label dims and stops pulsing; `0` disables |
 | `DATA_DIR` | `~/.local/state/songrecpi` | Where mute state and history are kept |
 
 ## Troubleshooting

@@ -129,6 +129,69 @@ body.view-quiet #idle {
     font-size:0.8rem;
     color:rgba(255,255,255,0.3);
 }
+/* With history, the idle screens show the last few songs and "Listening..." sits at the bottom */
+body.has-recent.view-listening #idle {
+    align-items:flex-end;
+    padding-bottom:8px;
+    font-size:0.85rem;
+}
+#recent {
+    position:fixed;
+    left:0; right:0; top:0;
+    bottom:30px;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:3vh;
+    color:#fff;
+    opacity:0;
+    visibility:hidden;
+    pointer-events:none;
+    transition:opacity 1.5s ease;
+}
+body.has-recent.view-listening #recent, body.has-recent.view-quiet #recent { opacity:1; visibility:visible; }
+#recent h2 {
+    margin:0;
+    font-size:0.8rem;
+    font-weight:600;
+    letter-spacing:0.12em;
+    text-transform:uppercase;
+    color:rgba(255,255,255,0.45);
+}
+#recentRow {
+    display:flex;
+    justify-content:center;
+    gap:4vw;
+    width:100%;
+    box-sizing:border-box;
+    padding:0 4vw;
+}
+.recent-item {
+    flex:0 1 min(28vw, 46vh);
+    min-width:0;
+    display:flex;
+    flex-direction:column;
+    align-items:stretch;
+    text-align:center;
+}
+.recent-item .art {
+    width:100%;
+    aspect-ratio:1 / 1;
+    background:#222 center/cover no-repeat;
+    border-radius:8px;
+    margin-bottom:6px;
+}
+.recent-item .t, .recent-item .al, .recent-item .ar {
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    line-height:1.25;
+}
+.recent-item .t  { font-size:0.85rem; font-weight:600; }
+.recent-item .al { font-size:0.7rem; color:rgba(255,255,255,0.6); }
+.recent-item .ar { font-size:0.7rem; color:rgba(255,255,255,0.8); }
+
 @keyframes breathe {
     0%,100% { color:rgba(255,255,255,0.35); }
     50%     { color:rgba(255,255,255,0.7); }
@@ -232,6 +295,10 @@ html, body, body * {
           <div id="trackArtist" class="track-artist clamp2"></div>
       </div>
   </div>
+  <div id="recent">
+      <h2>Recently Heard</h2>
+      <div id="recentRow"></div>
+  </div>
   <div id="idle">Listening&hellip;</div>
   <div id="muted">
       <div id="gear" aria-label="Settings">
@@ -276,6 +343,8 @@ let view = 'loading';    // blank until the first /current answer
 let qrOpen = false;
 let lastTap = 0;
 let expectMuted = null;
+let hasRecent = false;
+let lastRecentKey = null;
 
 async function fetchTrack() {
     const ctrl = new AbortController();
@@ -293,17 +362,17 @@ async function fetchTrack() {
 
 function applyView() {
     if (view !== 'muted') qrOpen = false;
-    document.body.className = 'view-' + view + (qrOpen ? ' qr-open' : '');
+    document.body.className = 'view-' + view + (qrOpen ? ' qr-open' : '') +
+        (hasRecent ? ' has-recent' : '');
     document.getElementById('idle').textContent =
         view === 'checking' ? 'Connecting to Wi-Fi…' : 'Listening…';
 }
 
 function render(data) {
     const settling = Date.now() - lastTap < TAP_SETTLE && data.muted !== expectMuted;
-    if (!settling) {
-        view = data.view || 'listening';
-        applyView();
-    }
+    renderRecent(data.recent || []);
+    if (!settling) view = data.view || 'listening';
+    applyView();
     if (view === 'setup') renderSetup(data.setup);
     renderTrack(data);
 }
@@ -337,6 +406,33 @@ function renderTrack(data) {
     resetLayoutAllowances();
     fitPanel();
     lastId = newId;
+}
+
+function renderRecent(items) {
+    const key = JSON.stringify(items);
+    if (key === lastRecentKey) return;
+    lastRecentKey = key;
+    hasRecent = items.length > 0;
+    const row = document.getElementById('recentRow');
+    row.textContent = '';
+    for (const item of items) {
+        const col = document.createElement('div');
+        col.className = 'recent-item';
+        const art = document.createElement('div');
+        art.className = 'art';
+        if (item.album_art) {
+            art.style.backgroundImage = 'url("' + item.album_art.replace(/["\\\n]/g, '\\$&') + '")';
+        }
+        col.appendChild(art);
+        for (const [cls, text] of [['t', item.title], ['al', item.album], ['ar', item.artist]]) {
+            const line = document.createElement('div');
+            line.className = cls;
+            line.textContent = text || '';
+            if (!text && cls === 'al') line.innerHTML = '&nbsp;';   // keep the columns aligned
+            col.appendChild(line);
+        }
+        row.appendChild(col);
+    }
 }
 
 const SETUP_MESSAGES = {
