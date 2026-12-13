@@ -84,12 +84,26 @@
                 ("rows", "Rows", "Three songs at a time in a list."),
                 ("single", "One at a time", "One song at a time, as big as the now-playing screen."),
                 ("columns", "Two columns", "Two songs side by side with large album art."),
+                ("off", "Off", "Just “Listening…”, no songs."),
             ] %}
             <label class="choice">
                 <input type="radio" name="layout" value="{{ value }}" {% if display.layout == value %}checked{% endif %}>
                 <span><b>{{ name }}</b>{{ desc }}</span>
             </label>
             {% endfor %}
+            <div id="labelOpts">
+                <h3>“Listening…” label</h3>
+                {% for value, name, desc in [
+                    ("center", "Big, in the center", "Easy to read from across the room."),
+                    ("bottom", "Small, at the bottom", "Barely there; the screen stays almost black."),
+                ] %}
+                <label class="choice">
+                    <input type="radio" name="label" value="{{ value }}" {% if display.label == value %}checked{% endif %}>
+                    <span><b>{{ name }}</b>{{ desc }}</span>
+                </label>
+                {% endfor %}
+            </div>
+            <div id="rangeOpts">
             <h3>Songs to show</h3>
             <select name="range">
                 {% for value, name in [("latest", "Latest songs only"), ("hour", "Past hour"), ("day", "Past day"),
@@ -98,6 +112,8 @@
                 {% endfor %}
             </select>
             <p>When there are more songs than fit, the screen cycles through them every 10 seconds, newest first.</p>
+            </div>
+            <p>Tip: hold the Pi's screen for a second to show this page's QR code and Check for Updates.</p>
             <button type="submit" class="secondary" id="displaySave">Save</button>
         </form>
     </section>
@@ -192,6 +208,10 @@
         // Display settings save as soon as they change.
         var displayForm = document.getElementById('displayForm');
         displayForm.addEventListener('change', function () { displayForm.submit(); });
+        // Off: pick where "Listening..." goes; on: pick which songs.
+        var off = displayForm.querySelector('input[name=layout][value=off]').checked;
+        document.getElementById('labelOpts').style.display = off ? '' : 'none';
+        document.getElementById('rangeOpts').style.display = off ? 'none' : '';
         document.getElementById('displaySave').style.display = 'none';
     </script>
 </body>

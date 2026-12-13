@@ -15,10 +15,11 @@ Features:
     * Multi-line wrapping with adaptive clamping & album art shrinking to fit vertically.
     * Dynamic background gradient from album art dominant color.
     * Flash animation on track change.
-    * "Listening..." after IDLE_TIMEOUT without a new recognition; after QUIET_AFTER more,
-      a small still "Listening..." at the bottom.
-    * Muted: black screen with a small hint, and a gear that shows the settings page QR
-      and Check for Updates (pulls from GitHub and reinstalls; the Pi's own screen only).
+    * After IDLE_TIMEOUT without a new recognition: Recently Heard (or just "Listening...",
+      big in the center or small at the bottom); after QUIET_AFTER more it stops pulsing.
+    * Muted: the idle screen with a red "Muted" in place of "Listening...".
+    * Hold anywhere for a second: settings screen with the settings page QR and Check for
+      Updates (pulls from GitHub and reinstalls; the Pi's own screen only).
     * WiFi setup view (two QR codes + status) while the setup hotspot is running.
 - /: settings page for phones/browsers on the home network (mute, history, display, WiFi).
   While the setup hotspot is up it is the WiFi setup (captive) portal instead.
@@ -66,7 +67,8 @@ DATA_DIR = os.environ.get("DATA_DIR", os.path.expanduser("~/.local/state/songrec
 PORTAL_URL = "http://10.42.0.1/"
 HISTORY_MAX = 200
 # Idle screen ("Recently Heard"): layout -> songs per page, and how far back to cycle.
-IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2}
+IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "off": 1}
+IDLE_LABELS = ("center", "bottom")   # "Listening..." when Recently Heard is off
 IDLE_RANGES = {"latest": 0, "hour": 3600, "day": 86400, "week": 7 * 86400,
                "month": 30 * 86400, "all": -1}
 LATEST_COUNT = 3
@@ -103,7 +105,7 @@ wake_event = threading.Event()   # set to wake the worker (unmute / shutdown)
 proc_ref: Optional[subprocess.Popen] = None   # reference to songrec subprocess
 history: List[Dict[str, Any]] = []
 muted = False
-display = {"layout": "rows", "range": "latest"}   # idle screen settings (settings page)
+display = {"layout": "rows", "range": "latest", "label": "center"}   # idle screen (settings page)
 listen_started = time.time()     # when listening (re)started: app start or unmute
 
 
@@ -135,6 +137,8 @@ def load_persisted_state():
         display["layout"] = state["layout"]
     if state.get("range") in IDLE_RANGES:
         display["range"] = state["range"]
+    if state.get("label") in IDLE_LABELS:
+        display["label"] = state["label"]
     loaded = _load_json("history.json", [])
     history = loaded[-HISTORY_MAX:] if isinstance(loaded, list) else []
 
@@ -288,17 +292,19 @@ def save_state():
     _save_json("state.json", dict(display, muted=muted))
 
 
-def set_display(layout: str, range_: str) -> bool:
-    if layout not in IDLE_LAYOUTS or range_ not in IDLE_RANGES:
+def set_display(layout: str, range_: str, label: str) -> bool:
+    if layout not in IDLE_LAYOUTS or range_ not in IDLE_RANGES or label not in IDLE_LABELS:
         return False
-    display.update(layout=layout, range=range_)
+    display.update(layout=layout, range=range_, label=label)
     save_state()
-    log.info("Idle screen: %s, %s", layout, range_)
+    log.info("Idle screen: %s, %s, label %s", layout, range_, label)
     return True
 
 
 def recent_items(now: float) -> List[Dict[str, Any]]:
     """Songs for the idle screen, newest first, each song once (its latest play)."""
+    if display["layout"] == "off":
+        return []
     secs = IDLE_RANGES[display["range"]]
     # "latest": one screenful (3 rows, 2 columns), or 3 songs taking turns in the single layout
     latest = 2 if display["layout"] == "columns" else LATEST_COUNT
@@ -513,7 +519,7 @@ def current():
         last = history[-1]["time"] if history else 0
         count = len(history)
     # The kiosk refetches /api/recent when this changes (time ranges slide every minute).
-    data["idle"] = {"layout": display["layout"], "range": display["range"],
+    data["idle"] = {"layout": display["layout"], "range": display["range"], "label": display["label"],
                     "rev": "%s|%s|%d|%d|%d" % (display["layout"], display["range"], count, last,
                                                int(now // 60))}
     return jsonify(data)
@@ -527,7 +533,8 @@ def api_recent():
 
 @app.route("/settings/display", methods=["POST"])
 def settings_display():
-    ok = set_display(request.form.get("layout", ""), request.form.get("range", ""))
+    ok = set_display(request.form.get("layout", ""), request.form.get("range", ""),
+                     request.form.get("label", display["label"]))
     flash("Display settings saved." if ok else "Unknown display setting.", "ok" if ok else "error")
     return redirect(url_for("index") + "#display", code=303)
 

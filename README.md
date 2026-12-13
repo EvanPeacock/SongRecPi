@@ -14,12 +14,13 @@ A Raspberry Pi kiosk that continuously listens to ambient audio and displays the
 - A Flask app (`songrec.service`, running as your user) reads the JSON stream and serves the kiosk screen at `http://127.0.0.1/kiosk` and a settings page on your network
 - Chromium launches in kiosk mode pointing at the kiosk screen (`/opt/songrecpi/kiosk.sh`)
 - Album art is fetched from Shazam's CDN and the background gradient adapts to the dominant color of the art
-- After 10 minutes without a new recognition the screen goes black and shows **Recently Heard** songs (album art, title, artist and album) with a pulsing "Listening…" at the bottom; 5 minutes later the label stops pulsing. Pick the layout on the settings page's **Display** tab: three rows (default), one song at a time (as big as the now-playing screen) or two columns, and which songs to show: the latest few, or everything from the past hour, day, week, month or all time, cycling every 10 seconds
+- After 10 minutes without a new recognition the screen goes black and shows **Recently Heard** songs (album art, title, artist and album) with a pulsing "Listening…" at the bottom; 5 minutes later the label stops pulsing. Pick the layout on the settings page's **Display** tab: three rows (default), one song at a time (as big as the now-playing screen), two columns, or off (just "Listening…", big in the center or small at the bottom), and which songs to show: the latest few, or everything from the past hour, day, week, month or all time, cycling every 10 seconds
 
 ## Mute and settings
 
-- **Tap the screen** to mute: songrec stops completely (the microphone isn't read) and the screen goes black, with a small "Tap the screen to wake and unmute" hint. Tap again to unmute. Mute is remembered across reboots.
-- While muted, the **gear** at the top right shows a QR code for the settings page and a **Check for Updates** button (see [Updating](#updating)). Tap the left side to close it.
+- **Tap the screen** to mute: songrec stops completely (the microphone isn't read) and "Listening…" turns into a red **Muted**. Tap again to unmute. Mute is remembered across reboots.
+- Muted, the screen stays as it was with a red **Muted** (crossed-out mic) where "Listening…" was.
+- **Hold** anywhere on the screen for a second (a ring fills under your finger) for the settings screen: a QR code for the settings page and a **Check for Updates** button (see [Updating](#updating)). Tap its left side to close it; it also closes itself after two idle minutes.
 - The **settings page** is at `http://<hostname>.local` (e.g. `http://vinyl.local`) from any phone or computer on the same network. It has:
   - mute / unmute;
   - recognition history (last 200 songs) with Spotify, Apple Music, YouTube Music and Shazam links;
@@ -64,7 +65,7 @@ sudo reboot
 
 ## Updating
 
-On the Pi's screen: tap to mute, tap the **gear**, then **Check for Updates**. If GitHub has a newer version the button becomes **Install Update**; tap it twice. The Pi pulls the code and redeploys exactly as `update.sh` does, then the screen restarts on the new version and shows how the update went (the full output is in `/run/songrecpi/update.log`). The button only works on the Pi's own screen, not from the settings page on your phone.
+On the Pi's screen: hold anywhere for a second, then tap **Check for Updates**. If GitHub has a newer version the button becomes **Install Update**; tap it twice. The Pi pulls the code and redeploys exactly as `update.sh` does, then the screen restarts on the new version and shows how the update went (the full output is in `/run/songrecpi/update.log`). The button only works on the Pi's own screen, not from the settings page on your phone.
 
 Or from the clone on the Pi:
 
@@ -131,7 +132,7 @@ cat ~/.cache/songrecpi-kiosk.log
 ```
 
 **Settings page not loading**
-Try the IP address instead of `.local` (some Android phones can't resolve `.local` names): mute the Pi, tap the gear, and scan the QR code, which uses the IP. Check the app with `journalctl -u songrec -n 50`.
+Try the IP address instead of `.local` (some Android phones can't resolve `.local` names): hold the Pi's screen for a second and scan the QR code, which uses the IP. Check the app with `journalctl -u songrec -n 50`.
 
 **WiFi portal not appearing**
 ```bash
