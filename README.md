@@ -137,6 +137,7 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 | `HOST` | `0.0.0.0` | Flask bind address (`127.0.0.1` hides the settings page from the network) |
 | `PORT` | `80` | Flask port (the setup portal needs 80) |
 | `POLL_INTERVAL` | `1.0` | How often the UI polls for track updates (seconds) |
+| `MATCH_LAG` | `14` | Seconds added to Shazam's match position for the progress bar: the clip songrec records (about 12 s) plus the round trip. Raise it if the bar runs behind the song, lower it if ahead |
 | `IDLE_TIMEOUT` | `600` | Seconds without hearing a new song before the Recently Heard / "Listening…" view; `0` disables |
 | `QUIET_AFTER` | `300` | Seconds of "Listening…" before the label dims and stops pulsing; `0` disables |
 | `DATA_DIR` | `~/.local/state/songrecpi` | Where settings, history, blocked songs and the login are kept |

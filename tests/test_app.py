@@ -82,7 +82,7 @@ class RichFieldsTests(Base):
         self.assertEqual(t["apple"], "https://music.apple.com/us/album/x?i=123")
         self.assertEqual(t["artist_art"], "https://a/b.jpg")
         self.assertEqual(t["joecolor"], {"b": "#0b0a0a", "p": "#f0d3a1", "s": "#d7b28b", "q": "#b18f70"})
-        self.assertEqual(t["offset"], 61.2)
+        self.assertEqual(t["offset"], 61.2 + app.MATCH_LAG)   # where the clip started, plus the lag
         self.assertEqual(t["lyrics"], ["one", "two"])
 
     def test_joecolor_real_format(self):

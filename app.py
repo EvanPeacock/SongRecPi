@@ -78,6 +78,9 @@ HISTORY_MAX = 5000      # a few years of listening; the stats are made from it
 CONFIRM_SECS = 20       # "Wait to confirm new songs": how long a new match must stand
 BLIP_SECS = 120         # A, B, then A again within this: B is dropped from history
 SONG_END_GRACE = 45     # the screen goes idle this long after a song's known end
+# Shazam's offset is where the recorded clip *starts* in the song; the answer arrives after
+# songrec has recorded the clip (about 12 s) and the request has gone there and back.
+MATCH_LAG = float(os.environ.get("MATCH_LAG", "14"))
 # Idle screen ("Recently Heard"): layout -> songs per page, and how far back to cycle.
 IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "coverflow": 1, "off": 1}
 COVERFLOW_LATEST = 12   # Cover Flow on "latest": enough covers for a good loop
@@ -252,7 +255,9 @@ def parse_track(raw_line: str) -> Optional[Dict[str, Any]]:
         "apple": hub_uri(hub, lambda a: str(a.get("uri", "")).startswith("https://music.apple.com/")),
         "adamid": apple_id(track, hub),
         "joecolor": parse_joecolor((track.get("images") or {}).get("joecolor")),
-        "offset": float(match.get("offset") or 0) if isinstance(match.get("offset"), (int, float)) else 0.0,
+        # where in the song we are when the answer arrives (0 when Shazam didn't say)
+        "offset": (float(match["offset"]) + MATCH_LAG
+                   if isinstance(match.get("offset"), (int, float)) and match["offset"] > 0 else 0.0),
         "lyrics": [str(x) for x in lyrics.get("text") or [] if isinstance(x, str)][:400],
         "lyrics_footer": str(lyrics.get("footer") or ""),
         "matched_at": time.time(),
