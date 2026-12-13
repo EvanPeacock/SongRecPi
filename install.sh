@@ -210,7 +210,7 @@ if [ "$ACTION" = uninstall ]; then
     remove_splash
     HOTSPOT_CON=$(. /etc/songrecpi.conf 2>/dev/null; echo "${HOTSPOT_CON:-SongRecPi-Hotspot}")
     if nmcli -t -f NAME connection show 2>/dev/null | grep -qx "$HOTSPOT_CON"; then
-        as_root nmcli connection delete "$HOTSPOT_CON" >/dev/null && echo "  deleted the $HOTSPOT_CON network profile"
+        as_root nmcli connection delete "$HOTSPOT_CON" && echo "  deleted the $HOTSPOT_CON network profile"
     fi
     as_root rm -f /etc/systemd/system/songrec.service /etc/systemd/system/wifi-portal.service \
         /etc/systemd/system/songrecpi-update.service
