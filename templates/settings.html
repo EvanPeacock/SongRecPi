@@ -16,8 +16,8 @@
         #muteBtn.muted .icon-on { display: none; }
         #muteBtn.muted .icon-off { display: inline; }
         .tabs { display: flex; gap: 6px; margin: 24px 0 12px; border-bottom: 1px solid #262626; }
-        .tabs a { flex: 1; text-align: center; padding: 10px 0; color: #999; text-decoration: none; font-weight: 600; border-bottom: 2px solid transparent; }
-        .tabs a.active { color: #eee; border-bottom-color: #1db954; }
+        .tabs a { flex: 1; font-size: 14px; text-align: center; padding: 10px 0; color: #999; text-decoration: none; font-weight: 600; border-bottom: 2px solid transparent; }
+        .tabs a.active { color: #eee; border-bottom-color: var(--accent); }
         .js .panel { display: none; }
         .js .panel.active { display: block; }
         .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
@@ -32,10 +32,57 @@
         .inuse { color: #9be89b; font-size: 12px; margin-left: 6px; }
         .check { display: flex; gap: 8px; align-items: center; }
         .choice { display: flex; gap: 12px; align-items: flex-start; padding: 12px; margin: 8px 0; background: #1a1a1a; border-radius: 10px; border: 1px solid #1a1a1a; }
-        .choice:has(input:checked) { border-color: #1db954; }
-        .choice input { margin-top: 3px; accent-color: #1db954; }
+        .choice:has(input:checked) { border-color: var(--accent); }
+        .choice input { margin-top: 3px; accent-color: var(--accent); }
         .choice b { color: #eee; display: block; font-size: 15px; }
-        footer { color: #666; font-size: 12px; margin-top: 32px; }
+        footer { color: #666; font-size: 12px; margin-top: 32px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+        footer button { color: #999; }
+        /* History, by day */
+        details.day { border-bottom: 1px solid #222; }
+        details.day summary { display: flex; justify-content: space-between; align-items: center; padding: 12px 2px; cursor: pointer; font-weight: 600; list-style: none; }
+        details.day summary::-webkit-details-marker { display: none; }
+        details.day summary::before { content: "▸"; color: #777; margin-right: 8px; transition: transform .15s; }
+        details.day[open] summary::before { transform: rotate(90deg); }
+        details.day summary span:first-child { flex: 1; }
+        details.day .count { color: #777; font-size: 13px; font-weight: normal; }
+        .history li:last-child { border-bottom: none; }
+        .history .wrong { margin-left: auto; align-self: center; }
+        button.ghost { background: none; color: #777; border: 1px solid #333; font-weight: normal; font-size: 12px; padding: 4px 8px; white-space: nowrap; }
+        .blocked { margin-top: 24px; }
+        .blocked summary { color: #999; cursor: pointer; font-size: 14px; }
+        /* Stats */
+        .ranges { display: flex; gap: 6px; margin: 4px 0 16px; }
+        .ranges button { flex: 1; }
+        .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+        .tile { background: #1a1a1a; border-radius: 10px; padding: 10px 4px; text-align: center; color: #999; font-size: 12px; }
+        .tile b { display: block; color: #eee; font-size: 22px; }
+        .since { color: #777; font-size: 12px; margin: 6px 0 0; }
+        svg.chart { width: 100%; height: auto; display: block; }
+        svg.chart .bar { fill: var(--accent); }
+        svg.chart .axis { stroke: #333; stroke-width: 1; }
+        svg.chart text { fill: #888; font-size: 8px; font-family: inherit; }
+        svg.chart text:not([text-anchor]) { text-anchor: middle; }
+        svg.chart text.val { fill: #ddd; }
+        ol.top { list-style: none; padding: 0; margin: 0; }
+        ol.top li { display: flex; gap: 10px; align-items: center; padding: 6px 0; }
+        ol.top .art { width: 40px; height: 40px; border-radius: 6px; }
+        ol.top .n { color: #ccc; font-variant-numeric: tabular-nums; min-width: 32px; text-align: right; }
+        .meter { height: 4px; background: #222; border-radius: 2px; margin-top: 5px; overflow: hidden; }
+        .meter span { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+        .donut-row { display: flex; gap: 16px; align-items: center; }
+        svg.donut { width: 120px; height: 120px; flex-shrink: 0; transform: rotate(0deg); }
+        svg.donut text { fill: #eee; text-anchor: middle; font-family: inherit; }
+        .donut-n { font-size: 7px; font-weight: 600; }
+        .donut-l { font-size: 3.2px; fill: #999 !important; }
+        .legend { list-style: none; padding: 0; margin: 0; font-size: 14px; }
+        .legend li { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+        .legend i { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+        .legend span { color: #888; margin-left: auto; padding-left: 8px; }
+        /* Site */
+        .color-row { display: flex; gap: 8px; align-items: center; }
+        .color-row input[type=color] { width: 52px; height: 44px; padding: 0; border: none; background: none; flex-shrink: 0; }
+        .swatches { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+        .swatches button { width: 32px; height: 32px; padding: 0; margin: 0; border-radius: 50%; border: 2px solid #111; }
     </style>
     <script>document.documentElement.className = 'js';</script>
 </head>
@@ -64,22 +111,43 @@
 
     <nav class="tabs">
         <a href="#history" data-tab="history">History</a>
+        <a href="#stats" data-tab="stats">Stats</a>
         <a href="#display" data-tab="display">Display</a>
-        <a href="#wifi" data-tab="wifi">WiFi</a>
+        <a href="#wifi" data-tab="wifi">Wi-Fi</a>
+        <a href="#site" data-tab="site">Site</a>
     </nav>
 
     <section class="panel" id="panel-history">
         <div class="panel-head">
-            <h3>Recently recognized</h3>
+            <h3>Recently heard</h3>
             <button type="button" class="small secondary" id="refreshHistory">Refresh</button>
         </div>
         <div id="historyList">{% include "_history.html" %}</div>
+        {% if blocked %}
+        <details class="blocked">
+            <summary>Blocked songs ({{ blocked|length }})</summary>
+            <p>Marked as wrong: never shown or saved. Unblock one if it was a mistake.</p>
+            {% for b in blocked %}
+            <div class="net">
+                <span>{{ b.title }} <span class="artist">· {{ b.artist }}</span></span>
+                <form method="POST" action="/history/unblock">
+                    <input type="hidden" name="index" value="{{ loop.index0 }}">
+                    <button type="submit" class="small secondary">Unblock</button>
+                </form>
+            </div>
+            {% endfor %}
+        </details>
+        {% endif %}
+    </section>
+
+    <section class="panel" id="panel-stats">
+        <div id="statsBody">{% include "_stats.html" %}</div>
     </section>
 
     <section class="panel" id="panel-display">
         <form method="POST" action="/settings/display" id="displayForm">
             <div class="panel-head"><h3>Recently Heard screen</h3></div>
-            <p>Shown when nothing has been recognized for a while.</p>
+            <p>Shown when nothing has been heard for a while.</p>
             {% for value, name, desc in [
                 ("rows", "Rows", "Three songs at a time in a list."),
                 ("single", "One at a time", "One song at a time, as big as the now-playing screen."),
@@ -113,7 +181,15 @@
             </select>
             <p>When there are more songs than fit, the screen cycles through them every 10 seconds, newest first.</p>
             </div>
-            <p>Tip: hold the Pi's screen for a second to show this page's QR code and Check for Updates.</p>
+            <h3>New songs</h3>
+            <label class="choice">
+                <input type="checkbox" name="confirm" {% if display.confirm %}checked{% endif %}>
+                <span><b>Wait to confirm new songs</b>A new song shows after {{ 20 }} seconds, and only if nothing else
+                    was heard in between. Filters out one-off wrong matches (sound-alikes, songs that sample a
+                    hit), but every song change appears a little later.</span>
+            </label>
+            <p>Tip: hold the Pi's screen for a second to show this page's QR code, Check for Updates,
+               Wi-Fi Setup and Reboot.</p>
             <button type="submit" class="secondary" id="displaySave">Save</button>
         </form>
     </section>
@@ -146,12 +222,55 @@
         </form>
     </section>
 
-    <footer>{{ urls.name }}{% if urls.ip %} · {{ urls.ip }}{% endif %}</footer>
+    <section class="panel" id="panel-site">
+        <form method="POST" action="/settings/site" id="siteForm">
+            <div class="panel-head"><h3>Accent color</h3></div>
+            <p>Buttons, links, charts and the selected tab on this page.</p>
+            <div class="swatches">
+                {% for c in ["#1db954", "#4e9af1", "#e15759", "#f28e2c", "#edc948", "#b07aa1", "#76b7b2", "#ff6fb5"] %}
+                <button type="button" style="background:{{ c }}" data-color="{{ c }}" aria-label="{{ c }}"></button>
+                {% endfor %}
+            </div>
+            <div class="color-row">
+                <input type="color" id="accentPicker" value="{{ accent }}" aria-label="Pick a color">
+                <input type="text" name="accent" id="accentHex" value="{{ accent }}" placeholder="#1db954"
+                       pattern="#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})" autocapitalize="none" autocorrect="off" spellcheck="false">
+            </div>
+            <button type="submit">Save color</button>
+            <button type="submit" name="reset" value="1" class="secondary">Back to green</button>
+        </form>
+
+        <form method="POST" action="/settings/login" autocomplete="off">
+            <div class="panel-head"><h3>Login</h3></div>
+            {% if login_on %}
+            <p>On: this page asks for a username and password. The Pi's own screen never does.</p>
+            {% else %}
+            <p>Off: anyone on your network can open this page. Set a username and password to require them.</p>
+            {% endif %}
+            <input type="text" name="username" placeholder="Username" value="{{ auth_user }}" autocapitalize="none" autocorrect="off" autocomplete="username" required>
+            <input type="password" name="password" placeholder="{{ 'New password (empty: keep the current one)' if login_on else 'Password' }}" autocomplete="new-password">
+            <input type="password" name="password2" placeholder="Password again" autocomplete="new-password">
+            <button type="submit">{{ "Save login" if login_on else "Turn on login" }}</button>
+        </form>
+        {% if login_on %}
+        <form method="POST" action="/settings/login" onsubmit="return confirm('Turn the login off? Anyone on your network can then open this page.')">
+            <input type="hidden" name="action" value="off">
+            <button type="submit" class="secondary">Turn off login</button>
+        </form>
+        {% endif %}
+    </section>
+
+    <footer>
+        <span>{{ urls.name }}{% if urls.ip %} · {{ urls.ip }}{% endif %}</span>
+        {% if logged_in_as %}
+        <form method="POST" action="/logout"><button type="submit" class="small secondary">Log out {{ logged_in_as }}</button></form>
+        {% endif %}
+    </footer>
 
     <script>
         // Tabs: the URL hash picks one (#wifi after saving/forgetting a network).
         function showTab(name) {
-            if (name !== 'wifi' && name !== 'display') name = 'history';
+            if (['stats', 'display', 'wifi', 'site'].indexOf(name) < 0) name = 'history';
             document.querySelectorAll('.tabs a').forEach(function (a) {
                 a.classList.toggle('active', a.dataset.tab === name);
             });
@@ -168,16 +287,55 @@
         });
         showTab(location.hash.slice(1));
 
-        document.getElementById('refreshHistory').addEventListener('click', function () {
-            var btn = this;
+        function loadHistory(limit, btn, busy) {
+            var label = btn.textContent;
             btn.disabled = true;
-            btn.textContent = 'Refreshing…';
-            fetch('/history', {cache: 'no-store'}).then(function (r) { return r.text(); }).then(function (html) {
+            btn.textContent = busy;
+            fetch('/history?limit=' + limit, {cache: 'no-store'}).then(function (r) { return r.text(); }).then(function (html) {
                 document.getElementById('historyList').innerHTML = html;
             }).catch(function () {}).then(function () {
                 btn.disabled = false;
-                btn.textContent = 'Refresh';
+                btn.textContent = label;
             });
+        }
+        var historyLimit = {{ hist.limit }};
+        document.getElementById('refreshHistory').addEventListener('click', function () {
+            loadHistory(historyLimit, this, 'Refreshing…');
+        });
+        document.getElementById('historyList').addEventListener('click', function (e) {
+            var more = e.target.closest('#moreHistory');
+            if (!more) return;
+            historyLimit = +more.dataset.limit;
+            loadHistory(historyLimit, more, 'Loading…');
+        });
+        // "Wrong song": confirm first (the title comes from a data attribute, never from code).
+        document.addEventListener('submit', function (e) {
+            var f = e.target;
+            if (!f.classList.contains('wrong')) return;
+            if (!confirm('Wrong song? “' + f.dataset.title + '” will be removed from history and never shown or saved again. You can unblock it later.')) e.preventDefault();
+        });
+
+        // Stats: the range buttons reload just the dashboard.
+        document.getElementById('statsBody').addEventListener('click', function (e) {
+            var b = e.target.closest('button[data-range]');
+            if (!b) return;
+            fetch('/stats?range=' + b.dataset.range, {cache: 'no-store'}).then(function (r) { return r.text(); })
+                .then(function (html) { document.getElementById('statsBody').innerHTML = html; }).catch(function () {});
+        });
+
+        // Accent color: swatches and the picker fill the hex box; the page previews it live.
+        var hex = document.getElementById('accentHex'), picker = document.getElementById('accentPicker');
+        function previewAccent(v) {
+            if (/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v)) {
+                v = v.charAt(0) === '#' ? v : '#' + v;
+                document.documentElement.style.setProperty('--accent', v);
+                if (v.length === 7) picker.value = v;
+            }
+        }
+        picker.addEventListener('input', function () { hex.value = picker.value; previewAccent(picker.value); });
+        hex.addEventListener('input', function () { previewAccent(hex.value.trim()); });
+        document.querySelectorAll('.swatches button').forEach(function (b) {
+            b.addEventListener('click', function () { hex.value = b.dataset.color; previewAccent(b.dataset.color); });
         });
 
         // Keep the "now playing" card and mute button current without reloading.

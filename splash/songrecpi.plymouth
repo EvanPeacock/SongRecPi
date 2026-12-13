@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=SongRecPi
+Description=SongRecPi boot splash: a spinning record on black
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/songrecpi
+ScriptFile=/usr/share/plymouth/themes/songrecpi/songrecpi.script

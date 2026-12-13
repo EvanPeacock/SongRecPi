@@ -1,0 +1,21 @@
+# SongRecPi boot splash (Plymouth script theme): a record fades in at the center and spins
+# until the kiosk page (splash/boot.html, the same picture) takes over. Installed by install.sh.
+
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+size = Math.Int(Math.Min(screen_w, screen_h) * 0.5);
+logo = Image("logo.png").Scale(size, size);
+sprite = Sprite(logo);
+sprite.SetPosition(Window.GetX() + (screen_w - size) / 2, Window.GetY() + (screen_h - size) / 2, 1);
+sprite.SetOpacity(0);
+
+frame = 0;
+fun refresh_callback() {
+    frame++;
+    sprite.SetOpacity(Math.Min(1, frame / 40));     # ~0.8 s fade-in (refresh runs at 50 Hz)
+    sprite.SetImage(logo.Rotate(frame * 0.035));     # 33⅓ rpm is too dizzy; ~1 turn / 3.6 s
+}
+Plymouth.SetRefreshFunction(refresh_callback);

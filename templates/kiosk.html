@@ -129,6 +129,7 @@ body.view-listening #idle, body.view-checking #idle, body.view-quiet #idle, body
 body.view-listening #idle, body.view-checking #idle { animation:breathe 4s ease-in-out infinite; }
 body.view-quiet #idle { color:rgba(255,255,255,0.35); }      /* still after QUIET_AFTER */
 body.view-muted #idle { color:rgb(235,87,87); }
+body.offline:not(.view-muted):not(.view-checking) #idle { color:rgb(255,180,80); animation:none; }
 body.label-bottom:not(.view-checking) #idle {
     align-items:flex-end;
     padding:0 14px 8px;
@@ -268,6 +269,30 @@ body.qr-open #settingsQr {
 #updateBtn.confirm { background:#5a4513; border-color:#a07d22; }
 #updateBtn:disabled { color:#777; }
 #updateMsg { font-size:0.75rem; line-height:1.3; color:#aaa; min-height:3.9em; }
+#updateMsg.warn { color:rgb(255,180,80); }
+#deviceBtns { display:flex; gap:8px; width:100%; }
+#deviceBtns button {
+    flex:1;
+    min-height:52px;
+    padding:6px;
+    border:1px solid #444;
+    border-radius:10px;
+    background:#1c1c1c;
+    color:#ddd;
+    font:600 0.85rem Arial,sans-serif;
+}
+#deviceBtns button.confirm { background:#5a4513; border-color:#a07d22; color:#fff; }
+#deviceBtns button:disabled { color:#777; }
+#setupCancel {
+    position:fixed;
+    right:8px; bottom:8px;
+    min-width:96px; min-height:44px;
+    border:1px solid #555;
+    border-radius:10px;
+    background:#1c1c1c;
+    color:#ccc;
+    font:600 0.85rem Arial,sans-serif;
+}
 
 /* WiFi setup view, sized for a 480x320 panel */
 #setup {
@@ -329,6 +354,10 @@ html, body, body * {
       </div>
       <div class="col" id="updateBox">
           <button id="updateBtn" type="button">Check for Updates</button>
+          <div id="deviceBtns">
+              <button id="setupBtn" type="button">Wi-Fi Setup</button>
+              <button id="rebootBtn" type="button">Reboot</button>
+          </div>
           <div id="updateMsg"></div>
       </div>
       <div class="close-hint">Tap the left side to close</div>
@@ -348,6 +377,7 @@ html, body, body * {
           </div>
       </div>
       <div id="setupStatus"></div>
+      <button id="setupCancel" type="button">Cancel</button>
   </div>
 
 <script>
@@ -384,20 +414,36 @@ async function fetchTrack() {
 }
 
 const MIC_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>';
+const WIFI_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/><path d="M10.71 5.05A16 16 0 0 1 22.58 9"/><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>';
 let labelKind = '';
 
 function applyView() {
     if (view === 'setup' || view === 'checking' || view === 'loading') qrOpen = false;
     const bottom = hasRecent || labelStyle === 'bottom';
-    document.body.className = 'view-' + view + (qrOpen ? ' qr-open' : '') +
+    const off = isOffline();
+    document.body.className = 'view-' + view + (qrOpen ? ' qr-open' : '') + (off ? ' offline' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout;
-    const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : 'listening';
+    const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : off ? 'offline' : 'listening';
     if (kind !== labelKind) {
         labelKind = kind;
         document.getElementById('idle').innerHTML =
             kind === 'checking' ? '<span>Connecting to Wi-Fi…</span>' :
-            kind === 'muted' ? '<span>' + MIC_OFF + 'Muted</span>' : '<span>Listening…</span>';
+            kind === 'muted' ? '<span>' + MIC_OFF + 'Muted</span>' :
+            kind === 'offline' ? '<span>' + WIFI_OFF + 'No Internet</span>' : '<span>Listening…</span>';
     }
+}
+
+// No internet for a couple of minutes (songrec needs it to look songs up): the label
+// says so in amber, and the settings screen points at Wi-Fi Setup.
+const NET_LOST_MS = 120000;
+let offlineSince = 0;
+function trackOnline(online) {
+    if (online === false) offlineSince = offlineSince || Date.now();
+    else offlineSince = 0;
+}
+function isOffline() {
+    return offlineSince > 0 && Date.now() - offlineSince >= NET_LOST_MS &&
+           !['setup', 'checking', 'loading'].includes(view);
 }
 
 function render(data) {
@@ -407,6 +453,7 @@ function render(data) {
         if (data.idle.rev !== recentRev) loadRecent(data.idle.rev);
     }
     if (!settling) view = data.view || 'listening';
+    trackOnline(data.online);
     applyView();
     if (view === 'setup') renderSetup(data.setup);
     if (!updateResultShown && view !== 'loading') showUpdateResult();
@@ -566,6 +613,7 @@ function preloadNextPage() {
 
 const SETUP_MESSAGES = {
     waiting:    '',
+    starting:   'Starting the setup network…',
     connecting: 'Connecting to ',
     failed:     'Couldn’t connect — check the password and try again',
     connected:  'Connected!'
@@ -578,6 +626,8 @@ function renderSetup(setup) {
     if (setup.status === 'connecting') msg += (setup.ssid || 'network') + '…';
     status.textContent = msg;
     status.classList.toggle('ok', setup.status === 'connected');
+    document.getElementById('setupCancel').style.display =
+        ['connecting', 'connected'].includes(setup.status) ? 'none' : '';
 }
 
 // Tap anywhere: mute (black screen, mic off) / unmute. In muted mode the gear shows
@@ -631,9 +681,12 @@ document.addEventListener('pointercancel', endHold);
 
 document.addEventListener('click', (e) => {
     if (suppressClick) { suppressClick = false; return; }
+    if (view === 'setup' && e.target.closest('#setupCancel')) { cancelSetup(); return; }
     if (view === 'setup' || view === 'checking' || view === 'loading') return;
     if (qrOpen) {
         if (e.target.closest('#updateBtn')) updateTap();
+        else if (e.target.closest('#setupBtn')) deviceTap('setup');
+        else if (e.target.closest('#rebootBtn')) deviceTap('reboot');
         else if (!e.target.closest('#updateBox')) closeSettingsQr();
         settingsSeen = Date.now();
         return;
@@ -655,7 +708,11 @@ document.addEventListener('click', (e) => {
 // service (self-update.sh) and the screen restarts on the new version.
 let updateReady = false, updateConfirm = 0, updatePoll = 0;
 const updateBtn = document.getElementById('updateBtn');
-const updateMsg = (text) => { document.getElementById('updateMsg').textContent = text || ''; };
+const updateMsg = (text) => {
+    const m = document.getElementById('updateMsg');
+    m.textContent = text || '';
+    m.classList.remove('warn');
+};
 
 async function getUpdate(check) {
     const res = await fetch('/api/update' + (check ? '?check=1' : ''), {cache: 'no-store'});
@@ -748,6 +805,59 @@ async function showUpdateResult() {
     } catch (e) { /* not on the Pi's own screen */ }
 }
 
+// Wi-Fi Setup and Reboot: tap twice (the first tap says what will happen).
+const DEVICE = {
+    setup:  {btn: 'setupBtn', label: 'Wi-Fi Setup', url: '/api/device/setup',
+             confirm: 'Tap Wi-Fi Setup again to start the setup network. The Pi leaves its current Wi-Fi until you pick one (or tap Cancel).',
+             going: 'Starting Wi-Fi setup…'},
+    reboot: {btn: 'rebootBtn', label: 'Reboot', url: '/api/device/reboot',
+             confirm: 'Tap Reboot again to restart the Pi. It takes about half a minute.',
+             going: 'Rebooting…'},
+};
+let deviceArmed = '', deviceTimer = 0;
+function resetDeviceButtons() {
+    clearTimeout(deviceTimer);
+    deviceArmed = '';
+    for (const k in DEVICE) {
+        const b = document.getElementById(DEVICE[k].btn);
+        b.textContent = DEVICE[k].label;
+        b.className = '';
+        b.disabled = false;
+    }
+}
+async function deviceTap(kind) {
+    const d = DEVICE[kind], btn = document.getElementById(d.btn);
+    if (btn.disabled || updatePoll) return;
+    if (deviceArmed !== kind) {
+        resetDeviceButtons();
+        deviceArmed = kind;
+        btn.textContent = 'Tap again';
+        btn.className = 'confirm';
+        updateMsg(d.confirm);
+        deviceTimer = setTimeout(() => { resetDeviceButtons(); updateMsg(''); }, 5000);
+        return;
+    }
+    resetDeviceButtons();
+    btn.disabled = true;
+    updateMsg(d.going);
+    try {
+        const out = await (await fetch(d.url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})).json();
+        if (out.error) throw new Error(out.error);
+        if (kind === 'setup') closeSettingsQr();
+    } catch (err) {
+        updateMsg(err.message || 'That didn’t work.');
+        btn.disabled = false;
+    }
+}
+async function cancelSetup() {
+    const b = document.getElementById('setupCancel');
+    b.disabled = true;
+    b.textContent = 'Cancelling…';
+    try { await fetch('/api/device/setup/cancel', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}); }
+    catch (e) { /* the next poll shows where things are */ }
+    setTimeout(() => { b.disabled = false; b.textContent = 'Cancel'; }, 3000);
+}
+
 // The settings screen closes itself after a couple of idle minutes (not mid-update).
 const SETTINGS_IDLE_MS = 120000;
 let settingsSeen = 0;
@@ -763,7 +873,11 @@ function closeSettingsQr() {
 async function openSettingsQr() {
     qrOpen = true;
     settingsSeen = Date.now();
-    if (!updatePoll && !updateConfirm) { updateReady = false; resetUpdateButton(); updateMsg(''); }
+    if (!updatePoll && !updateConfirm) {
+        updateReady = false; resetUpdateButton(); resetDeviceButtons();
+        updateMsg(isOffline() ? 'No internet connection. Songs can’t be looked up; try Wi-Fi Setup.' : '');
+        document.getElementById('updateMsg').classList.toggle('warn', isOffline());
+    }
     document.getElementById('settingsQrImg').src = '/qr/settings.svg?ts=' + Date.now();
     applyView();
     try {

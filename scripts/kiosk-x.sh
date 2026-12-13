@@ -13,7 +13,8 @@
 set -u
 
 server_args=(-nocursor)
-if ! pgrep -x fbcp >/dev/null && ! grep -qs '^[^#]*fbcp' /etc/rc.local; then
+if ! pgrep -x fbcp >/dev/null && ! grep -qs '^[^#]*fbcp' /etc/rc.local &&
+   [ ! -e /etc/systemd/system/songrecpi-fbcp.service ]; then
     for fb in /sys/class/graphics/fb*; do
         [ -r "$fb/name" ] || continue
         case "$(cat "$fb/name")" in

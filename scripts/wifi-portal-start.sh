@@ -13,7 +13,11 @@
 # /run/songrecpi/setup.json tells the kiosk what to show:
 #   mode "checking"  while waiting  -> "Connecting to Wi-Fi..."
 #   mode "setup"     hotspot is up  -> the WiFi setup QR codes
-# It is removed once the Pi is connected. /run/songrecpi is created at boot by
+# It is removed once the Pi is connected.
+#
+# Wi-Fi Setup on the Pi's screen touches $STATE_DIR/force-setup and restarts this
+# service: then it skips the wait and starts the hotspot right away (status "starting"
+# until it's up). /run/songrecpi is created at boot by
 # /etc/tmpfiles.d/songrecpi.conf, owned by the app's user so the app can update it.
 
 set -u
@@ -55,14 +59,23 @@ write_state() {
     mv "$STATE_FILE.tmp" "$STATE_FILE"
 }
 
-if has_saved_wifi; then
+FORCE=0
+if [ -e "$STATE_DIR/force-setup" ]; then
+    rm -f "$STATE_DIR/force-setup"
+    FORCE=1
+    echo "Wi-Fi setup started from the screen."
+fi
+
+if [ "$FORCE" = 1 ]; then
+    wait_secs=0
+elif has_saved_wifi; then
     wait_secs=$WAIT_SECS
 else
     wait_secs=$NO_SAVED_WAIT_SECS
     echo "No saved WiFi networks; waiting only ${wait_secs}s (for ethernet) before the hotspot."
 fi
 
-write_state checking waiting
+if [ "$FORCE" = 1 ]; then write_state setup starting; else write_state checking waiting; fi
 waited=0
 while [ "$waited" -lt "$wait_secs" ]; do
     if is_connected; then

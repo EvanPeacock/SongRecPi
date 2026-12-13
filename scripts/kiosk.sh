@@ -5,7 +5,7 @@
 #   Desktop: launched by ~/.config/autostart/songrecpi-kiosk.desktop
 #   Lite:    launched by `startx /opt/songrecpi/kiosk.sh --lite` from ~/.bash_profile
 #
-# Waits for the Flask app before opening the page, and restarts Chromium if it exits.
+# Shows the splash page until the Flask app answers, and restarts Chromium if it exits.
 
 set -u
 
@@ -47,11 +47,23 @@ if [ "$LITE" = 1 ]; then
     SIZE_ARGS=(--window-position=0,0 "--window-size=${size:-480,320}")
 fi
 
-for _ in $(seq 1 90); do
-    curl -sf -o /dev/null "$BASE/current" && break
-    sleep 1
-done
+# Open the splash page (splash/boot.html, from disk) right away: it shows the record until
+# the app answers, then switches to it. Without it, wait for the app here.
+HERE="$(cd "$(dirname "$0")" && pwd)"
+START=$URL
+if [ -r "$HERE/splash/boot.html" ]; then
+    START="file://$HERE/splash/boot.html?next=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$URL")"
+else
+    for _ in $(seq 1 90); do
+        curl -sf -o /dev/null "$BASE/current" && break
+        sleep 1
+    done
+fi
 
+# Raspberry Pi OS adds --force-renderer-accessibility to every Chromium
+# (/etc/chromium.d/00-rpi-vars) for screen readers; it makes Chromium keep a copy of the
+# page for assistive tech, redone on every change. Nothing reads it here, and
+# --disable-renderer-accessibility wins over it. --password-store=basic: no keyring prompt.
 PREFS="$HOME/.config/chromium/Default/Preferences"
 while true; do
     # A killed Chromium otherwise shows a "Restore pages?" bubble on the next start.
@@ -59,9 +71,10 @@ while true; do
         sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' "$PREFS"
     fi
     "$CHROMIUM" \
-        --kiosk --app="$URL" \
+        --kiosk --app="$START" \
         "${SIZE_ARGS[@]}" \
         --force-device-scale-factor=1 \
+        --disable-renderer-accessibility --password-store=basic \
         --noerrdialogs --disable-infobars --no-first-run \
         --disable-session-crashed-bubble \
         --disable-features=Translate \

@@ -1,17 +1,30 @@
-{% if history %}
-<ul class="history">
-    {% for item in history %}
-    <li>
-        <div class="art" {% if item.album_art %}style="background-image:url('{{ item.album_art }}')"{% endif %}></div>
-        <div class="meta">
-            <div class="title">{{ item.title }}</div>
-            <div class="artist">{{ item.artist }}{% if item.album %} · {{ item.album }}{% endif %}</div>
-            <div class="when">{{ item.time | clock }}</div>
-            <div class="links">{% for link in item.links %}<a href="{{ link.url }}" target="_blank" rel="noopener">{{ link.name }}</a>{% endfor %}</div>
-        </div>
-    </li>
-    {% endfor %}
-</ul>
+{% if hist.days %}
+{% for day in hist.days %}
+<details class="day" {% if loop.first %}open{% endif %}>
+    <summary><span>{{ day.label }}</span><span class="count">{{ day["items"]|length }} song{{ "" if day["items"]|length == 1 else "s" }}</span></summary>
+    <ul class="history">
+        {% for item in day["items"] %}
+        <li>
+            <div class="art" {% if item.album_art %}style="background-image:url('{{ item.album_art }}')"{% endif %}></div>
+            <div class="meta">
+                <div class="title">{{ item.title }}</div>
+                <div class="artist">{{ item.artist }}{% if item.album %} · {{ item.album }}{% endif %}</div>
+                <div class="when">{{ item.time | hhmm }}{% if item.genre %} · {{ item.genre }}{% endif %}</div>
+                <div class="links">{% for link in item.links %}<a href="{{ link.url }}" target="_blank" rel="noopener">{{ link.name }}</a>{% endfor %}</div>
+            </div>
+            <form method="POST" action="/history/block" class="wrong" data-title="{{ item.title }}">
+                <input type="hidden" name="time" value="{{ item.time }}">
+                <input type="hidden" name="title" value="{{ item.title }}">
+                <button type="submit" class="small ghost" title="Wrong song: remove and never show again">Wrong song</button>
+            </form>
+        </li>
+        {% endfor %}
+    </ul>
+</details>
+{% endfor %}
+{% if hist.more %}
+<button type="button" class="secondary" id="moreHistory" data-limit="{{ hist.limit + 300 }}">Show more ({{ hist.total - hist.limit }} older)</button>
+{% endif %}
 {% else %}
-<p>Nothing yet. Songs show up here as they're recognized.</p>
+<p>Nothing yet. Songs show up here as they're heard.</p>
 {% endif %}

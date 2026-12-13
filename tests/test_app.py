@@ -1,0 +1,214 @@
+"""Unit tests for SongRecPi. Run from the repo root:  python3 -m unittest -v
+
+They use a temporary DATA_DIR and never start songrec or touch the network."""
+
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+TMP = tempfile.mkdtemp(prefix="songrecpi-test-")
+os.environ.update(DATA_DIR=TMP, SETUP_STATE_FILE=os.path.join(TMP, "setup.json"),
+                  NMCLI_NO_SUDO="1", SONGREC_PATH="/nonexistent")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import app   # noqa: E402
+import wifi  # noqa: E402
+
+
+def shazam_line(title, artist, genre="Rock", key="1", album="Album X"):
+    return json.dumps({"matches": [{"id": key}], "track": {
+        "key": key, "title": title, "subtitle": artist, "url": "https://www.shazam.com/track/" + key,
+        "genres": {"primary": genre},
+        "images": {"coverart": "https://example.com/%s.jpg" % key},
+        "sections": [{"type": "SONG", "metadata": [{"title": "Album", "text": album},
+                                                   {"title": "Released", "text": "1977"}]}]}})
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        app.history[:] = []
+        app.blocked[:] = []
+        app.current_track.update(title="-", artist="-", album_art="", updated=0)
+        app.display.update(layout="rows", range="latest", label="center", confirm=False)
+        app.muted = False
+
+
+class ParseTests(Base):
+    def test_fields(self):
+        t = app.parse_track(shazam_line("Dreams", "Fleetwood Mac", genre="Rock", key="42"))
+        self.assertEqual(t["title"], "Dreams")
+        self.assertEqual(t["artist"], "Fleetwood Mac")
+        self.assertEqual(t["album"], "Album X")
+        self.assertEqual(t["genre"], "Rock")
+        self.assertEqual(t["key"], "42")
+        self.assertTrue(t["album_art"].startswith("https://"))
+
+    def test_rejects_junk_and_non_https_art(self):
+        self.assertIsNone(app.parse_track("songrec: some log line"))
+        self.assertIsNone(app.parse_track("{not json"))
+        self.assertIsNone(app.parse_track(json.dumps({"matches": []})))
+        line = json.loads(shazam_line("A", "B"))
+        line["track"]["images"]["coverart"] = "javascript:alert(1)"
+        self.assertEqual(app.parse_track(json.dumps(line))["album_art"], "")
+
+
+class HistoryTests(Base):
+    def test_repeat_not_logged_twice(self):
+        app.accept_track(app.parse_track(shazam_line("A", "X")), now=1000)
+        app.accept_track(app.parse_track(shazam_line("A", "X")), now=1000 + 60)
+        self.assertEqual(len(app.history), 1)
+        app.accept_track(app.parse_track(shazam_line("A", "X")), now=1000 + app.HISTORY_REPEAT_SECS + 1)
+        self.assertEqual(len(app.history), 2)
+
+    def test_blip_dropped(self):
+        a, b = app.parse_track(shazam_line("Real", "X", key="1")), app.parse_track(shazam_line("Fake", "Y", key="2"))
+        app.accept_track(a, now=1000)
+        app.accept_track(b, now=1100)
+        app.accept_track(a, now=1150)          # back within BLIP_SECS
+        self.assertEqual([h["title"] for h in app.history], ["Real"])
+        self.assertEqual(app.current_track["title"], "Real")
+
+    def test_real_change_kept(self):
+        a, b = app.parse_track(shazam_line("One", "X", key="1")), app.parse_track(shazam_line("Two", "Y", key="2"))
+        app.accept_track(a, now=1000)
+        app.accept_track(b, now=1100)
+        app.accept_track(a, now=1100 + app.BLIP_SECS + 5)
+        self.assertEqual([h["title"] for h in app.history], ["One", "Two", "One"])
+
+
+class BlockTests(Base):
+    def test_block_removes_and_ignores(self):
+        app.handle_line(shazam_line("Good", "X", key="1"))
+        app.handle_line(shazam_line("Bad", "Y", key="2"))
+        bad_time = app.history[-1]["time"]   # same second as Good: the title tells them apart
+        self.assertIsNotNone(app.block_song(bad_time, "Bad"))
+        self.assertEqual([h["title"] for h in app.history], ["Good"])
+        self.assertEqual(app.current_track["updated"], 0)    # it was on screen: not any more
+        app.handle_line(shazam_line("Bad", "Y", key="2"))
+        self.assertEqual([h["title"] for h in app.history], ["Good"])
+        self.assertTrue(app.unblock_song(0))
+        self.assertFalse(app.unblock_song(0))
+
+    def test_block_matches_key_even_if_renamed(self):
+        app.blocked.append({"title": "Bad", "artist": "Y", "key": "2"})
+        self.assertTrue(app.is_blocked(app.parse_track(shazam_line("Bad (Remix)", "Y", key="2"))))
+
+
+class ConfirmTests(Base):
+    def test_waits_then_shows(self):
+        app.display["confirm"] = True
+        with mock.patch.object(app, "CONFIRM_SECS", 0.05):
+            app.handle_line(shazam_line("New", "X"))
+            self.assertEqual(app.history, [])
+            time.sleep(0.2)
+        self.assertEqual([h["title"] for h in app.history], ["New"])
+
+    def test_superseded_match_dropped(self):
+        app.display["confirm"] = True
+        app.accept_track(app.parse_track(shazam_line("Real", "X", key="1")))
+        with mock.patch.object(app, "CONFIRM_SECS", 0.1):
+            app.handle_line(shazam_line("Fake", "Y", key="2"))
+            app.handle_line(shazam_line("Real", "X", key="1"))   # the real song again: Fake was a blip
+            time.sleep(0.3)
+        self.assertEqual([h["title"] for h in app.history], ["Real"])
+        self.assertEqual(app.current_track["title"], "Real")
+
+
+class RecentAndStatsTests(Base):
+    def test_recent_dedupes_and_ranges(self):
+        now = 10_000_000
+        for i, title in enumerate(["A", "B", "A", "C"]):
+            app.history.append({"title": title, "artist": "X", "time": now - 4000 + i * 1000})
+        app.display.update(range="latest")
+        self.assertEqual([i["title"] for i in app.recent_items(now)], ["C", "A", "B"])
+        app.display.update(range="hour")
+        self.assertEqual([i["title"] for i in app.recent_items(now)], ["C", "A", "B"])
+        app.display.update(layout="off")
+        self.assertEqual(app.recent_items(now), [])
+
+    def test_stats(self):
+        now = time.time()
+        for i in range(5):
+            app.history.append({"title": "A", "artist": "X", "genre": "Rock", "time": int(now - i * 3600)})
+        app.history.append({"title": "B", "artist": "Y", "genre": "", "time": int(now - 100)})
+        s = app.history_stats("week", now)
+        self.assertEqual(s["plays"], 6)
+        self.assertEqual(s["top_songs"][0], {"title": "A", "artist": "X", "count": 5, "album_art": ""})
+        self.assertEqual(s["genres"], [{"name": "Rock", "count": 5}])
+        self.assertEqual(s["genre_unknown"], 1)
+        self.assertEqual(len(s["daily"]), 7)
+        self.assertEqual(sum(s["hours"]), 6)
+
+    def test_history_days(self):
+        now = time.time()
+        app.history.extend([{"title": "Old", "artist": "X", "time": int(now - 3 * 86400)},
+                            {"title": "New", "artist": "X", "time": int(now - 10)}])
+        days = app.history_days(10, now)["days"]
+        self.assertEqual(days[0]["label"], "Today")
+        self.assertEqual(days[0]["items"][0]["title"], "New")
+        self.assertEqual(len(days), 2)
+
+
+class HelperTests(unittest.TestCase):
+    def test_split_nmcli(self):
+        self.assertEqual(wifi.split_nmcli(r"My\:Net:80:WPA2"), ["My:Net", "80", "WPA2"])
+        self.assertEqual(wifi.split_nmcli(r"back\\slash:1"), ["back\\slash", "1"])
+
+    def test_parse_networks(self):
+        nets = wifi.parse_networks("Home:40:WPA2\nCafe:90:\nHome:70:WPA2\n:50:WPA2\n")
+        self.assertEqual([n["ssid"] for n in nets], ["Cafe", "Home"])
+        self.assertTrue(nets[0]["open"])
+
+    def test_host_ok(self):
+        ok = ["localhost", "localhost:8080", "127.0.0.1", "192.168.1.20:80", "[::1]:80", "[fe80::1]",
+              "vinyl", "vinyl.local", "VINYL.LOCAL.", "vinyl.lan", "vinyl.home.arpa"]
+        bad = ["evil.com", "vinyl.evil.com", "vinyl.local.evil.com", "", "notvinyl.local"]
+        for h in ok:
+            self.assertTrue(app.host_ok(h, "vinyl"), h)
+        for h in bad:
+            self.assertFalse(app.host_ok(h, "vinyl"), h)
+
+    def test_hex(self):
+        self.assertEqual(app.normalize_hex("1DB954"), "#1db954")
+        self.assertEqual(app.normalize_hex("#abc"), "#aabbcc")
+        self.assertEqual(app.normalize_hex("red"), "")
+        self.assertEqual(app.accent_text("#ffffff"), "#000000")
+        self.assertEqual(app.accent_text("#000080"), "#ffffff")
+
+    def test_online(self):
+        cases = {"connected:full\n": True, "connected:limited\n": False, "disconnected:none\n": False,
+                 "connected:unknown\n": True}
+        for out, want in cases.items():
+            wifi._online["t"] = 0
+            with mock.patch.object(wifi, "nmcli", return_value=mock.Mock(returncode=0, stdout=out)):
+                self.assertEqual(wifi.online(), want, out)
+
+
+class RouteTests(Base):
+    def setUp(self):
+        super().setUp()
+        app.app.secret_key = b"x" * 32
+        app.auth.clear()
+        self.c = app.app.test_client()
+
+    def test_pages(self):
+        app.history.append({"title": "A", "artist": "X", "genre": "Rock", "time": int(time.time())})
+        for url in ("/", "/history", "/stats?range=all", "/current", "/api/recent"):
+            self.assertEqual(self.c.get(url).status_code, 200, url)
+
+    def test_wrong_host(self):
+        self.assertEqual(self.c.get("/", headers={"Host": "evil.com"}).status_code, 421)
+
+    def test_screen_only(self):
+        r = self.c.post("/api/device/reboot", json={}, environ_base={"REMOTE_ADDR": "192.168.1.9"})
+        self.assertEqual(r.status_code, 403)
+        r = self.c.post("/api/device/reboot", data={"x": "1"})
+        self.assertEqual(r.status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

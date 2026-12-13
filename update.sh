@@ -2,7 +2,7 @@
 # update.sh
 #
 # Update an existing SongRecPi from its git clone on the Pi:
-#   bash update.sh [--songrec] [--system] [--desktop | --lite]
+#   bash update.sh [--songrec] [--system] [--desktop | --lite] [--splash | --no-splash]
 #
 #   --songrec   also rebuild songrec from source (slow; needs ~1.5 GB free)
 #   --system    also run `apt full-upgrade` first
@@ -20,7 +20,7 @@ main() {
     for arg in "$@"; do
         case "$arg" in
             --system) system=1 ;;
-            --songrec|--desktop|--lite) args+=("$arg") ;;
+            --songrec|--desktop|--lite|--splash|--no-splash) args+=("$arg") ;;
             -h|--help) sed -n '2,12p' "${BASH_SOURCE[0]}"; exit 0 ;;
             *) echo "Unknown option: $arg" >&2; exit 2 ;;
         esac

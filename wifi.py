@@ -184,6 +184,71 @@ def clear_state():
         pass
 
 
+_online = {"t": 0.0, "value": None}
+
+
+def online() -> Optional[bool]:
+    """True when NetworkManager reaches the internet, False when it doesn't (no network, or
+    Wi-Fi without internet), None when it can't tell. Cached: the screen asks every second."""
+    if time.time() - _online["t"] < 5:
+        return _online["value"]
+    result = nmcli("-t", "-f", "STATE,CONNECTIVITY", "general", timeout=5)
+    value = None
+    if result.returncode == 0 and result.stdout.strip():
+        fields = split_nmcli(result.stdout.strip().splitlines()[0]) + ["", ""]
+        state, connectivity = fields[0], fields[1]
+        if connectivity in ("full", "limited", "portal", "none"):
+            value = connectivity == "full"      # "limited": joined, but no internet
+        else:                                   # connectivity checking is off
+            value = state.startswith("connected")
+    _online.update(t=time.time(), value=value)
+    return value
+
+
+def _sudo_systemctl(*args) -> Optional[str]:
+    cmd = SUDO + ["systemctl"] + list(args)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return str(e)
+    return None if r.returncode == 0 else (r.stderr.strip() or "exit %d" % r.returncode)
+
+
+def start_setup() -> Optional[str]:
+    """Wi-Fi Setup on the Pi's screen: start the setup hotspot now (wifi-portal-start.sh skips
+    its wait when it finds force-setup). Returns an error message, or None."""
+    flag = os.path.join(os.path.dirname(STATE_FILE), "force-setup")
+    try:
+        open(flag, "w").close()
+    except OSError as e:
+        return "Couldn't start Wi-Fi setup: %s" % e
+    err = _sudo_systemctl("restart", "--no-block", "wifi-portal.service")
+    if err:
+        try:
+            os.remove(flag)   # or the next boot would go straight to setup
+        except OSError:
+            pass
+        return "Couldn't start Wi-Fi setup (%s). Update SongRecPi once to allow it." % err
+    return None
+
+
+def cancel_setup() -> Optional[str]:
+    """Leave setup: drop the hotspot so the Pi rejoins a saved network. Returns an error, or None."""
+    _sudo_systemctl("stop", "wifi-portal.service")
+    down = nmcli("connection", "down", CONF["HOTSPOT_CON"], sudo=True, timeout=20)
+    clear_state()
+    nmcli("device", "connect", CONF["WIFI_IFACE"], sudo=True, timeout=30)   # best saved network
+    err = (down.stderr or "").strip()
+    if down.returncode and "not an active" not in err and "unknown connection" not in err.lower():
+        return "Couldn't leave Wi-Fi setup (%s)" % err
+    return None
+
+
+def reboot() -> Optional[str]:
+    err = _sudo_systemctl("reboot")
+    return ("Couldn't reboot (%s). Update SongRecPi once to allow it." % err) if err else None
+
+
 def in_setup() -> bool:
     state = read_state()
     return bool(state and state.get("mode") == "setup")

@@ -1,0 +1,19 @@
+# Installed by install.sh with the boot splash (--splash). Starts fbcp (which copies the
+# HDMI screen to the SPI panel) early in boot instead of from /etc/rc.local, so the boot
+# splash shows on the panel. Without the splash fbcp stays in rc.local.
+[Unit]
+Description=SongRecPi: mirror the screen to the SPI panel from early boot
+DefaultDependencies=no
+After=systemd-udevd.service
+Before=plymouth-start.service
+
+[Service]
+Type=simple
+# The panel's framebuffer appears once its overlay's driver loads.
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 100); do [ -e /dev/fb1 ] && exit 0; sleep 0.1; done; exit 0'
+ExecStart=/usr/local/bin/fbcp
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=sysinit.target

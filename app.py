@@ -8,7 +8,9 @@ Features:
 - Mute: stops songrec entirely (the mic is not read) until unmuted. Toggled by tapping
   the screen or from the settings page; remembered across restarts.
 - Recently Heard on the idle screen (rows / single / columns, latest or a time range,
-  cycling); recognition history with streaming links, kept in ~/.local/state/songrecpi.
+  cycling); history with streaming links and genres, kept in ~/.local/state/songrecpi.
+- Wrong matches: "Wrong song" blocks a song for good; A -> B -> A drops B from history;
+  optional "wait to confirm" holds a new song for CONFIRM_SECS.
 - Fast shutdown: tracks subprocess; terminates on SIGINT/SIGTERM and exits.
 - /kiosk: the on-screen UI (Chromium kiosk):
     * Centered translucent panel that grows with content but keeps >=5px margin to edges.
@@ -18,10 +20,12 @@ Features:
     * After IDLE_TIMEOUT without a new recognition: Recently Heard (or just "Listening...",
       big in the center or small at the bottom); after QUIET_AFTER more it stops pulsing.
     * Muted: the idle screen with a red "Muted" in place of "Listening...".
-    * Hold anywhere for a second: settings screen with the settings page QR and Check for
-      Updates (pulls from GitHub and reinstalls; the Pi's own screen only).
+    * Hold anywhere for a second: settings screen with the settings page QR, Check for
+      Updates (pulls from GitHub and reinstalls), Wi-Fi Setup and Reboot (the Pi's own
+      screen only). "No Internet" in amber when NetworkManager has no internet.
     * WiFi setup view (two QR codes + status) while the setup hotspot is running.
-- /: settings page for phones/browsers on the home network (mute, history, display, WiFi).
+- /: settings page for phones/browsers on the home network (mute, history by day, stats,
+  display, WiFi, accent color, optional login). Only answers to the Pi's own names/IPs.
   While the setup hotspot is up it is the WiFi setup (captive) portal instead.
 Environment Variables:
     SONGREC_PATH              (default: ~/.cargo/bin/songrec)
@@ -43,15 +47,19 @@ import json
 import time
 import signal
 import socket
+import ipaddress
 import logging
+import datetime
 import threading
 import subprocess
+from collections import Counter
 from functools import lru_cache
 from typing import Dict, Any, List, Optional
 from urllib.parse import quote_plus, urlparse
 
 from flask import (Flask, jsonify, Response, abort, flash, redirect, render_template,
-                   request, url_for)
+                   request, session, url_for)
+from werkzeug.security import check_password_hash, generate_password_hash
 
 import wifi
 
@@ -65,13 +73,16 @@ IDLE_TIMEOUT = int(os.environ.get("IDLE_TIMEOUT", "600"))
 QUIET_AFTER = int(os.environ.get("QUIET_AFTER", "300"))
 DATA_DIR = os.environ.get("DATA_DIR", os.path.expanduser("~/.local/state/songrecpi"))
 PORTAL_URL = "http://10.42.0.1/"
-HISTORY_MAX = 200
+HISTORY_MAX = 5000      # a few years of listening; the stats are made from it
+CONFIRM_SECS = 20       # "Wait to confirm new songs": how long a new match must stand
+BLIP_SECS = 120         # A, B, then A again within this: B is dropped from history
 # Idle screen ("Recently Heard"): layout -> songs per page, and how far back to cycle.
 IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "off": 1}
 IDLE_LABELS = ("center", "bottom")   # "Listening..." when Recently Heard is off
 IDLE_RANGES = {"latest": 0, "hour": 3600, "day": 86400, "week": 7 * 86400,
                "month": 30 * 86400, "all": -1}
 LATEST_COUNT = 3
+DEFAULT_ACCENT = "#1db954"
 HISTORY_REPEAT_SECS = 30 * 60   # same song again within this window isn't logged twice
 
 BACKOFF_MIN = 3
@@ -105,7 +116,11 @@ wake_event = threading.Event()   # set to wake the worker (unmute / shutdown)
 proc_ref: Optional[subprocess.Popen] = None   # reference to songrec subprocess
 history: List[Dict[str, Any]] = []
 muted = False
-display = {"layout": "rows", "range": "latest", "label": "center"}   # idle screen (settings page)
+display = {"layout": "rows", "range": "latest", "label": "center",   # idle screen (settings page)
+           "confirm": False}
+site = {"accent": DEFAULT_ACCENT}   # settings page look
+blocked: List[Dict[str, Any]] = []  # "Wrong song" in History: never shown or saved again
+pending_token = 0                   # confirm mode: bumped by every match
 listen_started = time.time()     # when listening (re)started: app start or unmute
 
 
@@ -139,59 +154,112 @@ def load_persisted_state():
         display["range"] = state["range"]
     if state.get("label") in IDLE_LABELS:
         display["label"] = state["label"]
+    display["confirm"] = bool(state.get("confirm"))
+    site["accent"] = normalize_hex(state.get("accent", "")) or DEFAULT_ACCENT
+    global blocked
+    loaded_blocked = _load_json("blocked.json", [])
+    blocked = [b for b in loaded_blocked if isinstance(b, dict)] if isinstance(loaded_blocked, list) else []
     loaded = _load_json("history.json", [])
     history = loaded[-HISTORY_MAX:] if isinstance(loaded, list) else []
 
 # --------------------------------------------------------------------------------------
 # SongRec Worker
 # --------------------------------------------------------------------------------------
-def handle_line(raw_line: str):
+def parse_track(raw_line: str) -> Optional[Dict[str, Any]]:
+    """One line of `songrec listen --json` (Shazam's whole answer) -> the fields we keep.
+    songrec prints a line only when the match differs from its previous one."""
     line = raw_line.strip()
     if not line or not line.startswith("{"):
-        return
+        return None
     try:
         data = json.loads(line)
     except json.JSONDecodeError:
-        return
+        return None
     track = data.get("track") if isinstance(data, dict) else None
     if not isinstance(track, dict):
-        return
-    title = track.get("title") or "-"
-    artist = track.get("subtitle") or "-"
+        return None
     images = track.get("images") or {}
     album_art = images.get("coverart") or images.get("coverarthq") or ""
-    if not album_art.startswith("https://"):
+    if not isinstance(album_art, str) or not album_art.startswith("https://"):
         album_art = ""   # it ends up inside CSS url(); only accept plain https links
-    shazam_url = track.get("url") or ""
-    album = track_album(track)
-    now = int(time.time())
+    genres = track.get("genres") if isinstance(track.get("genres"), dict) else {}
+    return {
+        "title": str(track.get("title") or "-"),
+        "artist": str(track.get("subtitle") or "-"),
+        "album": track_album(track),
+        "album_art": album_art,
+        "shazam": str(track.get("url") or ""),
+        "genre": str(genres.get("primary") or ""),
+        "key": str(track.get("key") or ""),
+    }
 
+
+def same_song(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    return a.get("title") == b.get("title") and a.get("artist") == b.get("artist")
+
+
+def is_blocked(t: Dict[str, Any]) -> bool:
+    return any(same_song(t, b) or (t.get("key") and t.get("key") == b.get("key")) for b in blocked)
+
+
+def handle_line(raw_line: str):
+    t = parse_track(raw_line)
+    if not t:
+        return
+    if is_blocked(t):
+        log.info("Ignoring blocked song: %s - %s", t["artist"], t["title"])
+        return
+    if not display.get("confirm"):
+        accept_track(t)
+        return
+    # Confirm mode: a new song shows only if no other match replaces it within CONFIRM_SECS
+    # (sound-alikes tend to come up once, between matches of the real song).
+    global pending_token
     with track_lock:
-        changed = (
-            title != current_track["title"] or
-            artist != current_track["artist"] or
-            album_art != current_track["album_art"]
-        )
-        current_track.update({
-            "title": title,
-            "artist": artist,
-            "album_art": album_art,
-            "updated": now
-        })
+        pending_token += 1
+        token = pending_token
+        showing = current_track["updated"] > 0 and same_song(t, current_track)
+    if showing:
+        accept_track(t)   # back to the song on screen: whatever was pending was a blip
+        return
+    log.info("Waiting to confirm: %s - %s", t["artist"], t["title"])
+    timer = threading.Timer(CONFIRM_SECS, accept_pending, args=(token, t))
+    timer.daemon = True
+    timer.start()
+
+
+def accept_pending(token: int, t: Dict[str, Any]):
+    with track_lock:
+        if token != pending_token or muted:
+            return
+    accept_track(t)
+
+
+def accept_track(t: Dict[str, Any], now: Optional[int] = None):
+    now = int(time.time()) if now is None else now
+    removed_blip = None
+    with track_lock:
+        changed = not same_song(t, current_track) or t["album_art"] != current_track["album_art"]
+        current_track.update(title=t["title"], artist=t["artist"], album_art=t["album_art"], updated=now)
+        # A -> B -> A within BLIP_SECS: B was most likely a wrong match; drop it from history.
+        if (len(history) >= 2 and same_song(t, history[-2]) and not same_song(t, history[-1])
+                and now - history[-1]["time"] < BLIP_SECS):
+            removed_blip = history.pop()
         last = history[-1] if history else None
         # After a restart or unmute the song that was playing is recognized again.
-        repeat = bool(last and last["title"] == title and last["artist"] == artist and
-                      now - last["time"] < HISTORY_REPEAT_SECS)
-        if changed and not repeat:
-            history.append({"title": title, "artist": artist, "album": album,
-                            "album_art": album_art, "shazam": shazam_url, "time": now})
-            del history[:-HISTORY_MAX]
-            snapshot = list(history)
-
-    if changed:
-        log.info("Track: %s - %s", artist, title)
+        repeat = bool(last and same_song(last, t) and now - last["time"] < HISTORY_REPEAT_SECS)
         if not repeat:
-            _save_json("history.json", snapshot)
+            history.append(dict(t, time=now))
+            del history[:-HISTORY_MAX]
+        snapshot = list(history) if (removed_blip or not repeat) else None
+
+    if removed_blip:
+        log.info("Dropped a likely wrong match from history: %s - %s",
+                 removed_blip["artist"], removed_blip["title"])
+    if changed:
+        log.info("Track: %s - %s", t["artist"], t["title"])
+    if snapshot is not None:
+        _save_json("history.json", snapshot)
 
 
 def track_album(track: Dict[str, Any]) -> str:
@@ -289,15 +357,64 @@ def songrec_worker():
 
 
 def save_state():
-    _save_json("state.json", dict(display, muted=muted))
+    _save_json("state.json", dict(display, muted=muted, accent=site["accent"]))
 
 
-def set_display(layout: str, range_: str, label: str) -> bool:
+def normalize_hex(value: str) -> str:
+    """'#1DB954', '1db954' or '#1b5' -> '#1db954'; anything else -> ''."""
+    v = str(value or "").strip().lower().lstrip("#")
+    if len(v) == 3:
+        v = "".join(c * 2 for c in v)
+    return "#" + v if len(v) == 6 and all(c in "0123456789abcdef" for c in v) else ""
+
+
+def accent_text(hex_color: str) -> str:
+    """Black or white, whichever reads better on the accent color (WCAG luminance)."""
+    def lin(c):
+        c = c / 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    return "#000000" if (lum + 0.05) / 0.05 > 1.05 / (lum + 0.05) else "#ffffff"
+
+
+def block_song(when: int, title: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """'Wrong song' on a history entry: block it and remove all its plays. Returns it."""
+    with track_lock:
+        match = next((h for h in reversed(history) if h.get("time") == when and
+                      (title is None or h.get("title") == title)), None)
+        if not match:
+            return None
+        entry = {k: match.get(k, "") for k in ("title", "artist", "key", "album_art")}
+        if not is_blocked(entry):
+            blocked.append(entry)
+        history[:] = [h for h in history if not is_blocked(h)]
+        if same_song(entry, current_track):
+            current_track["updated"] = 0   # off the screen now
+        snap_h, snap_b = list(history), list(blocked)
+    _save_json("history.json", snap_h)
+    _save_json("blocked.json", snap_b)
+    log.info("Blocked: %s - %s", entry["artist"], entry["title"])
+    return entry
+
+
+def unblock_song(index: int) -> bool:
+    with track_lock:
+        if not 0 <= index < len(blocked):
+            return False
+        entry = blocked.pop(index)
+        snap = list(blocked)
+    _save_json("blocked.json", snap)
+    log.info("Unblocked: %s - %s", entry.get("artist"), entry.get("title"))
+    return True
+
+
+def set_display(layout: str, range_: str, label: str, confirm: bool) -> bool:
     if layout not in IDLE_LAYOUTS or range_ not in IDLE_RANGES or label not in IDLE_LABELS:
         return False
-    display.update(layout=layout, range=range_, label=label)
+    display.update(layout=layout, range=range_, label=label, confirm=bool(confirm))
     save_state()
-    log.info("Idle screen: %s, %s, label %s", layout, range_, label)
+    log.info("Idle screen: %s, %s, label %s; confirm new songs: %s", layout, range_, label, confirm)
     return True
 
 
@@ -477,7 +594,41 @@ def _load_path_json(path: str) -> Any:
 # Flask App
 # --------------------------------------------------------------------------------------
 app = Flask(__name__)
-app.secret_key = os.urandom(16)   # only for flash() messages; sessions needn't survive restarts
+app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True,
+                  PERMANENT_SESSION_LIFETIME=datetime.timedelta(days=90))
+
+
+LOCAL_SUFFIXES = ("local", "lan", "home", "home.arpa", "internal", "localdomain")
+
+
+def host_ok(host_header: Optional[str], hostname: Optional[str] = None) -> bool:
+    """Only answer requests addressed to this Pi: localhost, an IP address, or its own name
+    (vinyl, vinyl.local, vinyl.lan, ...). Blocks DNS rebinding, where a web page points its
+    own domain at the Pi so the browser treats the Pi as part of that site."""
+    host = (host_header or "").strip().lower()
+    if host.startswith("["):
+        host = host[1:host.find("]")]
+    elif host.count(":") == 1:
+        host = host.rsplit(":", 1)[0]
+    host = host.rstrip(".")
+    if host == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(host.split("%")[0])
+        return True
+    except ValueError:
+        pass
+    name = (hostname or socket.gethostname()).lower()
+    return bool(name) and (host == name or host in ["%s.%s" % (name, s) for s in LOCAL_SUFFIXES])
+
+
+@app.before_request
+def check_host():
+    # During Wi-Fi setup every name leads here on purpose (the captive portal).
+    if not host_ok(request.host) and not wifi.in_setup():
+        return Response("Unexpected host name. Open the Pi by its name or address.\n", 421,
+                        mimetype="text/plain")
+    return None
 
 
 @app.before_request
@@ -494,6 +645,16 @@ def same_origin_posts():
 @app.template_filter("clock")
 def clock_filter(ts):
     return time.strftime("%a %d %b, %H:%M", time.localtime(ts))
+
+
+@app.template_filter("hhmm")
+def hhmm_filter(ts):
+    return time.strftime("%H:%M", time.localtime(ts))
+
+
+@app.template_filter("date")
+def date_filter(ts):
+    return time.strftime("%-d %b %Y", time.localtime(ts))
 
 
 @app.route("/kiosk")
@@ -515,6 +676,7 @@ def current():
     data["view"] = kiosk_view(now)
     data["muted"] = muted
     data["setup"] = wifi.read_state()
+    data["online"] = wifi.online()
     with track_lock:
         last = history[-1]["time"] if history else 0
         count = len(history)
@@ -534,7 +696,7 @@ def api_recent():
 @app.route("/settings/display", methods=["POST"])
 def settings_display():
     ok = set_display(request.form.get("layout", ""), request.form.get("range", ""),
-                     request.form.get("label", display["label"]))
+                     request.form.get("label", display["label"]), request.form.get("confirm") == "on")
     flash("Display settings saved." if ok else "Unknown display setting.", "ok" if ok else "error")
     return redirect(url_for("index") + "#display", code=303)
 
@@ -573,33 +735,282 @@ def qr(name):
     return Response(svg, mimetype="image/svg+xml", headers={"Cache-Control": cache})
 
 
-def history_items() -> List[Dict[str, Any]]:
-    """Newest first, with streaming links (copies, so links aren't saved to disk)."""
+HISTORY_PAGE = 150   # entries on the settings page before "Show more"
+
+
+def day_label(ts: float, now: float) -> str:
+    day = datetime.date.fromtimestamp(ts)
+    today = datetime.date.fromtimestamp(now)
+    if day == today:
+        return "Today"
+    if day == today - datetime.timedelta(days=1):
+        return "Yesterday"
+    fmt = "%A %-d %B" if (today - day).days < 7 else "%a %-d %b" + (" %Y" if day.year != today.year else "")
+    return day.strftime(fmt)
+
+
+def history_days(limit: int, now: float) -> Dict[str, Any]:
+    """The newest `limit` plays grouped by day (Today, Yesterday, dates), with streaming links."""
     with track_lock:
-        items = [dict(h) for h in reversed(history)]
+        items = [dict(h) for h in reversed(history[-limit:])] if limit > 0 else []
+        total = len(history)
+    days: List[Dict[str, Any]] = []
     for item in items:
         item["links"] = streaming_links(item)
-    return items
+        label = day_label(item.get("time", 0), now)
+        if not days or days[-1]["label"] != label:
+            days.append({"label": label, "items": []})
+        days[-1]["items"].append(item)
+    return {"days": days, "more": total > limit, "limit": limit, "total": total}
+
+
+STATS_RANGES = {"week": 7, "month": 30, "year": 365, "all": 0}
+
+
+def history_stats(range_name: str, now: float) -> Dict[str, Any]:
+    """Numbers and chart data for the Stats tab."""
+    days = STATS_RANGES.get(range_name, 30)
+    with track_lock:
+        items = [dict(h) for h in history if days == 0 or now - h.get("time", 0) <= days * 86400]
+    songs: Counter = Counter()
+    art: Dict[Any, str] = {}
+    for h in items:
+        key = (h.get("title", ""), h.get("artist", ""))
+        songs[key] += 1
+        art[key] = h.get("album_art") or art.get(key, "")
+    artists = Counter(h.get("artist", "") for h in items)
+    genres = Counter(h["genre"] for h in items if h.get("genre"))
+    hours = [0] * 24
+    weekdays = [0] * 7
+    per_day: Counter = Counter()
+    for h in items:
+        t = time.localtime(h.get("time", 0))
+        hours[t.tm_hour] += 1
+        weekdays[t.tm_wday] += 1
+        per_day[datetime.date.fromtimestamp(h.get("time", 0))] += 1
+    # Plays per day: the last 7 or 30 days (a year or all time: the last 30).
+    n = 7 if days == 7 else 30
+    today = datetime.date.fromtimestamp(now)
+    daily = [{"date": d, "label": d.strftime("%-d %b"), "count": per_day.get(d, 0)}
+             for d in (today - datetime.timedelta(days=i) for i in range(n - 1, -1, -1))]
+    genre_list = genres.most_common()
+    if len(genre_list) > 7:   # a donut with more slices than this is unreadable
+        genre_list = genre_list[:6] + [("Other", sum(c for _, c in genre_list[6:]))]
+    first = min((h.get("time", 0) for h in items), default=0)
+    return {
+        "range": range_name if range_name in STATS_RANGES else "month",
+        "plays": len(items),
+        "songs": len(songs),
+        "artists": len(artists),
+        "active_days": len(per_day),
+        "first": first,
+        "top_songs": [{"title": k[0], "artist": k[1], "count": c, "album_art": art.get(k, "")}
+                      for k, c in songs.most_common(10)],
+        "top_artists": [{"name": a, "count": c} for a, c in artists.most_common(10)],
+        "genres": [{"name": g, "count": c} for g, c in genre_list],
+        "genre_unknown": len(items) - sum(genres.values()),
+        "hours": hours,
+        "weekdays": weekdays,
+        "daily": daily,
+    }
 
 
 @app.route("/")
 def index():
     if wifi.in_setup():
         return setup_page()
+    now = time.time()
     with track_lock:
         track = dict(current_track)
+        blocked_list = list(blocked)
     return render_template(
         "settings.html",
-        track=track, view=kiosk_view(time.time()), muted=muted, history=history_items(),
+        track=track, view=kiosk_view(now), muted=muted, hist=history_days(HISTORY_PAGE, now),
+        stats=history_stats(request.args.get("stats", "month"), now), blocked=blocked_list,
         saved=wifi.saved_networks(), visible=wifi.visible_networks(), display=display,
-        urls=settings_urls(),
+        urls=settings_urls(), auth_user=auth.get("username", ""),
     )
 
 
 @app.route("/history")
 def history_fragment():
-    """Just the history list, for the settings page's Refresh button."""
-    return render_template("_history.html", history=history_items())
+    """Just the history list, for the settings page's Refresh / Show more buttons."""
+    try:
+        limit = max(1, min(HISTORY_MAX, int(request.args.get("limit", HISTORY_PAGE))))
+    except ValueError:
+        limit = HISTORY_PAGE
+    return render_template("_history.html", hist=history_days(limit, time.time()))
+
+
+@app.route("/stats")
+def stats_fragment():
+    return render_template("_stats.html", stats=history_stats(request.args.get("range", "month"), time.time()))
+
+
+@app.route("/history/block", methods=["POST"])
+def history_block():
+    try:
+        entry = block_song(int(request.form.get("time", "")), request.form.get("title"))
+    except ValueError:
+        entry = None
+    if entry:
+        flash("“%s” won't be shown or saved again (unblock it at the bottom of History)."
+              % entry["title"], "ok")
+    else:
+        flash("That song isn't in the history any more.", "error")
+    return redirect(url_for("index") + "#history", code=303)
+
+
+@app.route("/history/unblock", methods=["POST"])
+def history_unblock():
+    try:
+        ok = unblock_song(int(request.form.get("index", "")))
+    except ValueError:
+        ok = False
+    flash("Unblocked." if ok else "That song isn't blocked.", "ok" if ok else "error")
+    return redirect(url_for("index") + "#history", code=303)
+
+
+@app.route("/settings/site", methods=["POST"])
+def settings_site():
+    color = normalize_hex(request.form.get("accent", ""))
+    if request.form.get("reset"):
+        color = DEFAULT_ACCENT
+    if not color:
+        flash("Use a hex color like #1db954.", "error")
+    else:
+        site["accent"] = color
+        save_state()
+        flash("Accent color saved.", "ok")
+    return redirect(url_for("index") + "#site", code=303)
+
+
+@app.route("/settings/login", methods=["POST"])
+def settings_login():
+    if request.form.get("action") == "off":
+        save_auth({})
+        session.clear()
+        flash("Login turned off: anyone on your network can open this page.", "ok")
+        return redirect(url_for("index") + "#site", code=303)
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+    if not username:
+        flash("Enter a username.", "error")
+    elif not password and not auth:
+        flash("Enter a password.", "error")
+    elif password and len(password) < 6:
+        flash("Use a password of at least 6 characters.", "error")
+    elif password != request.form.get("password2", ""):
+        flash("The passwords don't match.", "error")
+    else:
+        save_auth({"username": username,
+                   "hash": generate_password_hash(password) if password else auth["hash"]})
+        session.clear()
+        session.permanent = True
+        session["user"] = username
+        flash("Login saved. This page now asks for it (the Pi's own screen never does).", "ok")
+    return redirect(url_for("index") + "#site", code=303)
+
+
+# ----- Optional login for the settings page ------------------------------------------
+# Off until a username and password are set on the Site tab. The Pi's own screen
+# (localhost) and the Wi-Fi setup portal never ask. Forgot it? Delete auth.json in DATA_DIR.
+auth: Dict[str, str] = {}
+login_failures: Dict[str, List[float]] = {}
+
+
+def load_auth():
+    global auth
+    data = _load_json("auth.json", {})
+    auth = data if isinstance(data, dict) and data.get("username") and data.get("hash") else {}
+
+
+def save_auth(data: Dict[str, str]):
+    global auth
+    auth = dict(data)
+    if auth:
+        _save_json("auth.json", auth)
+        try:
+            os.chmod(os.path.join(DATA_DIR, "auth.json"), 0o600)
+        except OSError:
+            pass
+    else:
+        try:
+            os.remove(os.path.join(DATA_DIR, "auth.json"))
+        except FileNotFoundError:
+            pass
+    log.info("Settings page login %s", "on for %s" % auth["username"] if auth else "off")
+
+
+def secret_key() -> bytes:
+    """Kept in DATA_DIR so logins survive restarts and updates."""
+    path = os.path.join(DATA_DIR, "secret.key")
+    try:
+        with open(path, "rb") as f:
+            key = f.read()
+        if len(key) >= 32:
+            return key
+    except OSError:
+        pass
+    key = os.urandom(32)
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(key)
+    except OSError:
+        log.warning("Couldn't save the session key; logins end when the app restarts.")
+    return key
+
+
+@app.before_request
+def require_login():
+    if auth and not os.path.exists(os.path.join(DATA_DIR, "auth.json")):
+        load_auth()   # deleted over SSH (forgotten password): login off
+    if not auth or from_this_pi() or wifi.in_setup():
+        return None
+    if request.endpoint in ("login", "captive_detect") or session.get("user") == auth["username"]:
+        return None
+    if request.method == "GET" and request.endpoint in ("index", "history_fragment", "stats_fragment"):
+        return redirect(url_for("login", next=request.full_path.rstrip("?")))
+    return Response("Log in first.\n", 401, mimetype="text/plain")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not auth:
+        return redirect(url_for("index"))
+    error = ""
+    if request.method == "POST":
+        ip = request.remote_addr or ""
+        recent = [t for t in login_failures.get(ip, []) if time.time() - t < 300]
+        if len(recent) >= 5:
+            error = "Too many tries. Wait a few minutes."
+        elif (request.form.get("username", "").strip() == auth["username"] and
+              check_password_hash(auth["hash"], request.form.get("password", ""))):
+            login_failures.pop(ip, None)
+            session.clear()
+            session.permanent = True
+            session["user"] = auth["username"]
+            nxt = request.args.get("next", "")
+            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("index"))
+        else:
+            login_failures[ip] = recent + [time.time()]
+            time.sleep(1)
+            error = "Wrong username or password."
+    return render_template("login.html", error=error)
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.context_processor
+def site_vars():
+    return {"accent": site["accent"], "accent_text": accent_text(site["accent"]),
+            "login_on": bool(auth), "logged_in_as": session.get("user") if auth else None}
 
 
 @app.route("/wifi/add", methods=["POST"])
@@ -633,10 +1044,36 @@ def api_update():
 
 @app.route("/api/update/install", methods=["POST"])
 def api_update_install():
-    # Only the Pi's own screen, and only JSON (a plain cross-site form can't send it).
+    _screen_only()
+    error = update_start()
+    return jsonify({"error": error}) if error else jsonify({"ok": True})
+
+
+# ----- Wi-Fi Setup and Reboot on the settings screen (the Pi's own screen only) ------
+def _screen_only():
+    # A plain cross-site form can't send JSON, and the Pi's screen is the only local client.
     if not from_this_pi() or not request.is_json:
         abort(403)
-    error = update_start()
+
+
+@app.route("/api/device/setup", methods=["POST"])
+def api_device_setup():
+    _screen_only()
+    error = wifi.start_setup()
+    return jsonify({"error": error}) if error else jsonify({"ok": True})
+
+
+@app.route("/api/device/setup/cancel", methods=["POST"])
+def api_device_setup_cancel():
+    _screen_only()
+    error = wifi.cancel_setup()
+    return jsonify({"error": error}) if error else jsonify({"ok": True})
+
+
+@app.route("/api/device/reboot", methods=["POST"])
+def api_device_reboot():
+    _screen_only()
+    error = wifi.reboot()
     return jsonify({"error": error}) if error else jsonify({"ok": True})
 
 
@@ -721,6 +1158,8 @@ def start_background_threads():
 # --------------------------------------------------------------------------------------
 def main():
     load_persisted_state()
+    load_auth()
+    app.secret_key = secret_key()
     start_background_threads()
     host = os.environ.get("HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", "80"))

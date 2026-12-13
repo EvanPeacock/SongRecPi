@@ -1,0 +1,106 @@
+{# The Stats tab: tiles, plays per day, time of day, day of week, top songs/artists, genres.
+   Charts are inline SVG drawn here, so nothing is loaded from the internet. #}
+<div class="ranges" role="tablist">
+    {% for value, name in [("week", "Week"), ("month", "Month"), ("year", "Year"), ("all", "All time")] %}
+    <button type="button" class="small {{ '' if stats.range == value else 'secondary' }}" data-range="{{ value }}">{{ name }}</button>
+    {% endfor %}
+</div>
+
+{% if not stats.plays %}
+<p>Nothing heard in this period yet.</p>
+{% else %}
+<div class="tiles">
+    <div class="tile"><b>{{ stats.plays }}</b>plays</div>
+    <div class="tile"><b>{{ stats.songs }}</b>songs</div>
+    <div class="tile"><b>{{ stats.artists }}</b>artists</div>
+    <div class="tile"><b>{{ stats.active_days }}</b>days</div>
+</div>
+<p class="since">Since {{ stats.first | date }}</p>
+
+{% macro bars(values, labels, every, height=90) %}
+{% set n = values|length %}
+{% set top = (values|max) or 1 %}
+{% set w = 300 / n %}
+<svg class="chart" viewBox="0 0 300 {{ height + 16 }}" role="img">
+    <line x1="0" y1="{{ height }}" x2="300" y2="{{ height }}" class="axis"/>
+    {% for v in values %}
+    {% set h = (v / top * (height - 12)) if v else 0 %}
+    <rect x="{{ loop.index0 * w + w * 0.15 }}" y="{{ height - h }}" width="{{ w * 0.7 }}" height="{{ h }}" rx="1.5" class="bar">
+        <title>{{ labels[loop.index0] }}: {{ v }} play{{ "" if v == 1 else "s" }}</title>
+    </rect>
+    {% if v == top and v %}<text x="{{ loop.index0 * w + w / 2 }}" y="{{ height - h - 3 }}" class="val">{{ v }}</text>{% endif %}
+    {% if loop.first and every > 1 %}<text x="{{ w * 0.15 }}" y="{{ height + 12 }}" class="lbl" text-anchor="start">{{ labels[0] }}</text>
+    {% elif loop.index0 % every == 0 %}<text x="{{ loop.index0 * w + w / 2 }}" y="{{ height + 12 }}" class="lbl">{{ labels[loop.index0] }}</text>{% endif %}
+    {% endfor %}
+</svg>
+{% endmacro %}
+
+<h3>Plays per day</h3>
+{% set dl = stats.daily %}
+{{ bars(dl|map(attribute="count")|list, dl|map(attribute="label")|list, 1 if dl|length <= 7 else 7) }}
+
+<h3>Time of day</h3>
+{{ bars(stats.hours, ["12am","1am","2am","3am","4am","5am","6am","7am","8am","9am","10am","11am","12pm","1pm","2pm","3pm","4pm","5pm","6pm","7pm","8pm","9pm","10pm","11pm"], 6) }}
+
+<h3>Day of the week</h3>
+{{ bars(stats.weekdays, ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"], 1) }}
+
+<h3>Top songs</h3>
+{% set top = stats.top_songs[0].count %}
+<ol class="top">
+    {% for s in stats.top_songs %}
+    <li>
+        <div class="art" {% if s.album_art %}style="background-image:url('{{ s.album_art }}')"{% endif %}></div>
+        <div class="meta">
+            <div class="title">{{ s.title }}</div>
+            <div class="artist">{{ s.artist }}</div>
+            <div class="meter"><span style="width:{{ (s.count / top * 100)|round(1) }}%"></span></div>
+        </div>
+        <div class="n">{{ s.count }}×</div>
+    </li>
+    {% endfor %}
+</ol>
+
+<h3>Top artists</h3>
+{% set top = stats.top_artists[0].count %}
+<ol class="top artists">
+    {% for a in stats.top_artists %}
+    <li>
+        <div class="meta">
+            <div class="title">{{ a.name }}</div>
+            <div class="meter"><span style="width:{{ (a.count / top * 100)|round(1) }}%"></span></div>
+        </div>
+        <div class="n">{{ a.count }}×</div>
+    </li>
+    {% endfor %}
+</ol>
+
+<h3>Genres</h3>
+{% if stats.genres %}
+{% set total = stats.genres|sum(attribute="count") %}
+{% set colors = ["#4e9af1", "#f28e2c", "#e15759", "#76b7b2", "#edc948", "#b07aa1", "#9c9c9c"] %}
+<div class="donut-row">
+    <svg class="donut" viewBox="0 0 42 42" role="img">
+        {% set ns = namespace(offset=25) %}
+        {% for g in stats.genres %}
+        {% set pct = g.count / total * 100 %}
+        <circle cx="21" cy="21" r="15.915" fill="none" stroke="{{ colors[loop.index0 % 7] }}" stroke-width="6"
+                stroke-dasharray="{{ pct }} {{ 100 - pct }}" stroke-dashoffset="{{ ns.offset }}">
+            <title>{{ g.name }}: {{ g.count }}</title>
+        </circle>
+        {% set ns.offset = ns.offset - pct %}
+        {% endfor %}
+        <text x="21" y="22.5" class="donut-n">{{ stats.genres|length }}</text>
+        <text x="21" y="27" class="donut-l">genre{{ "" if stats.genres|length == 1 else "s" }}</text>
+    </svg>
+    <ul class="legend">
+        {% for g in stats.genres %}
+        <li><i style="background:{{ colors[loop.index0 % 7] }}"></i>{{ g.name }} <span>{{ (g.count / total * 100)|round|int }}%</span></li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+{% if stats.genre_unknown %}
+<p class="since">{{ stats.genre_unknown }} play{{ "" if stats.genre_unknown == 1 else "s" }} from before genres were saved {{ "isn't" if stats.genre_unknown == 1 else "aren't" }} counted.</p>
+{% endif %}
+{% endif %}

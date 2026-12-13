@@ -14,19 +14,25 @@ A Raspberry Pi kiosk that continuously listens to ambient audio and displays the
 - A Flask app (`songrec.service`, running as your user) reads the JSON stream and serves the kiosk screen at `http://127.0.0.1/kiosk` and a settings page on your network
 - Chromium launches in kiosk mode pointing at the kiosk screen (`/opt/songrecpi/kiosk.sh`)
 - Album art is fetched from Shazam's CDN and the background gradient adapts to the dominant color of the art
-- After 10 minutes without a new recognition the screen goes black and shows **Recently Heard** songs (album art, title, artist and album) with a pulsing "Listening…" at the bottom; 5 minutes later the label stops pulsing. Pick the layout on the settings page's **Display** tab: three rows (default), one song at a time (as big as the now-playing screen), two columns, or off (just "Listening…", big in the center or small at the bottom), and which songs to show: the latest few, or everything from the past hour, day, week, month or all time, cycling every 10 seconds
+- After 10 minutes without hearing a new song the screen goes black and shows **Recently Heard** songs (album art, title, artist and album) with a pulsing "Listening…" at the bottom; 5 minutes later the label stops pulsing. Pick the layout on the settings page's **Display** tab: three rows (default), one song at a time (as big as the now-playing screen), two columns, or off (just "Listening…", big in the center or small at the bottom), and which songs to show: the latest few, or everything from the past hour, day, week, month or all time, cycling every 10 seconds
 
 ## Mute and settings
 
 - **Tap the screen** to mute: songrec stops completely (the microphone isn't read) and "Listening…" turns into a red **Muted**. Tap again to unmute. Mute is remembered across reboots.
 - Muted, the screen stays as it was with a red **Muted** (crossed-out mic) where "Listening…" was.
-- **Hold** anywhere on the screen for a second (a ring fills under your finger) for the settings screen: a QR code for the settings page and a **Check for Updates** button (see [Updating](#updating)). Tap its left side to close it; it also closes itself after two idle minutes.
+- **Hold** anywhere on the screen for a second (a ring fills under your finger) for the settings screen: a QR code for the settings page, **Check for Updates** (see [Updating](#updating)), **Wi-Fi Setup** (starts the setup hotspot now, e.g. to move the Pi to another network; tap **Cancel** on the setup screen to go back) and **Reboot**. Wi-Fi Setup and Reboot need two taps. Tap the left side to close it; it also closes itself after two idle minutes.
+- **No internet** for two minutes (songrec needs it to look songs up): "Listening…" turns into an amber **No Internet**, and the settings screen suggests Wi-Fi Setup.
 - The **settings page** is at `http://<hostname>.local` (e.g. `http://vinyl.local`) from any phone or computer on the same network. It has:
   - mute / unmute;
-  - recognition history (last 200 songs) with Spotify, Apple Music, YouTube Music and Shazam links;
-  - WiFi: saved networks (forget any except the one in use) and adding a network for later.
+  - **History**: everything heard, grouped by day (Today, Yesterday, then dates; tap a day to fold it), with album, genre and Spotify, Apple Music, YouTube Music and Shazam links. **Wrong song** on an entry removes all its plays and blocks it: it's never shown or saved again (unblock at the bottom of History);
+  - **Stats**: plays, songs, artists and days for the past week, month, year or all time; charts of plays per day, time of day and day of the week; top songs and artists with play counts; and genres (recorded for songs heard since this feature arrived);
+  - **Display**: the Recently Heard screen (above), and **Wait to confirm new songs**: a new song shows after 20 seconds, and only if nothing else was heard in between, which filters out one-off wrong matches at the cost of a short delay;
+  - **Wi-Fi**: saved networks (forget any except the one in use) and adding a network for later;
+  - **Site**: the accent color (any hex code; buttons, links, charts), and an optional **login**.
 
-The settings page has no password: anyone on your home network can open it.
+Wrong matches (sound-alikes, songs that sample a hit) are also cleaned up on their own: if song A is heard, then B, then A again within two minutes, B is dropped from history.
+
+Without a login anyone on your home network can open the settings page. Set a username and password on the **Site** tab to require them (the Pi's own screen and the Wi-Fi setup page never ask). Forgot the password? Over SSH, delete `~/.local/state/songrecpi/auth.json` on the Pi. The page only answers to the Pi's own names and addresses (`vinyl`, `vinyl.local`, `vinyl.lan`, an IP address), which blocks DNS-rebinding tricks by websites you visit.
 
 ## Supported OS
 
@@ -61,6 +67,14 @@ sudo reboot
 
 > **Note:** If SongRec isn't installed yet it's compiled from source via Cargo (CLI only), which takes 20–40 minutes and needs about 1.5 GB free. An existing `~/.cargo/bin/songrec` is reused.
 
+### Boot splash (optional)
+
+`bash install.sh --splash` shows a spinning record from power-on until the screen is up, instead of boot messages and the desktop. It installs a Plymouth theme, adds `logo.nologo vt.global_cursor_default=0 loglevel=3` (and `quiet splash` if missing) to `cmdline.txt`, and, so the splash reaches the SPI panel, starts `fbcp` early as `songrecpi-fbcp.service` instead of from `/etc/rc.local` (the line there is commented out, not deleted). Reboot to see it. `--no-splash` puts everything back.
+
+### Change settings or uninstall
+
+Run `bash install.sh` again with no options for a menu: **Update**, **Change settings** (desktop or Lite kiosk, boot splash) or **Uninstall**. `bash install.sh --uninstall` skips the menu. Uninstalling removes the services, `/opt/songrecpi`, the system settings it added and the boot splash; it keeps your history, songrec itself, the LCD driver line in `config.txt`, apt packages and the clone.
+
 > **Bullseye:** the WiFi setup hotspot needs NetworkManager. If `nmcli` isn't managing WiFi, switch with `sudo raspi-config` → Advanced Options → Network Config → NetworkManager.
 
 ## Updating
@@ -80,6 +94,7 @@ This pulls the latest code (`git pull --ff-only`), redeploys the app to `/opt/so
 |---|---|
 | `--songrec` | Also rebuild SongRec from source |
 | `--system` | Also run `apt full-upgrade` first |
+| `--splash` / `--no-splash` | Turn the boot splash on or off (see above) |
 
 `update.sh` also migrates an older install: the app moves from `~/app.py` (kept as `~/app.py.old`) to `/opt/songrecpi`, `songrec.service` stops running as root, old kiosk autostart entries are renamed to `*.desktop.old`, and the old weekly crontab line moves to `/etc/cron.weekly/songrecpi`.
 
@@ -90,22 +105,25 @@ Preview what either script would do with `DRY_RUN=1 bash update.sh`.
 ```
 songrecpi/
 ├── app.py                        # Flask app: SongRec worker, mute, history, kiosk/settings/setup pages
-├── wifi.py                       # NetworkManager (nmcli) helpers: setup connect, saved networks
-├── install.sh                    # Installer (fresh install, and --update used by update.sh)
+├── wifi.py                       # NetworkManager (nmcli) helpers: setup, saved networks, online check
+├── install.sh                    # Installer: fresh install, --update (update.sh), menu, --splash, --uninstall
 ├── update.sh                     # git pull + redeploy on an existing Pi
 ├── requirements.txt              # Python dependencies (normally installed via apt)
-├── templates/                    # kiosk.html, settings.html, setup.html, connecting.html
+├── templates/                    # kiosk.html, settings.html (+ _history, _stats), login.html, setup.html, connecting.html
+├── splash/                       # Boot splash: Plymouth theme, logo.png, boot.html (Chromium's first page)
+├── tests/                        # Unit tests: python3 -m unittest
 ├── config/
 │   └── songrecpi.conf            # Hotspot settings → /etc/songrecpi.conf
 ├── scripts/
-│   ├── kiosk.sh                  # Waits for the app, then runs Chromium in kiosk mode
+│   ├── kiosk.sh                  # Runs Chromium in kiosk mode (splash page until the app answers)
 │   ├── kiosk-x.sh                # Lite only: starts a bare X server for kiosk.sh
 │   ├── self-update.sh            # Check for Updates on the screen: git pull + install.sh --update
 │   └── wifi-portal-start.sh      # Boot: waits for a network, else starts the setup hotspot
 └── services/
     ├── songrec.service           # Systemd unit template for the Flask app (port 80)
     ├── wifi-portal.service       # Systemd unit template for the boot-time hotspot check
-    └── songrecpi-update.service  # Runs self-update.sh as root when the screen asks for an update
+    ├── songrecpi-update.service  # Runs self-update.sh as root when the screen asks for an update
+    └── songrecpi-fbcp.service    # Boot splash only: starts fbcp early so the splash shows on the panel
 ```
 
 ## Environment Variables
@@ -118,9 +136,9 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 | `HOST` | `0.0.0.0` | Flask bind address (`127.0.0.1` hides the settings page from the network) |
 | `PORT` | `80` | Flask port (the setup portal needs 80) |
 | `POLL_INTERVAL` | `1.0` | How often the UI polls for track updates (seconds) |
-| `IDLE_TIMEOUT` | `600` | Seconds without a new recognition before the "Listening…" view; `0` disables |
+| `IDLE_TIMEOUT` | `600` | Seconds without hearing a new song before the Recently Heard / "Listening…" view; `0` disables |
 | `QUIET_AFTER` | `300` | Seconds of "Listening…" before the label dims and stops pulsing; `0` disables |
-| `DATA_DIR` | `~/.local/state/songrecpi` | Where mute state and history are kept |
+| `DATA_DIR` | `~/.local/state/songrecpi` | Where settings, history, blocked songs and the login are kept |
 
 ## Troubleshooting
 
@@ -130,6 +148,9 @@ sudo systemctl status songrec
 journalctl -u songrec -f
 cat ~/.cache/songrecpi-kiosk.log
 ```
+
+**Settings page says "Unexpected host name"**
+Open it by the Pi's name (`http://vinyl.local`) or IP address. Other names pointing at the Pi are refused on purpose (see above).
 
 **Settings page not loading**
 Try the IP address instead of `.local` (some Android phones can't resolve `.local` names): hold the Pi's screen for a second and scan the QR code, which uses the IP. Check the app with `journalctl -u songrec -n 50`.

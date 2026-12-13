@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- The kiosk's first page (scripts/kiosk.sh opens it from disk): the boot splash again, so
+     the screen goes splash -> splash -> SongRecPi with no white page in between. It waits
+     for the app, then switches to it (?next=). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SongRecPi</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+  * { cursor: none !important; }
+  img { position: fixed; left: 50%; top: 50%; width: 50vmin; height: 50vmin; margin: -25vmin 0 0 -25vmin;
+        animation: spin 3.6s linear infinite; transition: opacity 0.35s ease; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .done img { opacity: 0; }
+</style>
+</head>
+<body>
+<img src="logo.png" alt="">
+<script>
+  const next = new URLSearchParams(location.search).get('next');
+  const t0 = Date.now();
+  const go = () => { document.body.classList.add('done'); setTimeout(() => location.replace(next), 350); };
+  async function wait() {
+    // An opaque ("no-cors") request resolves once the app answers at all, and fails while it's down.
+    try { await fetch(next, {mode: 'no-cors', cache: 'no-store'}); go(); return; } catch (e) { /* not up yet */ }
+    if (Date.now() - t0 > 90000) { go(); return; }   // never stuck here
+    setTimeout(wait, 500);
+  }
+  if (next) wait();
+</script>
+</body>
+</html>

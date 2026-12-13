@@ -6,15 +6,20 @@
 # Tested on a GeeekPi 3.5" TFT LCD (tft35a driver, 320x480).
 #
 # Run as your normal user from the repo clone (the script will sudo where needed):
-#   bash install.sh [--desktop | --lite] [--songrec]
+#   bash install.sh [--desktop | --lite] [--songrec] [--splash | --no-splash]
+# Run it again with no options for a menu: Update / Change settings / Uninstall.
 #
 #   --desktop / --lite   Kiosk mode; auto-detected (desktop if the Pi boots to a
 #                        graphical session, otherwise Lite).
 #   --songrec            Rebuild songrec even if a binary already exists.
+#   --splash             Boot splash: a spinning record from power-on until the screen
+#                        is up, instead of boot messages (edits cmdline.txt, moves fbcp
+#                        from rc.local to a service; needs a reboot). --no-splash undoes it.
 #   --update             Deploy only (used by update.sh and Check for Updates on the
 #                        screen, via scripts/self-update.sh): copy files, render units,
 #                        migrate an old install, restart the app and kiosk. Skips
 #                        the LCD overlay and boot-behaviour changes.
+#   --uninstall          Remove what this script set up (history and songrec stay).
 #
 # DRY_RUN=1 prints the privileged / state-changing commands instead of running them.
 
@@ -24,6 +29,8 @@ APP_DIR=/opt/songrecpi
 DRY_RUN=${DRY_RUN:-0}
 
 MODE=""
+ACTION=""
+SPLASH=""
 UPDATE=0
 BUILD_SONGREC=0
 for arg in "$@"; do
@@ -32,7 +39,10 @@ for arg in "$@"; do
         --lite)    MODE=lite ;;
         --update)  UPDATE=1 ;;
         --songrec) BUILD_SONGREC=1 ;;
-        -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+        --splash)    SPLASH=1 ;;
+        --no-splash) SPLASH=0 ;;
+        --uninstall) ACTION=uninstall ;;
+        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -55,6 +65,7 @@ fi
 RUN_HOME=$(getent passwd "$RUN_USER" | cut -d: -f6)
 RUN_UID=$(id -u "$RUN_USER")
 RUN_GROUP=$(id -gn "$RUN_USER")
+STATE=/var/lib/songrecpi        # what install.sh changed, so it can be put back
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 run() {
@@ -107,19 +118,128 @@ if [ -f /boot/firmware/config.txt ]; then
 else
     BOOT_CONFIG=/boot/config.txt            # Bullseye and older
 fi
+CMDLINE="$(dirname "$BOOT_CONFIG")/cmdline.txt"
+SPLASH_ARGS=(quiet splash plymouth.ignore-serial-consoles logo.nologo vt.global_cursor_default=0 loglevel=3)
+THEME_DIR=/usr/share/plymouth/themes/songrecpi
+RC_MARK="# songrecpi-fbcp.service runs this now: "
 # shellcheck disable=SC1091
 . /etc/os-release 2>/dev/null || true
 
+INSTALLED=0
+[ -f /etc/systemd/system/songrec.service ] && INSTALLED=1
+SPLASH_ON=0
+[ -d "$THEME_DIR" ] && SPLASH_ON=1
+
+ask_yn() {   # ask_yn QUESTION DEFAULT(y|n)
+    local a
+    read -r -p "$1 [$([ "$2" = y ] && echo Y/n || echo y/N)] " a || a=""
+    a=${a:-$2}
+    [[ "$a" =~ ^[Yy] ]]
+}
+
+# Run again by hand with no options: a menu.
+if [ "$INSTALLED" = 1 ] && [ "$UPDATE" = 0 ] && [ -z "$ACTION" ] && [ -z "$SPLASH" ] && [ -t 0 ]; then
+    echo "SongRecPi is installed. What would you like to do?"
+    echo "  1) Update (install this copy's code, keep settings)"
+    echo "  2) Change settings (kiosk mode, boot splash)"
+    echo "  3) Uninstall"
+    read -r -p "Choose 1-3 (anything else quits): " choice || choice=""
+    case "$choice" in
+        1) UPDATE=1 ;;
+        2) ACTION=reconfigure ;;
+        3) ACTION=uninstall ;;
+        *) echo "Nothing changed."; exit 0 ;;
+    esac
+fi
+if [ "$ACTION" = reconfigure ]; then
+    if ask_yn "Kiosk mode: desktop (Pi boots to the desktop)? No = Lite (bare X, no desktop)" \
+            "$([ "$MODE" = lite ] && echo n || echo y)"; then MODE=desktop; else MODE=lite; fi
+    ask_yn "Boot splash (a spinning record instead of boot messages; needs a reboot)?" \
+        "$([ "$SPLASH_ON" = 1 ] && echo y || echo n)" && SPLASH=1 || SPLASH=0
+fi
+[ -z "$SPLASH" ] && SPLASH=$SPLASH_ON   # keep whatever is set up now
+
+# ── boot splash helpers (used by the splash step and uninstall) ───────────────
+plymouth_theme() {   # plymouth_theme NAME: initramfs only rebuilt where the Pi boots with one
+    if ls /boot/initrd.img-* /boot/firmware/initramfs* >/dev/null 2>&1; then
+        as_root plymouth-set-default-theme -R "$1"
+    else
+        as_root plymouth-set-default-theme "$1"
+    fi
+}
+remove_splash() {
+    if [ -d "$THEME_DIR" ]; then
+        prev=$(cat "$STATE/plymouth-previous" 2>/dev/null || echo pix)
+        command -v plymouth-set-default-theme >/dev/null && plymouth_theme "$prev"
+        as_root rm -rf "$THEME_DIR"
+        echo "  boot splash removed (theme back to '$prev')"
+    fi
+    if [ -s "$STATE/cmdline-added" ]; then
+        line=$(cat "$CMDLINE")
+        for a in $(cat "$STATE/cmdline-added"); do line=$(echo " $line " | sed "s| $a | |g"); done
+        line=$(echo "$line" | xargs)
+        if [ "$DRY_RUN" = 1 ]; then echo "  + $CMDLINE -> $line"; else echo "$line" | sudo tee "$CMDLINE" >/dev/null; fi
+        as_root rm -f "$STATE/cmdline-added"
+        echo "  restored $CMDLINE"
+    fi
+    if [ -f /etc/systemd/system/songrecpi-fbcp.service ]; then
+        as_root systemctl disable --quiet songrecpi-fbcp.service || true
+        as_root rm -f /etc/systemd/system/songrecpi-fbcp.service
+        as_root systemctl daemon-reload
+    fi
+    if grep -qF "$RC_MARK" /etc/rc.local 2>/dev/null; then
+        as_root sed -i "s|^$RC_MARK||" /etc/rc.local
+        echo "  fbcp starts from /etc/rc.local again"
+    fi
+}
+kill_kiosk() {
+    # Anchored to the executable so they can't match some other shell whose command line
+    # merely mentions kiosk.sh or Chromium.
+    run pkill -u "$RUN_USER" -f "^(/usr)?/bin/bash $APP_DIR/kiosk\.sh" || true
+    run pkill -u "$RUN_USER" -f "^[^ ]*chromium[^ ]* .*--app=(http://(localhost|127\.0\.0\.1)[:/]|file://$APP_DIR/)" || true
+}
+
+# ── uninstall ─────────────────────────────────────────────────────────────────
+if [ "$ACTION" = uninstall ]; then
+    echo "This removes SongRecPi's services, files in $APP_DIR, its system settings and the"
+    echo "boot splash. Kept: your history ($RUN_HOME/.local/state/songrecpi), songrec itself,"
+    echo "the LCD driver line in $BOOT_CONFIG, apt packages, and this clone ($REPO_DIR)."
+    if [ -t 0 ] && ! ask_yn "Uninstall SongRecPi?" n; then echo "Nothing changed."; exit 0; fi
+    as_root systemctl disable --now --quiet songrec wifi-portal 2>/dev/null || true
+    kill_kiosk
+    remove_splash
+    HOTSPOT_CON=$(. /etc/songrecpi.conf 2>/dev/null; echo "${HOTSPOT_CON:-SongRecPi-Hotspot}")
+    if nmcli -t -f NAME connection show 2>/dev/null | grep -qx "$HOTSPOT_CON"; then
+        as_root nmcli connection delete "$HOTSPOT_CON" >/dev/null && echo "  deleted the $HOTSPOT_CON network profile"
+    fi
+    as_root rm -f /etc/systemd/system/songrec.service /etc/systemd/system/wifi-portal.service \
+        /etc/systemd/system/songrecpi-update.service
+    as_root systemctl daemon-reload
+    as_root rm -rf "$APP_DIR" /run/songrecpi "$STATE"
+    as_root rm -f /etc/songrecpi.conf /etc/tmpfiles.d/songrecpi.conf /etc/sudoers.d/songrecpi \
+        /etc/NetworkManager/dnsmasq-shared.d/songrecpi-captive.conf /etc/systemd/journald.conf.d/size.conf \
+        /etc/cron.weekly/songrecpi /etc/X11/songrecpi-fb0.conf /etc/X11/songrecpi-fb1.conf /etc/X11/songrecpi-fb2.conf
+    run rm -f "$RUN_HOME/.config/autostart/songrecpi-kiosk.desktop"
+    if grep -qsF "# >>> songrecpi kiosk >>>" "$RUN_HOME/.bash_profile"; then
+        run sed -i "/# >>> songrecpi kiosk >>>/,/# <<< songrecpi kiosk <<</d" "$RUN_HOME/.bash_profile"
+        echo "  removed the kiosk launcher from ~/.bash_profile (console autologin is still on: raspi-config to change)"
+    fi
+    echo ""
+    echo "SongRecPi is uninstalled. Reboot to finish: sudo reboot"
+    exit 0
+fi
+
 echo "================================================"
-echo "  SongRecPi $([ "$UPDATE" = 1 ] && echo Update || echo Installer)"
+echo "  SongRecPi $([ "$UPDATE" = 1 ] && echo Update || echo Installer)   boot splash: $([ "$SPLASH" = 1 ] && echo on || echo off)"
 echo "  OS: ${PRETTY_NAME:-unknown}   mode: $MODE   user: $RUN_USER"
 echo "  Free space on /: $(avail_mb) MB"
 [ "$DRY_RUN" = 1 ] && echo "  DRY RUN: nothing will be changed"
 echo "================================================"
 
 # ── 1. System packages ────────────────────────────────────────────────────────
-step 1/9 "System packages"
+step 1/10 "System packages"
 PKGS=(python3-flask python3-qrcode network-manager dnsmasq-base curl git)
+[ "$SPLASH" = 1 ] && PKGS+=(plymouth)
 if ! command -v chromium-browser >/dev/null && ! command -v chromium >/dev/null; then
     if has_candidate chromium-browser; then PKGS+=(chromium-browser); else PKGS+=(chromium); fi
 fi
@@ -154,7 +274,7 @@ if [ "$(systemctl is-active NetworkManager 2>/dev/null)" != active ]; then
 fi
 
 # ── 2. SongRec ────────────────────────────────────────────────────────────────
-step 2/9 "SongRec"
+step 2/10 "SongRec"
 SONGREC_PATH=""
 for c in "${SONGREC_PATH_OVERRIDE:-}" "$RUN_HOME/.cargo/bin/songrec" /usr/local/bin/songrec "$(command -v songrec || true)"; do
     if [ -n "$c" ] && [ -x "$c" ]; then SONGREC_PATH=$c; break; fi
@@ -178,7 +298,7 @@ else
 fi
 
 # ── 3. LCD display driver (fresh install only) ────────────────────────────────
-step 3/9 "LCD display (tft35a, rotate=270)"
+step 3/10 "LCD display (tft35a, rotate=270)"
 if [ "$UPDATE" = 1 ]; then
     echo "Update mode: leaving $BOOT_CONFIG alone."
 elif grep -qs "dtoverlay=tft35a" "$BOOT_CONFIG"; then
@@ -190,9 +310,12 @@ else
 fi
 
 # ── 4. App files ──────────────────────────────────────────────────────────────
-step 4/9 "App files → $APP_DIR"
+step 4/10 "App files → $APP_DIR"
 for f in app.py wifi.py scripts/wifi-portal-start.sh scripts/kiosk.sh scripts/kiosk-x.sh scripts/self-update.sh; do
     put_file "$APP_DIR/$(basename "$f")" 755 root < "$REPO_DIR/$f" && echo "  updated $(basename "$f")" || true
+done
+for f in splash/boot.html splash/logo.png; do
+    put_file "$APP_DIR/$f" 644 root < "$REPO_DIR/$f" && echo "  updated $f" || true
 done
 for src in "$REPO_DIR"/templates/*.html; do
     t=templates/$(basename "$src")
@@ -208,7 +331,7 @@ else
 fi
 
 # ── 5. Systemd services ───────────────────────────────────────────────────────
-step 5/9 "Systemd services"
+step 5/10 "Systemd services"
 render() {
     sed -e "s|@USER@|$RUN_USER|g" -e "s|@HOME@|$RUN_HOME|g" \
         -e "s|@APP_DIR@|$APP_DIR|g" -e "s|@SONGREC_PATH@|$SONGREC_PATH|g" \
@@ -233,16 +356,18 @@ fi
 # The app changes WiFi settings (setup page, settings page) via `sudo -n nmcli`, and
 # Check for Updates on the Pi's screen starts songrecpi-update.service.
 SUDOERS_TMP=$(mktemp)
-echo "$RUN_USER ALL=(root) NOPASSWD: $(command -v nmcli || echo /usr/bin/nmcli), $(command -v systemctl) start --no-block songrecpi-update.service" > "$SUDOERS_TMP"
+# The Pi's settings screen also has Wi-Fi Setup (restarts wifi-portal.service) and Reboot.
+SYSTEMCTL=$(command -v systemctl)
+echo "$RUN_USER ALL=(root) NOPASSWD: $(command -v nmcli || echo /usr/bin/nmcli), $SYSTEMCTL start --no-block songrecpi-update.service, $SYSTEMCTL restart --no-block wifi-portal.service, $SYSTEMCTL stop wifi-portal.service, $SYSTEMCTL reboot" > "$SUDOERS_TMP"
 if ! sudo visudo -cqf "$SUDOERS_TMP"; then
     echo "Generated sudoers rule is invalid; not installing it." >&2
 elif put_file /etc/sudoers.d/songrecpi 440 root < "$SUDOERS_TMP"; then
-    echo "  allowed $RUN_USER to run nmcli and start updates via sudo (/etc/sudoers.d/songrecpi)"
+    echo "  allowed $RUN_USER to run nmcli, start updates and Wi-Fi setup, and reboot via sudo (/etc/sudoers.d/songrecpi)"
 fi
 rm -f "$SUDOERS_TMP"
 
 # ── 6. Captive portal DNS ─────────────────────────────────────────────────────
-step 6/9 "Captive portal DNS"
+step 6/10 "Captive portal DNS"
 DNSMASQ_DIR=/etc/NetworkManager/dnsmasq-shared.d
 echo "address=/#/10.42.0.1" | put_file "$DNSMASQ_DIR/songrecpi-captive.conf" 644 root || true
 # An older hand-made copy of the same rule; drop it so there's a single source.
@@ -252,7 +377,7 @@ if [ "$(cat "$DNSMASQ_DIR/captive-portal.conf" 2>/dev/null)" = "address=/#/10.42
 fi
 
 # ── 7. Storage management ─────────────────────────────────────────────────────
-step 7/9 "Storage management"
+step 7/10 "Storage management"
 # Cap systemd journal to 50MB total and 10MB per file
 if put_file /etc/systemd/journald.conf.d/size.conf 644 root <<EOF
 [Journal]
@@ -272,7 +397,7 @@ EOF
 [ -e /etc/logrotate.d/songrec ] && as_root rm -f /etc/logrotate.d/songrec
 
 # ── 8. Migrate an older install ───────────────────────────────────────────────
-step 8/9 "Migrating old install (if any)"
+step 8/10 "Migrating old install (if any)"
 if crontab -u "$RUN_USER" -l 2>/dev/null | grep -q 'wifi-networks.txt'; then
     if [ "$DRY_RUN" = 1 ]; then echo "  + remove old cleanup line from user crontab"
     else crontab -u "$RUN_USER" -l | grep -v 'wifi-networks.txt' | crontab -u "$RUN_USER" -; fi
@@ -287,7 +412,7 @@ for old in /usr/local/bin/wifi-portal.py /usr/local/bin/wifi-portal-start.sh; do
 done
 
 # ── 9. Kiosk autostart ────────────────────────────────────────────────────────
-step 9/9 "Kiosk autostart ($MODE)"
+step 9/10 "Kiosk autostart ($MODE)"
 AUTOSTART="$RUN_HOME/.config/autostart"
 PROFILE="$RUN_HOME/.bash_profile"
 MARK_BEGIN="# >>> songrecpi kiosk >>>"
@@ -353,6 +478,52 @@ EOF
     fi
 fi
 
+# ── 10. Boot splash ───────────────────────────────────────────────────────────
+step 10/10 "Boot splash ($([ "$SPLASH" = 1 ] && echo on || echo off))"
+NEED_REBOOT=0
+if [ "$SPLASH" = 0 ]; then
+    if [ "$SPLASH_ON" = 1 ] || [ -s "$STATE/cmdline-added" ]; then remove_splash; NEED_REBOOT=1
+    else echo "  off"; fi
+else
+    as_root mkdir -p "$STATE"
+    THEME_CHANGED=0
+    for f in songrecpi.plymouth songrecpi.script logo.png; do
+        put_file "$THEME_DIR/$f" 644 root < "$REPO_DIR/splash/$f" && THEME_CHANGED=1
+    done
+    if [ "$THEME_CHANGED" = 1 ] || [ "$SPLASH_ON" = 0 ]; then
+        if [ ! -f "$STATE/plymouth-previous" ]; then
+            prev=$(sudo plymouth-set-default-theme 2>/dev/null || true)
+            [ "$DRY_RUN" = 1 ] || echo "${prev:-pix}" | sudo tee "$STATE/plymouth-previous" >/dev/null
+        fi
+        plymouth_theme songrecpi
+        echo "  boot splash theme installed"; NEED_REBOOT=1
+    fi
+    # Quiet boot: the splash on, kernel messages and the console cursor off.
+    line=$(cat "$CMDLINE"); added=()
+    for a in "${SPLASH_ARGS[@]}"; do [[ " $line " == *" $a "* ]] || { line+=" $a"; added+=("$a"); }; done
+    if [ "${#added[@]}" -gt 0 ]; then
+        if [ "$DRY_RUN" = 1 ]; then echo "  + $CMDLINE -> $line"
+        else
+            [ -f "$STATE/cmdline.txt.orig" ] || sudo cp "$CMDLINE" "$STATE/cmdline.txt.orig"
+            echo "$line" | sudo tee "$CMDLINE" >/dev/null
+            printf '%s\n' "${added[@]}" | sudo tee -a "$STATE/cmdline-added" >/dev/null
+        fi
+        echo "  quiet boot set in $CMDLINE (added: ${added[*]})"; NEED_REBOOT=1
+    fi
+    # fbcp copies the screen to the SPI panel. Started from rc.local it comes up ~20 s into
+    # boot, after the splash is gone; as a service it starts with the splash.
+    if [ -x /usr/local/bin/fbcp ] && grep -qE '^[^#]*\bfbcp\b' /etc/rc.local 2>/dev/null; then
+        as_root sed -i -E "s|^([^#]*\bfbcp\b.*)$|$RC_MARK\1|" /etc/rc.local
+        echo "  fbcp moved from /etc/rc.local to songrecpi-fbcp.service"; NEED_REBOOT=1
+    fi
+    if grep -qF "$RC_MARK" /etc/rc.local 2>/dev/null; then
+        if put_file /etc/systemd/system/songrecpi-fbcp.service 644 root < "$REPO_DIR/services/songrecpi-fbcp.service"; then
+            as_root systemctl daemon-reload
+        fi
+        as_root systemctl enable --quiet songrecpi-fbcp.service
+    fi
+fi
+
 # ── Restart (update mode) ─────────────────────────────────────────────────────
 if [ "$UPDATE" = 1 ]; then
     echo ""
@@ -372,10 +543,7 @@ if [ "$UPDATE" = 1 ]; then
         if pgrep -u "$RUN_USER" -x 'labwc|wayfire' >/dev/null; then
             KIOSK_ENV+=(WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR="/run/user/$RUN_UID")
         fi
-        # Patterns are anchored to the executable so they can't match some other
-        # shell whose command line merely mentions kiosk.sh or Chromium.
-        run pkill -u "$RUN_USER" -f "^(/usr)?/bin/bash $APP_DIR/kiosk\.sh" || true
-        run pkill -u "$RUN_USER" -f '^[^ ]*chromium[^ ]* .*--app=http://(localhost|127\.0\.0\.1)[:/]' || true
+        kill_kiosk
         [ "$DRY_RUN" = 0 ] && sleep 2
         if [ "$DRY_RUN" = 1 ]; then echo "  + ${KIOSK_ENV[*]} setsid $APP_DIR/kiosk.sh &"
         elif [ "$AS_ROOT" = 1 ]; then
@@ -393,7 +561,8 @@ if [ "$UPDATE" = 1 ]; then
         echo "  no desktop session running; the kiosk starts on next login."
     fi
     echo ""
-    echo "Update complete."
+    if [ "$NEED_REBOOT" = 1 ]; then echo "Update complete. The boot splash change shows after a reboot."
+    else echo "Update complete."; fi
     exit 0
 fi
 
