@@ -129,7 +129,7 @@ body.has-progress { padding-bottom:28px; }   /* the panel stays clear of the bar
    on), close to the left edge; the song fills what's left on the right. No box: it would cost
    the cover its margin. */
 body.song-big { padding:10px; }
-body.song-big.has-progress { padding-bottom:26px; }
+body.song-big.has-progress { padding-bottom:34px; }   /* the cover's shadow stays clear of the bar */
 body.song-big #panel {
     width:100%; height:100%; max-width:none; max-height:none;
     padding:0; gap:16px; border-radius:0; justify-content:flex-start;
@@ -137,6 +137,11 @@ body.song-big #panel {
 }
 body.song-big #albumArt { height:100%; width:auto; border-radius:10px; }
 body.song-big .track-info { flex:1; padding-right:4px; }
+/* Album art colors with the dark box on: here the box goes around the text only. */
+body.song-big:not(.joe):not(.no-panel) .track-info {
+    padding:12px 14px; border-radius:12px; background:var(--panel-bg);
+    backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px);
+}
 body.song-big .track-title { font-size:1.6rem; }
 body.song-big .track-artist { font-size:1rem; }
 /* Shazam colors: text straight on Apple's background color, no dark panel */
