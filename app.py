@@ -115,6 +115,10 @@ HISTORY_REPEAT_SECS = 30 * 60   # same song again within this window isn't logge
 BACKOFF_MIN = 3
 BACKOFF_MAX = 60
 STABLE_RUN_SECS = 60   # a run longer than this resets the backoff
+# With a songrec that has --every-match (SongRecPi's patched build), the song playing is
+# reported on every match, not just when it changes, so skips within a song move the progress
+# bar. A new position closer than this (seconds) to where the bar already is, is ignored.
+POSITION_SLACK = 3.0
 
 # Logging
 logging.basicConfig(
@@ -424,10 +428,16 @@ def accept_track(t: Dict[str, Any], now: Optional[int] = None):
         changed = not same_song(t, current_track) or t["album_art"] != current_track["album_art"]
         if not same_song(t, current_track) or not current_track.get("duration"):
             current_track["duration"] = durations.get(t.get("adamid"), 0)
+        offset, matched_at = t.get("offset", 0.0), t.get("matched_at", now)
+        if not changed and current_track.get("matched_at") and offset:
+            # The same song again: move the bar only if it's really somewhere else (a skip),
+            # not by the second or so two matches of the same spot disagree.
+            on_bar = current_track["offset"] + (matched_at - current_track["matched_at"])
+            if abs(offset - on_bar) < POSITION_SLACK:
+                offset, matched_at = current_track["offset"], current_track["matched_at"]
         current_track.update(title=t["title"], artist=t["artist"], album_art=t["album_art"], updated=now,
                              joecolor=t.get("joecolor") or {}, explicit=t.get("explicit", False),
-                             offset=t.get("offset", 0.0), matched_at=t.get("matched_at", now),
-                             adamid=t.get("adamid", ""))
+                             offset=offset, matched_at=matched_at, adamid=t.get("adamid", ""))
         # A -> B -> A within BLIP_SECS: B was most likely a wrong match; drop it from history.
         if (len(history) >= 2 and same_song(t, history[-2]) and not same_song(t, history[-1])
                 and now - history[-1]["time"] < BLIP_SECS):
@@ -476,6 +486,16 @@ def terminate_songrec():
             proc.kill()
 
 
+def songrec_extra_args() -> List[str]:
+    """--every-match if this songrec has it (SongRecPi's patched build); stock songrec doesn't."""
+    try:
+        out = subprocess.run([SONGREC_PATH, "listen", "--help"], capture_output=True, text=True,
+                             timeout=10).stdout
+    except Exception:
+        return []
+    return ["--every-match"] if "--every-match" in out else []
+
+
 def run_songrec_once():
     """Run songrec until it exits (or we're stopping/muting), feeding its output to handle_line."""
     global proc_ref
@@ -483,7 +503,7 @@ def run_songrec_once():
         log.error("songrec not found at %s", SONGREC_PATH)
         return
 
-    cmd = [SONGREC_PATH, "listen", "--json", "--disable-mpris"]
+    cmd = [SONGREC_PATH, "listen", "--json", "--disable-mpris"] + songrec_extra_args()
     if os.path.exists("/usr/bin/stdbuf"):
         cmd = ["/usr/bin/stdbuf", "-oL"] + cmd
     log.info("Starting songrec: %s", " ".join(cmd))

@@ -147,6 +147,24 @@ class DisplaySettingsTests(Base):
         app.display["progress"] = True
 
 
+class PositionTests(Base):
+    def match(self, offset, at):
+        t = app.parse_track(shazam_line("A", "X"))
+        t.update(offset=offset, matched_at=at)
+        app.accept_track(t, now=int(at))
+
+    def test_skip_moves_bar(self):
+        self.match(40.0, 1000.0)
+        self.match(150.0, 1004.0)              # skipped ahead ~100 s
+        self.assertEqual((app.current_track["offset"], app.current_track["matched_at"]), (150.0, 1004.0))
+
+    def test_small_difference_ignored(self):
+        self.match(40.0, 1000.0)
+        self.match(45.2, 1004.0)               # 4 s later, 1.2 s off: same spot, keep the bar
+        self.assertEqual((app.current_track["offset"], app.current_track["matched_at"]), (40.0, 1000.0))
+        self.assertEqual(len(app.history), 1)
+
+
 class HistoryTests(Base):
     def test_repeat_not_logged_twice(self):
         app.accept_track(app.parse_track(shazam_line("A", "X")), now=1000)

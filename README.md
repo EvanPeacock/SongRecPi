@@ -101,6 +101,10 @@ This pulls the latest code (`git pull --ff-only`), redeploys the app to `/opt/so
 
 Preview what either script would do with `DRY_RUN=1 bash update.sh`.
 
+## Skips within a song
+
+Stock songrec prints a song only when it changes, so skipping ahead within a song wouldn't move the progress bar. SongRecPi's patched songrec 0.6.2 adds `listen --every-match`, which prints every match (about every 4 seconds); the app uses it automatically when the installed songrec has it, and moves the bar when Shazam's position is more than 3 seconds from where the bar is. To build it on an Apple Silicon Mac with colima and docker, run `bash tools/songrec/build.sh`, then copy the binary to the Pi's `~/.cargo/bin/songrec`.
+
 ## File Structure
 
 ```
@@ -113,6 +117,7 @@ songrecpi/
 ├── templates/                    # kiosk.html, settings.html (+ _history, _stats), login.html, setup.html, connecting.html
 ├── splash/                       # Boot splash: Plymouth theme, logo.png, boot.html (Chromium's first page)
 ├── tests/                        # Unit tests: python3 -m unittest
+├── tools/songrec/                # Cross-build the patched songrec (--every-match) on a Mac: build.sh, Dockerfile, patch
 ├── config/
 │   └── songrecpi.conf            # Hotspot settings → /etc/songrecpi.conf
 ├── scripts/

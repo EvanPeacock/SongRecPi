@@ -1,0 +1,105 @@
+diff --git a/src/cli_main.rs b/src/cli_main.rs
+index ffd2f2d..f6808bd 100644
+--- a/src/cli_main.rs
++++ b/src/cli_main.rs
+@@ -34,6 +34,9 @@ pub struct CLIParameters {
+     pub audio_device: Option<String>,
+     pub input_file: Option<String>,
+     pub output_type: CLIOutputType,
++    /// SongRecPi patch: print every match, not only when the song changes (so a listener can
++    /// follow skips within a song through Shazam's offset).
++    pub every_match: bool,
+ }
+ 
+ pub fn cli_main(parameters: CLIParameters) -> Result<(), Box<dyn Error>> {
+@@ -175,7 +178,7 @@ pub fn cli_main(parameters: CLIParameters) -> Result<(), Box<dyn Error>> {
+                 let track_key = Some(message.track_key.clone());
+                 let song_name = format!("{} - {}", message.artist_name, message.song_name);
+ 
+-                if *last_track_borrow != track_key {
++                if parameters.every_match || *last_track_borrow != track_key {
+                     // TODO re-implement this with new lib
+                     #[cfg(feature = "mpris")]
+                     mpris_obj
+diff --git a/src/gui/preferences.rs b/src/gui/preferences.rs
+index 3ed8fa2..61d5d8a 100644
+--- a/src/gui/preferences.rs
++++ b/src/gui/preferences.rs
+@@ -6,6 +6,7 @@ use std::error::Error;
+ use std::fs::OpenOptions;
+ use std::io::{Read, Write};
+ 
++#[cfg(feature = "gui")]
+ use crate::utils::filesystem_operations::obtain_preferences_file_path;
+ 
+ #[derive(Serialize, Deserialize, Clone, Debug)]
+@@ -48,6 +49,7 @@ pub struct PreferencesInterface {
+     pub preferences: Preferences,
+ }
+ 
++#[cfg(feature = "gui")]
+ impl PreferencesInterface {
+     pub fn new() -> Self {
+         match PreferencesInterface::load() {
+diff --git a/src/main.rs b/src/main.rs
+index b345e83..25972d6 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -36,6 +36,12 @@ mod gui {
+     pub mod listed_device;
+ }
+ 
++// SongRecPi patch: the CLI uses the preferences struct, so build it without the GUI too.
++#[cfg(not(feature = "gui"))]
++mod gui {
++    pub mod preferences;
++}
++
+ mod utils {
+     pub mod csv_song_history;
+     pub mod internationalization;
+@@ -120,6 +126,12 @@ SongRec {version}
+                         .action(ArgAction::SetTrue)
+                         .help(gettext("Disable MPRIS support"))
+                 )
++                .arg(
++                    Arg::new("every-match")
++                        .long("every-match")
++                        .action(ArgAction::SetTrue)
++                        .help("Print every match, even of the same song (SongRecPi patch)")
++                )
+         )
+         .subcommand(
+             Command::new("recognize")
+@@ -326,6 +338,7 @@ fn main() -> Result<(), Box<dyn Error>> {
+                 } else {
+                     CLIOutputType::SongName
+                 },
++                every_match: subcommand_args.get_flag("every-match"),
+             })?;
+         }
+         Some("recognize") => {
+@@ -348,6 +361,7 @@ fn main() -> Result<(), Box<dyn Error>> {
+                 } else {
+                     CLIOutputType::SongName
+                 },
++                every_match: false,
+             })?;
+         }
+         Some("microphone-to-recognized-song") => {
+@@ -362,6 +376,7 @@ fn main() -> Result<(), Box<dyn Error>> {
+                 audio_device,
+                 input_file: None,
+                 output_type: CLIOutputType::JSON,
++                every_match: false,
+             })?;
+         }
+         #[cfg(feature = "gui")]
+@@ -396,6 +411,7 @@ fn main() -> Result<(), Box<dyn Error>> {
+                 audio_device: None,
+                 input_file: None,
+                 output_type: CLIOutputType::SongName,
++                every_match: false,
+             })?;
+         }
+         _ => unreachable!(),
