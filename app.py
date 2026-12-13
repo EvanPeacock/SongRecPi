@@ -89,7 +89,8 @@ LATEST_COUNT = 3
 # A title's trailing "(feat. ...)" / "[Remastered]" on the Pi's screen: as is, on its own
 # line without the brackets, on its own line in smaller, subtitle-style text, or left out.
 TITLE_MODES = ("inline", "newline", "subtitle", "hidden")
-COLOR_SOURCES = ("art", "shazam")   # song screen colors: from the cover, or Apple's palette
+COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
+DISPLAY_FLAGS = ("confirm", "progress", "dark_only", "panel")   # the yes/no display settings
 # Fonts for the Pi's screen: all already on Raspberry Pi OS (desktop), so nothing to download.
 # The rest of each stack is for a phone previewing them on the settings page.
 FONTS = {
@@ -143,7 +144,9 @@ proc_ref: Optional[subprocess.Popen] = None   # reference to songrec subprocess
 history: List[Dict[str, Any]] = []
 muted = False
 display = {"layout": "rows", "range": "latest", "label": "center",   # idle screen (settings page)
-           "confirm": False, "colors": "art", "font": "classic", "progress": True,
+           "confirm": False, "colors": "shazam", "font": "classic", "progress": True,
+           "dark_only": False,   # Shazam colors: a light background swaps with the text color
+           "panel": True,        # album art colors: the dark see-through box behind the text
            "titles": "inline"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam"}   # settings page look, streaming links
 blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
@@ -188,8 +191,9 @@ def load_persisted_state():
         display["titles"] = state["titles"]
     if state.get("font") in FONTS:
         display["font"] = state["font"]
-    if isinstance(state.get("progress"), bool):
-        display["progress"] = state["progress"]
+    for flag in ("progress", "dark_only", "panel"):
+        if isinstance(state.get(flag), bool):
+            display[flag] = state[flag]
     if state.get("service") in SERVICES:
         site["service"] = state["service"]
     site["accent"] = normalize_hex(state.get("accent", "")) or DEFAULT_ACCENT
@@ -597,9 +601,9 @@ def set_display(**changes) -> bool:
     for k, v in changes.items():
         if k in DISPLAY_CHOICES and v not in DISPLAY_CHOICES[k]:
             return False
-        if k not in DISPLAY_CHOICES and k not in ("confirm", "progress"):
+        if k not in DISPLAY_CHOICES and k not in DISPLAY_FLAGS:
             return False
-    display.update({k: (bool(v) if k in ("confirm", "progress") else v) for k, v in changes.items()})
+    display.update({k: (bool(v) if k in DISPLAY_FLAGS else v) for k, v in changes.items()})
     save_state()
     log.info("Display settings: %s", ", ".join("%s=%s" % kv for kv in sorted(display.items())))
     return True
@@ -888,6 +892,8 @@ def current():
     data["setup"] = wifi.read_state()
     data["online"] = wifi.online()
     data["colors"] = display["colors"]
+    data["dark_only"] = display["dark_only"]
+    data["panel"] = display["panel"]
     data["font"] = FONTS[display["font"]][1]
     data["titles"] = display["titles"]
     with track_lock:
@@ -918,7 +924,8 @@ def settings_display():
     ok = set_display(layout=f.get("layout", display["layout"]), range=f.get("range", display["range"]),
                      label=f.get("label", display["label"]), colors=f.get("colors", display["colors"]),
                      font=f.get("font", display["font"]), titles=f.get("titles", display["titles"]),
-                     confirm=f.get("confirm") == "on", progress=f.get("progress") == "on")
+                     confirm=f.get("confirm") == "on", progress=f.get("progress") == "on",
+                     dark_only=f.get("dark_only") == "on", panel=f.get("panel") == "on")
     flash("Display settings saved." if ok else "Unknown display setting.", "ok" if ok else "error")
     return redirect(url_for("index") + "#display", code=303)
 

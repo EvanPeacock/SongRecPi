@@ -125,7 +125,7 @@ body.has-progress { padding-bottom:28px; }   /* the panel stays clear of the bar
 }
 #progress span.moving { transition:width 1.05s linear; }
 /* Shazam colors: text straight on Apple's background color, no dark panel */
-body.joe #panel { background:transparent; backdrop-filter:none; -webkit-backdrop-filter:none; }
+body.no-panel #panel, body.joe #panel { background:transparent; backdrop-filter:none; -webkit-backdrop-filter:none; }
 body.joe .track-title { color:var(--joe-p); }
 body.joe .track-artist { color:var(--joe-s); }
 body.joe #progress { background:color-mix(in srgb, var(--joe-s) 25%, transparent); }
@@ -486,7 +486,7 @@ function applyView() {
     const bottom = hasRecent || labelStyle === 'bottom';
     const off = isOffline();
     document.body.className = 'view-' + view + (qrOpen ? ' qr-open' : '') + (off ? ' offline' : '') +
-        (joeOn ? ' joe' : '') + (progressOn ? ' has-progress' : '') +
+        (joeOn ? ' joe' : '') + (panelOff ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout;
     const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : off ? 'offline' : 'listening';
     if (kind !== labelKind) {
@@ -604,16 +604,38 @@ function shade(hex, by) {
     const c = (v) => Math.max(0, Math.min(255, v + by));
     return 'rgb(' + c(n >> 16) + ',' + c((n >> 8) & 255) + ',' + c(n & 255) + ')';
 }
+// Relative luminance (0 black .. 1 white) of '#rrggbb', and a mix of two colors (t: share of b).
+function luminance(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+}
+function mixHex(a, b, t) {
+    const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
+    const m = (sh) => Math.round(((x >> sh) & 255) * (1 - t) + ((y >> sh) & 255) * t);
+    return '#' + ((1 << 24) | (m(16) << 16) | (m(8) << 8) | m(0)).toString(16).slice(1);
+}
+// "Dark backgrounds only": a background brighter than this swaps with the title color.
+const DARK_ONLY_LUM = 0.4;
+
+let panelOff = false;
 function applyColors(data, art) {
     const joe = data.colors === 'shazam' && data.joecolor && data.joecolor.b ? data.joecolor : null;
     joeOn = !!joe;
+    panelOff = !joe && data.panel === false;   // album art colors without the dark box
     const root = document.documentElement.style;
     if (joe) {
         colorToken++;                        // drop any in-flight sampling of the cover
-        root.setProperty('--joe-p', joe.p || '#fff');
-        root.setProperty('--joe-s', joe.s || joe.p || '#ddd');
-        root.setProperty('--bar', joe.p || '#fff');
-        document.body.style.background = 'linear-gradient(135deg,' + shade(joe.b, -18) + ',' + joe.b + ')';
+        let bg = joe.b, title = joe.p || '#ffffff', artist = joe.s || title;
+        if (data.dark_only && luminance(bg) > DARK_ONLY_LUM && luminance(title) < luminance(bg)) {
+            // The title color becomes the background; the old background the title, and the
+            // artist a slightly softer version of it (Apple's other text colors are dark here).
+            [bg, title, artist] = [title, bg, mixHex(bg, title, 0.2)];
+        }
+        root.setProperty('--joe-p', title);
+        root.setProperty('--joe-s', artist);
+        root.setProperty('--bar', title);
+        document.body.style.background = 'linear-gradient(135deg,' + shade(bg, -18) + ',' + bg + ')';
     } else {
         root.removeProperty('--bar');
         if (art) extractAndApplyDominantColor(art);
@@ -627,6 +649,7 @@ function renderTrack(data) {
     const artist = data.artist || '-';
     const art = data.album_art || '';
     const newId = title + '|' + artist + '|' + art + '|' + data.colors + '|' + JSON.stringify(data.joecolor || {}) +
+                  '|' + data.dark_only + '|' + data.panel +
                   '|' + titleMode;
     renderProgress(data, title + '|' + artist);
     if (newId === lastId) return;

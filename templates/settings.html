@@ -88,6 +88,8 @@
         .title-preview { display: block; margin-top: 6px; padding-left: 10px; border-left: 2px solid #444; }
         .title-preview b { font-size: 15px; color: #eee; }
         .title-preview small { display: block; font-size: 12px; color: #aaa; }
+        .sub-choice { margin-left: 28px; }
+        .sub-choice[hidden] { display: none; }
         .fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
         .font-choice { margin: 4px 0; padding: 10px; }
         .font-choice b { font-size: 18px; }
@@ -227,15 +229,32 @@
                 <span><b>Show a progress bar</b>Along the bottom of the song screen, when the song's length is known.</span>
             </label>
             <h3>Song screen colors</h3>
-            {% for value, name, desc in [
-                ("art", "From the album art", "The background is mixed from the cover's own colors."),
-                ("shazam", "From Shazam", "Apple Music's palette for the cover: a background and matching text colors (falls back to the album art when a song has none)."),
+            {% for value, name, desc, flag, flag_name, flag_desc in [
+                ("shazam", "From Shazam", "Apple Music's palette for the cover: a background and matching text colors (falls back to the album art when a song has none).",
+                 "dark_only", "Dark backgrounds only", "When the background is light, it swaps with the text color."),
+                ("art", "From the album art", "The background is mixed from the cover's own colors.",
+                 "panel", "Dark box behind the song", "A see-through dark box behind the cover and text."),
             ] %}
             <label class="choice">
                 <input type="radio" name="colors" value="{{ value }}" {% if display.colors == value %}checked{% endif %}>
                 <span><b>{{ name }}</b>{{ desc }}</span>
             </label>
+            <label class="choice sub-choice" data-for-colors="{{ value }}">
+                <input type="checkbox" name="{{ flag }}" {% if display[flag] %}checked{% endif %}>
+                <span><b>{{ flag_name }}</b>{{ flag_desc }}</span>
+            </label>
             {% endfor %}
+            <script>
+            // Each color source's own option shows only while that source is picked.
+            (() => {
+                const radios = document.querySelectorAll('input[name="colors"]');
+                const sync = () => document.querySelectorAll('[data-for-colors]').forEach(el => {
+                    el.hidden = !document.querySelector('input[name="colors"][value="' + el.dataset.forColors + '"]').checked;
+                });
+                radios.forEach(r => r.addEventListener('change', sync));
+                sync();
+            })();
+            </script>
             <h3>New songs</h3>
             <label class="choice">
                 <input type="checkbox" name="confirm" {% if display.confirm %}checked{% endif %}>

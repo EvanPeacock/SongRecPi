@@ -35,7 +35,7 @@ class Base(unittest.TestCase):
         app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
         app.display.update(layout="rows", range="latest", label="center", confirm=False, font="classic", titles="inline",
-                           progress=True, colors="art")
+                           progress=True, colors="art", dark_only=False, panel=True)
         app.muted = False
 
 
