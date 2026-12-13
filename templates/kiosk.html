@@ -228,7 +228,9 @@ body:not(.layout-rows) #recentFoot { display:none; }
 
 /* D: Cover Flow. Covers sit on a 3D stage; the centered one faces forward. */
 .cf-label { position:fixed; top:10px; left:0; right:0; justify-content:center; }
-.cf-stage { position:relative; width:100%; height:168px; margin-top:14px; perspective:520px; }
+/* Pinned below the header instead of centered, so the covers keep clear of it. */
+body.layout-coverflow #recent { justify-content:flex-start; padding-top:48px; }
+.cf-stage { position:relative; width:100%; height:166px; perspective:520px; }
 .cf-cover {
     position:absolute; left:50%; top:0; width:150px; height:150px; margin-left:-75px;
     border-radius:4px; background:#222 center/cover no-repeat;
@@ -662,7 +664,9 @@ function labelEl() {
     // "RECENTLY HEARD · PAST DAY ●○○" (dots for a few pages, "2/17" for many)
     const label = el('div', 'rh-label');
     const range = RANGE_LABELS[recent.range];
-    label.appendChild(el('span', '', 'Recently Heard' + (range ? ' · ' + range : '')));
+    // "All time" isn't recent: that range gets its own heading.
+    label.appendChild(el('span', '', recent.range === 'all' ? 'All Songs Heard'
+                                     : 'Recently Heard' + (range ? ' · ' + range : '')));
     const pages = pageCount();
     if (pages > 6) {
         label.appendChild(el('span', '', (recentPage + 1) + '/' + pages));
