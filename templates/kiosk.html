@@ -165,6 +165,11 @@ body.label-bottom:not(.view-checking) #idle {
     font-size:0.9rem;
 }
 body.has-recent.layout-rows:not(.view-checking) #idle { justify-content:flex-end; }
+/* Cover Flow: the same pair moves to the top row (header left, status right), leaving the
+   rest of the screen to the covers. */
+body.has-recent.layout-coverflow.label-bottom:not(.view-checking) #idle {
+    justify-content:flex-end; align-items:flex-start; padding:8px 14px 0; line-height:1.4;
+}
 #recent {
     position:fixed;
     inset:0 0 30px 0;
@@ -227,12 +232,12 @@ body:not(.layout-rows) #recentFoot { display:none; }
 .columns .rh-al { font-size:0.9rem; margin-top:2px; }
 
 /* D: Cover Flow. Covers sit on a 3D stage; the centered one faces forward. */
-.cf-label { position:fixed; top:10px; left:0; right:0; justify-content:center; }
-/* Pinned below the header instead of centered, so the covers keep clear of it. */
-body.layout-coverflow #recent { justify-content:flex-start; padding-top:48px; }
-.cf-stage { position:relative; width:100%; height:166px; perspective:520px; }
+.cf-label { position:fixed; top:8px; left:14px; line-height:1.4; }
+/* Pinned below the top row instead of centered, so the covers keep clear of it. */
+body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding-top:42px; }
+.cf-stage { position:relative; width:100%; height:192px; perspective:520px; }
 .cf-cover {
-    position:absolute; left:50%; top:0; width:150px; height:150px; margin-left:-75px;
+    position:absolute; left:50%; top:0; width:176px; height:176px; margin-left:-88px;
     border-radius:4px; background:#222 center/cover no-repeat;
     -webkit-box-reflect: below 3px linear-gradient(transparent 62%, rgba(255,255,255,0.22));
     transition: transform 1.1s cubic-bezier(.3,.7,.25,1), opacity 1.1s ease;
@@ -241,7 +246,7 @@ body.layout-coverflow #recent { justify-content:flex-start; padding-top:48px; }
 }
 .cf-cover.jump { transition:none; }
 .cf-info { text-align:center; padding:0 24px; max-width:100%; box-sizing:border-box;
-           margin-top:10px; transition:opacity .4s ease; }
+           margin-top:6px; transition:opacity .4s ease; }
 .cf-info.out { opacity:0; }
 .cf-info .rh-t { font-size:1.35rem; font-weight:600; }
 .cf-info .rh-a { font-size:1rem; margin-top:3px; }
@@ -745,7 +750,7 @@ function placeFlow(first) {
         c._o = o;
         c.style.transform = o === 0
             ? 'translateX(0) translateZ(40px) rotateY(0deg)'
-            : 'translateX(' + side * (98 + (a - 1) * 38) + 'px) translateZ(-60px) rotateY(' + (-side * 62) + 'deg)';
+            : 'translateX(' + side * (112 + (a - 1) * 40) + 'px) translateZ(-60px) rotateY(' + (-side * 62) + 'deg)';
         c.style.zIndex = 100 - a;
         c.style.opacity = a >= 4 ? 0 : 1;
     });
