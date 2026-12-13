@@ -12,5 +12,11 @@
     a { color: var(--accent); }
     .error { color: #ff8a80; background: #2a1414; padding: 10px; border-radius: 8px; }
     .ok { color: #9be89b; background: #142a14; padding: 10px; border-radius: 8px; }
+    /* Notices at the top of the settings page: room on the right for the close button. */
+    .notice { position: relative; padding-right: 40px; }
+    .notice-x { position: absolute; top: 4px; right: 4px; width: 32px; height: 32px;
+                padding: 0; margin: 0; border: 0; border-radius: 6px; background: transparent; color: inherit;
+                font-size: 22px; line-height: 32px; opacity: 0.7; cursor: pointer; }
+    .notice-x:hover, .notice-x:focus-visible { opacity: 1; background: rgba(255,255,255,0.08); }
     .card { background: #1a1a1a; border-radius: 12px; padding: 12px; }
 </style>
