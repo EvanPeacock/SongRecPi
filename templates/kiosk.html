@@ -94,25 +94,27 @@ body {
 }
 .track-artist.clamp1 { -webkit-line-clamp:1; }
 
-/* Where in the song we are (when Apple knows its length): a thin line under the panel's text.
-   Updated once a second, sliding smoothly in between. */
+/* Where in the song we are (when Apple knows its length): a bar along the bottom of the
+   screen. Updated once a second, sliding smoothly in between. Outside #panel: its
+   backdrop-filter would make it the bar's containing block. */
 #progress {
-    position:absolute;
-    left:18px; right:18px; bottom:7px;
-    height:3px;
-    border-radius:2px;
+    position:fixed;
+    left:12px; right:12px; bottom:10px;
+    height:6px;
+    border-radius:3px;
     background:rgba(255,255,255,0.18);
     overflow:hidden;
     opacity:0;
     transition:opacity .6s ease;
 }
 #progress.on { opacity:1; }
+body.has-progress { padding-bottom:28px; }   /* the panel stays clear of the bar */
 #progress span {
     display:block;
     height:100%;
     width:0;
     background:var(--bar, rgba(255,255,255,0.85));
-    border-radius:2px;
+    border-radius:3px;
 }
 #progress span.moving { transition:width 1.05s linear; }
 /* Shazam colors: text straight on Apple's background color, no dark panel */
@@ -366,8 +368,8 @@ html, body, body * {
           <div id="trackTitle" class="track-title clamp4"></div>
           <div id="trackArtist" class="track-artist clamp2"></div>
       </div>
-      <div id="progress"><span></span></div>
   </div>
+  <div id="progress"><span></span></div>
   <div id="recent">
       <div id="recentPage"></div>
       <div id="recentFoot" class="rh-label"></div>
@@ -450,7 +452,7 @@ function applyView() {
     const bottom = hasRecent || labelStyle === 'bottom';
     const off = isOffline();
     document.body.className = 'view-' + view + (qrOpen ? ' qr-open' : '') + (off ? ' offline' : '') +
-        (joeOn ? ' joe' : '') +
+        (joeOn ? ' joe' : '') + (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout;
     const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : off ? 'offline' : 'listening';
     if (kind !== labelKind) {
@@ -490,12 +492,20 @@ function render(data) {
 }
 
 // Progress: the server says where in the song we are; the bar slides to it over a second.
-let progressSong = '';
+let progressSong = '', progressOn = false;
+function setProgressOn(on) {
+    document.getElementById('progress').classList.toggle('on', on);
+    if (on === progressOn) return;
+    progressOn = on;
+    applyView();
+    resetLayoutAllowances();
+    fitPanel();
+}
 function renderProgress(data, songId) {
     const bar = document.getElementById('progress');
     const fill = bar.firstElementChild;
     const p = data.progress;
-    if (!p || !p.duration || view !== 'song') { bar.classList.remove('on'); progressSong = ''; return; }
+    if (!p || !p.duration || view !== 'song') { setProgressOn(false); progressSong = ''; return; }
     const pct = Math.min(100, p.pos / p.duration * 100) + '%';
     if (songId !== progressSong) {       // a new song: jump, don't slide back
         fill.classList.remove('moving');
@@ -506,7 +516,7 @@ function renderProgress(data, songId) {
     } else {
         fill.style.width = pct;
     }
-    bar.classList.add('on');
+    setProgressOn(true);
 }
 
 // Colors: from the album art (sampled here), or Apple's palette from Shazam ("joecolor").
@@ -970,7 +980,7 @@ function fitPanel() {
     const panel = document.getElementById('panel');
     const titleEl = document.getElementById('trackTitle');
     const artistEl = document.getElementById('trackArtist');
-    const maxH = window.innerHeight - 10;
+    const maxH = window.innerHeight - (progressOn ? 38 : 10);
     let safety = 30;
 
     while (panel.scrollHeight > maxH && safety-- > 0) {
