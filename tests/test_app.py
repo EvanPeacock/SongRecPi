@@ -32,7 +32,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         app.history[:] = []
         app.blocked[:] = []
-        app.current_track.update(title="-", artist="-", album_art="", updated=0)
+        app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
+                                 offset=0.0, duration=0.0, adamid="", joecolor={})
         app.display.update(layout="rows", range="latest", label="center", confirm=False)
         app.muted = False
 
@@ -54,6 +55,63 @@ class ParseTests(Base):
         line = json.loads(shazam_line("A", "B"))
         line["track"]["images"]["coverart"] = "javascript:alert(1)"
         self.assertEqual(app.parse_track(json.dumps(line))["album_art"], "")
+
+
+class RichFieldsTests(Base):
+    LINE = json.dumps({"matches": [{"id": "x", "offset": 61.2, "timeskew": 0.0, "frequencyskew": 0.0}],
+                       "track": {"key": "77", "title": "T", "subtitle": "A", "isrc": "USX1",
+                                 "images": {"coverart": "https://a/c.jpg", "background": "https://a/b.jpg",
+                                            "joecolor": "b:0b0a0a;p:F0D3A1;s:d7b28b;t:zz;q:b18f70"},
+                                 "hub": {"explicit": True,
+                                         "actions": [{"type": "applemusicplay", "id": "123"},
+                                                     {"type": "uri", "uri": "https://audio-ssl.itunes.apple.com/p.m4a"}],
+                                         "options": [{"actions": [{"type": "applemusicopen",
+                                                                   "uri": "https://music.apple.com/us/album/x?i=123"}]}]},
+                                 "sections": [{"type": "SONG", "metadata": [
+                                     {"title": "Album", "text": "Al"}, {"title": "Label", "text": "Lb"},
+                                     {"title": "Released", "text": "1999"}]},
+                                     {"type": "LYRICS", "text": ["one", "two"], "footer": "Writer(s): W"}]}})
+
+    def test_rich_fields(self):
+        t = app.parse_track(self.LINE)
+        self.assertEqual((t["album"], t["label"], t["year"], t["isrc"]), ("Al", "Lb", "1999", "USX1"))
+        self.assertTrue(t["explicit"])
+        self.assertEqual(t["adamid"], "123")
+        self.assertEqual(t["preview"], "https://audio-ssl.itunes.apple.com/p.m4a")
+        self.assertEqual(t["apple"], "https://music.apple.com/us/album/x?i=123")
+        self.assertEqual(t["artist_art"], "https://a/b.jpg")
+        self.assertEqual(t["joecolor"], {"b": "#0b0a0a", "p": "#f0d3a1", "s": "#d7b28b", "q": "#b18f70"})
+        self.assertEqual(t["offset"], 61.2)
+        self.assertEqual(t["lyrics"], ["one", "two"])
+
+    def test_history_entry_skips_lyrics_text(self):
+        e = app.history_entry(app.parse_track(self.LINE), 5)
+        self.assertIs(e["lyrics"], True)
+        self.assertNotIn("joecolor", e)
+        self.assertEqual(e["time"], 5)
+
+    def test_links_by_service(self):
+        item = app.history_entry(app.parse_track(self.LINE), 5)
+        self.assertEqual([l["name"] for l in app.streaming_links(item, "shazam")], ["Shazam"])
+        self.assertTrue(app.streaming_links(item, "shazam")[0]["url"].startswith("https://www.shazam.com/search"))
+        self.assertEqual(app.streaming_links(item, "apple")[0]["url"], "https://music.apple.com/us/album/x?i=123")
+        self.assertEqual(app.streaming_links({"title": "a", "artist": "b", "adamid": "9"}, "apple")[0]["url"],
+                         "https://music.apple.com/song/9")
+        self.assertEqual(len(app.streaming_links(item, "all")), 5)
+
+    def test_isrc_blocks_other_title(self):
+        app.blocked.append({"title": "Old name", "artist": "A", "isrc": "USX1"})
+        self.assertTrue(app.is_blocked(app.parse_track(self.LINE)))
+
+    def test_song_end_goes_idle(self):
+        now = time.time()
+        app.listen_started = now - 1000
+        app.current_track.update(title="T", artist="A", updated=int(now - 100), matched_at=now - 100,
+                                 offset=150.0, duration=200.0)   # ended 50 s ago
+        self.assertEqual(app.kiosk_view(now - 60), "song")       # 10 s before the end + grace
+        self.assertEqual(app.kiosk_view(now), "listening")
+        app.current_track["duration"] = 0                          # unknown length: IDLE_TIMEOUT
+        self.assertEqual(app.kiosk_view(now), "song")
 
 
 class HistoryTests(Base):

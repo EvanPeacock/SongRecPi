@@ -76,12 +76,16 @@ PORTAL_URL = "http://10.42.0.1/"
 HISTORY_MAX = 5000      # a few years of listening; the stats are made from it
 CONFIRM_SECS = 20       # "Wait to confirm new songs": how long a new match must stand
 BLIP_SECS = 120         # A, B, then A again within this: B is dropped from history
+SONG_END_GRACE = 45     # the screen goes idle this long after a song's known end
 # Idle screen ("Recently Heard"): layout -> songs per page, and how far back to cycle.
 IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "off": 1}
 IDLE_LABELS = ("center", "bottom")   # "Listening..." when Recently Heard is off
 IDLE_RANGES = {"latest": 0, "hour": 3600, "day": 86400, "week": 7 * 86400,
                "month": 30 * 86400, "all": -1}
 LATEST_COUNT = 3
+COLOR_SOURCES = ("art", "shazam")   # song screen colors: from the cover, or Apple's palette
+SERVICES = {"shazam": "Shazam", "spotify": "Spotify", "apple": "Apple Music",
+            "youtube": "YouTube Music", "deezer": "Deezer", "all": "All of them"}
 DEFAULT_ACCENT = "#1db954"
 HISTORY_REPEAT_SECS = 30 * 60   # same song again within this window isn't logged twice
 
@@ -108,7 +112,12 @@ current_track: Dict[str, Any] = {
     "title": "-",
     "artist": "-",
     "album_art": "",
-    "updated": 0   # unix timestamp last time a track update was applied
+    "updated": 0,   # unix timestamp last time a track update was applied
+    "joecolor": {}, "explicit": False,
+    "offset": 0.0,      # where in the song Shazam matched (seconds) ...
+    "matched_at": 0.0,  # ... at this time
+    "duration": 0.0,    # song length (0: unknown)
+    "adamid": "",
 }
 track_lock = threading.Lock()
 stop_event = threading.Event()
@@ -117,8 +126,8 @@ proc_ref: Optional[subprocess.Popen] = None   # reference to songrec subprocess
 history: List[Dict[str, Any]] = []
 muted = False
 display = {"layout": "rows", "range": "latest", "label": "center",   # idle screen (settings page)
-           "confirm": False}
-site = {"accent": DEFAULT_ACCENT}   # settings page look
+           "confirm": False, "colors": "art"}
+site = {"accent": DEFAULT_ACCENT, "service": "shazam"}   # settings page look, streaming links
 blocked: List[Dict[str, Any]] = []  # "Wrong song" in History: never shown or saved again
 pending_token = 0                   # confirm mode: bumped by every match
 listen_started = time.time()     # when listening (re)started: app start or unmute
@@ -134,8 +143,8 @@ def _load_json(name: str, default):
 
 def _save_json(name: str, data):
     try:
-        os.makedirs(DATA_DIR, exist_ok=True)
         path = os.path.join(DATA_DIR, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".tmp", "w", encoding="utf-8") as f:
             json.dump(data, f)
         os.replace(path + ".tmp", path)
@@ -155,6 +164,10 @@ def load_persisted_state():
     if state.get("label") in IDLE_LABELS:
         display["label"] = state["label"]
     display["confirm"] = bool(state.get("confirm"))
+    if state.get("colors") in COLOR_SOURCES:
+        display["colors"] = state["colors"]
+    if state.get("service") in SERVICES:
+        site["service"] = state["service"]
     site["accent"] = normalize_hex(state.get("accent", "")) or DEFAULT_ACCENT
     global blocked
     loaded_blocked = _load_json("blocked.json", [])
@@ -183,15 +196,83 @@ def parse_track(raw_line: str) -> Optional[Dict[str, Any]]:
     if not isinstance(album_art, str) or not album_art.startswith("https://"):
         album_art = ""   # it ends up inside CSS url(); only accept plain https links
     genres = track.get("genres") if isinstance(track.get("genres"), dict) else {}
+    hub = track.get("hub") if isinstance(track.get("hub"), dict) else {}
+    meta = song_metadata(track)
+    match = (data.get("matches") or [{}])[0]
+    match = match if isinstance(match, dict) else {}
+    lyrics = next((sec for sec in track.get("sections") or []
+                   if isinstance(sec, dict) and sec.get("type") == "LYRICS"), {})
+    year = str(meta.get("Released") or track.get("releasedate") or "")[-4:]
     return {
         "title": str(track.get("title") or "-"),
         "artist": str(track.get("subtitle") or "-"),
-        "album": track_album(track),
+        "album": meta.get("Album", ""),
         "album_art": album_art,
         "shazam": str(track.get("url") or ""),
         "genre": str(genres.get("primary") or ""),
         "key": str(track.get("key") or ""),
+        "label": meta.get("Label", ""),
+        "year": year if year.isdigit() else "",
+        "isrc": str(track.get("isrc") or ""),
+        "explicit": bool(hub.get("explicit")),
+        "artist_art": https_or_empty((track.get("images") or {}).get("background")),
+        "preview": hub_uri(hub, lambda a: a.get("type") == "uri" and ".m4a" in str(a.get("uri", ""))),
+        "apple": hub_uri(hub, lambda a: str(a.get("uri", "")).startswith("https://music.apple.com/")),
+        "adamid": apple_id(track, hub),
+        "joecolor": parse_joecolor((track.get("images") or {}).get("joecolor")),
+        "offset": float(match.get("offset") or 0) if isinstance(match.get("offset"), (int, float)) else 0.0,
+        "lyrics": [str(x) for x in lyrics.get("text") or [] if isinstance(x, str)][:400],
+        "lyrics_footer": str(lyrics.get("footer") or ""),
+        "matched_at": time.time(),
     }
+
+
+def https_or_empty(value: Any) -> str:
+    return value if isinstance(value, str) and value.startswith("https://") else ""
+
+
+def song_metadata(track: Dict[str, Any]) -> Dict[str, str]:
+    """The SONG section's metadata: {"Album": ..., "Label": ..., "Released": ...}."""
+    out: Dict[str, str] = {}
+    for section in track.get("sections") or []:
+        if isinstance(section, dict):
+            for meta in section.get("metadata") or []:
+                if isinstance(meta, dict) and meta.get("title") and meta.get("text"):
+                    out.setdefault(str(meta["title"]), str(meta["text"]))
+    return out
+
+
+def _hub_actions(hub: Dict[str, Any]):
+    """Every action in Shazam's hub: its own, its options' and its providers'."""
+    groups = [hub.get("actions")] + [o.get("actions") for o in (hub.get("options") or []) + (hub.get("providers") or [])
+                                     if isinstance(o, dict)]
+    for g in groups:
+        for a in g or []:
+            if isinstance(a, dict):
+                yield a
+
+
+def hub_uri(hub: Dict[str, Any], want) -> str:
+    return next((https_or_empty(a.get("uri")) for a in _hub_actions(hub) if want(a) and https_or_empty(a.get("uri"))), "")
+
+
+def apple_id(track: Dict[str, Any], hub: Dict[str, Any]) -> str:
+    """Apple Music's track id: for the song length lookup and an exact Apple Music link."""
+    for v in [track.get("trackadamid")] + [a.get("id") for a in _hub_actions(hub) if a.get("type") == "applemusicplay"]:
+        if v and str(v).isdigit():
+            return str(v)
+    return ""
+
+
+def parse_joecolor(value: Any) -> Dict[str, str]:
+    """Apple Music's palette for the cover, 'b:0b0a0a;p:f0d3a1;s:d7b28b;t:..;q:..' ->
+    {"b": "#0b0a0a", "p": "#f0d3a1", ...}: b background, p/s/t/q text colors."""
+    out: Dict[str, str] = {}
+    for part in str(value or "").split(";"):
+        k, _, v = part.partition(":")
+        if k in ("b", "p", "s", "t", "q") and normalize_hex(v):
+            out[k] = normalize_hex(v)
+    return out if "b" in out else {}
 
 
 def same_song(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
@@ -199,13 +280,33 @@ def same_song(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
 
 
 def is_blocked(t: Dict[str, Any]) -> bool:
-    return any(same_song(t, b) or (t.get("key") and t.get("key") == b.get("key")) for b in blocked)
+    """Same title and artist, or the same Shazam key, or the same ISRC (the recording's
+    industry id: catches the same recording under a different title)."""
+    return any(same_song(t, b) or any(t.get(k) and t.get(k) == b.get(k) for k in ("key", "isrc"))
+               for b in blocked)
+
+
+LAST_MATCH_FILE = os.path.join(os.path.dirname(wifi.STATE_FILE), "last_match.json")
+_songrec_said = {"line": "", "t": 0.0}
 
 
 def handle_line(raw_line: str):
+    if not raw_line.lstrip().startswith("{"):
+        # songrec's own messages (errors, rate limits): log them, but not the same one
+        # over and over.
+        line = raw_line.strip()
+        if line and (line != _songrec_said["line"] or time.time() - _songrec_said["t"] > 600):
+            log.warning("songrec: %s", line[:300])
+            _songrec_said.update(line=line, t=time.time())
+        return
     t = parse_track(raw_line)
     if not t:
         return
+    try:   # Shazam's whole answer for the latest match (in RAM), to see what's in it
+        with open(LAST_MATCH_FILE, "w", encoding="utf-8") as f:
+            f.write(raw_line.strip() + "\n")
+    except OSError:
+        pass
     if is_blocked(t):
         log.info("Ignoring blocked song: %s - %s", t["artist"], t["title"])
         return
@@ -228,6 +329,50 @@ def handle_line(raw_line: str):
     timer.start()
 
 
+HISTORY_FIELDS = ("title", "artist", "album", "album_art", "shazam", "genre", "key", "label", "year",
+                  "isrc", "explicit", "artist_art", "preview", "apple", "adamid")
+
+
+def history_entry(t: Dict[str, Any], now: int) -> Dict[str, Any]:
+    """What's saved per play (not lyrics: they go in DATA_DIR/lyrics, read on demand)."""
+    e = {k: t[k] for k in HISTORY_FIELDS if t.get(k)}
+    e.update(title=t.get("title", "-"), artist=t.get("artist", "-"), time=now)
+    if t.get("lyrics") and t.get("key"):
+        e["lyrics"] = True
+    return e
+
+
+def lyrics_path(key: str) -> Optional[str]:
+    return os.path.join(DATA_DIR, "lyrics", key + ".json") if key.isdigit() else None
+
+
+def save_lyrics(t: Dict[str, Any]):
+    path = lyrics_path(t["key"])
+    if path and not os.path.exists(path):
+        _save_json(os.path.join("lyrics", t["key"] + ".json"),
+                   {"lines": t["lyrics"], "footer": t.get("lyrics_footer", "")})
+
+
+# Song lengths (for the progress bar) from Apple's free lookup API, by Apple Music id.
+durations: Dict[str, float] = {}
+
+
+def lookup_duration(adamid: str):
+    import urllib.request
+    secs = 0.0
+    try:
+        with urllib.request.urlopen("https://itunes.apple.com/lookup?id=%s" % adamid, timeout=8) as r:
+            results = json.loads(r.read().decode("utf-8")).get("results") or []
+        ms = next((x.get("trackTimeMillis") for x in results if x.get("trackTimeMillis")), 0)
+        secs = float(ms) / 1000 if ms else 0.0
+    except Exception as e:   # offline, rate-limited, unexpected answer: no progress bar
+        log.info("Song length lookup failed (%s): %s", adamid, e)
+    durations[adamid] = secs
+    with track_lock:
+        if current_track.get("adamid") == adamid:
+            current_track["duration"] = secs
+
+
 def accept_pending(token: int, t: Dict[str, Any]):
     with track_lock:
         if token != pending_token or muted:
@@ -240,7 +385,12 @@ def accept_track(t: Dict[str, Any], now: Optional[int] = None):
     removed_blip = None
     with track_lock:
         changed = not same_song(t, current_track) or t["album_art"] != current_track["album_art"]
-        current_track.update(title=t["title"], artist=t["artist"], album_art=t["album_art"], updated=now)
+        if not same_song(t, current_track) or not current_track.get("duration"):
+            current_track["duration"] = durations.get(t.get("adamid"), 0)
+        current_track.update(title=t["title"], artist=t["artist"], album_art=t["album_art"], updated=now,
+                             joecolor=t.get("joecolor") or {}, explicit=t.get("explicit", False),
+                             offset=t.get("offset", 0.0), matched_at=t.get("matched_at", now),
+                             adamid=t.get("adamid", ""))
         # A -> B -> A within BLIP_SECS: B was most likely a wrong match; drop it from history.
         if (len(history) >= 2 and same_song(t, history[-2]) and not same_song(t, history[-1])
                 and now - history[-1]["time"] < BLIP_SECS):
@@ -249,10 +399,14 @@ def accept_track(t: Dict[str, Any], now: Optional[int] = None):
         # After a restart or unmute the song that was playing is recognized again.
         repeat = bool(last and same_song(last, t) and now - last["time"] < HISTORY_REPEAT_SECS)
         if not repeat:
-            history.append(dict(t, time=now))
+            history.append(history_entry(t, now))
             del history[:-HISTORY_MAX]
         snapshot = list(history) if (removed_blip or not repeat) else None
 
+    if t.get("adamid") and t["adamid"] not in durations:
+        threading.Thread(target=lookup_duration, args=(t["adamid"],), daemon=True).start()
+    if t.get("lyrics") and t.get("key"):
+        save_lyrics(t)
     if removed_blip:
         log.info("Dropped a likely wrong match from history: %s - %s",
                  removed_blip["artist"], removed_blip["title"])
@@ -357,7 +511,7 @@ def songrec_worker():
 
 
 def save_state():
-    _save_json("state.json", dict(display, muted=muted, accent=site["accent"]))
+    _save_json("state.json", dict(display, muted=muted, accent=site["accent"], service=site["service"]))
 
 
 def normalize_hex(value: str) -> str:
@@ -385,7 +539,7 @@ def block_song(when: int, title: Optional[str] = None) -> Optional[Dict[str, Any
                       (title is None or h.get("title") == title)), None)
         if not match:
             return None
-        entry = {k: match.get(k, "") for k in ("title", "artist", "key", "album_art")}
+        entry = {k: match.get(k, "") for k in ("title", "artist", "key", "isrc", "album_art")}
         if not is_blocked(entry):
             blocked.append(entry)
         history[:] = [h for h in history if not is_blocked(h)]
@@ -409,10 +563,11 @@ def unblock_song(index: int) -> bool:
     return True
 
 
-def set_display(layout: str, range_: str, label: str, confirm: bool) -> bool:
-    if layout not in IDLE_LAYOUTS or range_ not in IDLE_RANGES or label not in IDLE_LABELS:
+def set_display(layout: str, range_: str, label: str, confirm: bool, colors: str = "art") -> bool:
+    if (layout not in IDLE_LAYOUTS or range_ not in IDLE_RANGES or label not in IDLE_LABELS
+            or colors not in COLOR_SOURCES):
         return False
-    display.update(layout=layout, range=range_, label=label, confirm=bool(confirm))
+    display.update(layout=layout, range=range_, label=label, confirm=bool(confirm), colors=colors)
     save_state()
     log.info("Idle screen: %s, %s, label %s; confirm new songs: %s", layout, range_, label, confirm)
     return True
@@ -466,27 +621,50 @@ def kiosk_view(now: float) -> str:
         return "muted"
     with track_lock:
         updated = current_track["updated"]
+        ends = song_ends_at()
     fresh = updated > 0 and updated >= int(listen_started)   # `updated` is whole seconds
-    if fresh and (IDLE_TIMEOUT <= 0 or now - updated <= IDLE_TIMEOUT):
-        return "song"
     if IDLE_TIMEOUT <= 0:
-        return "listening"
-    quiet_start = updated + IDLE_TIMEOUT if fresh else listen_started
+        return "song" if fresh else "listening"
+    # The song is over at the earlier of: its known end (+ a grace), or IDLE_TIMEOUT.
+    over_at = updated + IDLE_TIMEOUT
+    if ends:
+        over_at = min(over_at, ends + SONG_END_GRACE)
+    if fresh and now <= over_at:
+        return "song"
+    quiet_start = over_at if fresh else listen_started
     if QUIET_AFTER > 0 and now - quiet_start > QUIET_AFTER:
         return "quiet"
     return "listening"
 
 
-def streaming_links(item: Dict[str, Any]) -> List[Dict[str, str]]:
+def song_ends_at() -> float:
+    """When the song on screen should end (unix time), or 0 if its length is unknown.
+    Call with track_lock held."""
+    t = current_track
+    if not t.get("duration") or not t.get("matched_at"):
+        return 0.0
+    remaining = t["duration"] - t.get("offset", 0.0)
+    return t["matched_at"] + remaining if remaining > 0 else 0.0
+
+
+def streaming_links(item: Dict[str, Any], service: Optional[str] = None) -> List[Dict[str, str]]:
+    """Links for a song: just the chosen service's (Site tab), or all of them."""
+    service = service or site["service"]
     q = quote_plus("%s %s" % (item.get("title", ""), item.get("artist", "")))
-    links = [
-        {"name": "Spotify", "url": "https://open.spotify.com/search/" + q},
-        {"name": "Apple Music", "url": "https://music.apple.com/search?term=" + q},
-        {"name": "YouTube Music", "url": "https://music.youtube.com/search?q=" + q},
-    ]
-    if item.get("shazam", "").startswith("https://"):
-        links.append({"name": "Shazam", "url": item["shazam"]})
-    return links
+    apple = item.get("apple") or (
+        "https://music.apple.com/song/%s" % item["adamid"] if str(item.get("adamid", "")).isdigit()
+        else "https://music.apple.com/search?term=" + q)
+    shazam = item.get("shazam") if str(item.get("shazam", "")).startswith("https://") else \
+        "https://www.shazam.com/search?q=" + q
+    links = {
+        "shazam": shazam,
+        "spotify": "https://open.spotify.com/search/" + q,
+        "apple": apple,
+        "youtube": "https://music.youtube.com/search?q=" + q,
+        "deezer": "https://www.deezer.com/search/" + q,
+    }
+    keys = list(links) if service == "all" else [service if service in links else "shazam"]
+    return [{"name": SERVICES[k], "url": links[k]} for k in keys]
 
 
 def local_ip() -> Optional[str]:
@@ -677,6 +855,13 @@ def current():
     data["muted"] = muted
     data["setup"] = wifi.read_state()
     data["online"] = wifi.online()
+    data["colors"] = display["colors"]
+    with track_lock:
+        matched_at, dur = current_track["matched_at"], current_track["duration"]
+        pos = current_track["offset"] + (now - matched_at)
+    # The kiosk's progress bar: where in the song we are now, and how long it is.
+    data["progress"] = ({"pos": round(max(0.0, min(pos, dur)), 1), "duration": round(dur, 1)}
+                        if dur and matched_at else None)
     with track_lock:
         last = history[-1]["time"] if history else 0
         count = len(history)
@@ -696,7 +881,8 @@ def api_recent():
 @app.route("/settings/display", methods=["POST"])
 def settings_display():
     ok = set_display(request.form.get("layout", ""), request.form.get("range", ""),
-                     request.form.get("label", display["label"]), request.form.get("confirm") == "on")
+                     request.form.get("label", display["label"]), request.form.get("confirm") == "on",
+                     request.form.get("colors", display["colors"]))
     flash("Display settings saved." if ok else "Unknown display setting.", "ok" if ok else "error")
     return redirect(url_for("index") + "#display", code=303)
 
@@ -779,6 +965,7 @@ def history_stats(range_name: str, now: float) -> Dict[str, Any]:
         songs[key] += 1
         art[key] = h.get("album_art") or art.get(key, "")
     artists = Counter(h.get("artist", "") for h in items)
+    artist_art = {h.get("artist", ""): h["artist_art"] for h in items if h.get("artist_art")}
     genres = Counter(h["genre"] for h in items if h.get("genre"))
     hours = [0] * 24
     weekdays = [0] * 7
@@ -806,7 +993,7 @@ def history_stats(range_name: str, now: float) -> Dict[str, Any]:
         "first": first,
         "top_songs": [{"title": k[0], "artist": k[1], "count": c, "album_art": art.get(k, "")}
                       for k, c in songs.most_common(10)],
-        "top_artists": [{"name": a, "count": c} for a, c in artists.most_common(10)],
+        "top_artists": [{"name": a, "count": c, "art": artist_art.get(a, "")} for a, c in artists.most_common(10)],
         "genres": [{"name": g, "count": c} for g, c in genre_list],
         "genre_unknown": len(items) - sum(genres.values()),
         "hours": hours,
@@ -869,6 +1056,25 @@ def history_unblock():
         ok = False
     flash("Unblocked." if ok else "That song isn't blocked.", "ok" if ok else "error")
     return redirect(url_for("index") + "#history", code=303)
+
+
+@app.route("/settings/service", methods=["POST"])
+def settings_service():
+    service = request.form.get("service", "")
+    if service in SERVICES:
+        site["service"] = service
+        save_state()
+        flash("Links now open in %s." % SERVICES[service] if service != "all" else "Showing links for all services.", "ok")
+    return redirect(url_for("index") + "#site", code=303)
+
+
+@app.route("/lyrics/<key>")
+def lyrics(key):
+    path = lyrics_path(key)
+    data = _load_path_json(path) if path else None
+    if not isinstance(data, dict):
+        abort(404)
+    return render_template("_lyrics.html", lines=data.get("lines") or [], footer=data.get("footer", ""))
 
 
 @app.route("/settings/site", methods=["POST"])
@@ -1010,6 +1216,7 @@ def logout():
 @app.context_processor
 def site_vars():
     return {"accent": site["accent"], "accent_text": accent_text(site["accent"]),
+            "services": SERVICES, "service": site["service"],
             "login_on": bool(auth), "logged_in_as": session.get("user") if auth else None}
 
 

@@ -78,6 +78,12 @@
         .legend li { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
         .legend i { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
         .legend span { color: #888; margin-left: auto; padding-left: 8px; }
+        .explicit { display: inline-block; font-size: 10px; line-height: 14px; padding: 0 4px; margin-left: 6px; border-radius: 3px; background: #555; color: #eee; vertical-align: 2px; font-weight: 700; }
+        .links button.play, .links button.lyr { width: auto; margin: 0; padding: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: normal; }
+        .links button.play.on { font-weight: 700; }
+        .lyrics { margin-top: 8px; padding: 10px; background: #181818; border-radius: 8px; font-size: 14px; line-height: 1.5; color: #ccc; max-height: 320px; overflow-y: auto; }
+        .lyrics-foot { margin-top: 10px; font-size: 11px; color: #777; }
+        .art.round { border-radius: 50%; }
         /* Site */
         .color-row { display: flex; gap: 8px; align-items: center; }
         .color-row input[type=color] { width: 52px; height: 44px; padding: 0; border: none; background: none; flex-shrink: 0; }
@@ -181,6 +187,16 @@
             </select>
             <p>When there are more songs than fit, the screen cycles through them every 10 seconds, newest first.</p>
             </div>
+            <h3>Song screen colors</h3>
+            {% for value, name, desc in [
+                ("art", "From the album art", "The background is mixed from the cover's own colors."),
+                ("shazam", "From Shazam", "Apple Music's palette for the cover: a background and matching text colors (falls back to the album art when a song has none)."),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="colors" value="{{ value }}" {% if display.colors == value %}checked{% endif %}>
+                <span><b>{{ name }}</b>{{ desc }}</span>
+            </label>
+            {% endfor %}
             <h3>New songs</h3>
             <label class="choice">
                 <input type="checkbox" name="confirm" {% if display.confirm %}checked{% endif %}>
@@ -238,6 +254,16 @@
             </div>
             <button type="submit">Save color</button>
             <button type="submit" name="reset" value="1" class="secondary">Back to green</button>
+        </form>
+
+        <form method="POST" action="/settings/service" id="serviceForm">
+            <div class="panel-head"><h3>Music service</h3></div>
+            <p>History shows a link to each song in this service.</p>
+            <select name="service">
+                {% for value, name in services.items() %}
+                <option value="{{ value }}" {% if service == value %}selected{% endif %}>{{ name }}</option>
+                {% endfor %}
+            </select>
         </form>
 
         <form method="POST" action="/settings/login" autocomplete="off">
@@ -313,6 +339,33 @@
             var f = e.target;
             if (!f.classList.contains('wrong')) return;
             if (!confirm('Wrong song? “' + f.dataset.title + '” will be removed from history and never shown or saved again. You can unblock it later.')) e.preventDefault();
+        });
+
+        document.getElementById('serviceForm').addEventListener('change', function () { this.submit(); });
+
+        // History: 30-second previews (one at a time) and lyrics (loaded when first opened).
+        var player = new Audio(), playing = null;
+        player.addEventListener('ended', function () { if (playing) { playing.classList.remove('on'); playing.textContent = '▶ Preview'; playing = null; } });
+        document.getElementById('historyList').addEventListener('click', function (e) {
+            var b = e.target.closest('button.play');
+            if (b) {
+                var same = playing === b;
+                if (playing) { playing.classList.remove('on'); playing.textContent = '▶ Preview'; player.pause(); playing = null; }
+                if (!same) { player.src = b.dataset.src; player.play(); b.classList.add('on'); b.textContent = '❚❚ Pause'; playing = b; }
+                return;
+            }
+            var l = e.target.closest('button.lyr');
+            if (l) {
+                var box = l.closest('.meta').querySelector('.lyrics');
+                if (!box.hidden) { box.hidden = true; return; }
+                box.hidden = false;
+                if (!box.dataset.loaded) {
+                    box.textContent = 'Loading…';
+                    fetch('/lyrics/' + l.dataset.key).then(function (r) { if (!r.ok) throw 0; return r.text(); })
+                        .then(function (html) { box.innerHTML = html; box.dataset.loaded = 1; })
+                        .catch(function () { box.textContent = 'No lyrics saved for this song.'; });
+                }
+            }
         });
 
         // Stats: the range buttons reload just the dashboard.

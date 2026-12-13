@@ -7,10 +7,15 @@
         <li>
             <div class="art" {% if item.album_art %}style="background-image:url('{{ item.album_art }}')"{% endif %}></div>
             <div class="meta">
-                <div class="title">{{ item.title }}</div>
-                <div class="artist">{{ item.artist }}{% if item.album %} · {{ item.album }}{% endif %}</div>
-                <div class="when">{{ item.time | hhmm }}{% if item.genre %} · {{ item.genre }}{% endif %}</div>
-                <div class="links">{% for link in item.links %}<a href="{{ link.url }}" target="_blank" rel="noopener">{{ link.name }}</a>{% endfor %}</div>
+                <div class="title">{{ item.title }}{% if item.explicit %}<span class="explicit" title="Explicit">E</span>{% endif %}</div>
+                <div class="artist">{{ item.artist }}{% if item.album %} · {{ item.album }}{% endif %}{% if item.year %} ({{ item.year }}){% endif %}</div>
+                <div class="when">{{ item.time | hhmm }}{% if item.genre %} · {{ item.genre }}{% endif %}{% if item.label %} · {{ item.label }}{% endif %}</div>
+                <div class="links">
+                    {% if item.preview %}<button type="button" class="play" data-src="{{ item.preview }}" aria-label="Play a preview">▶ Preview</button>{% endif %}
+                    {% for link in item.links %}<a href="{{ link.url }}" target="_blank" rel="noopener">{{ link.name }}</a>{% endfor %}
+                    {% if item.lyrics and item.key %}<button type="button" class="lyr" data-key="{{ item.key }}">Lyrics</button>{% endif %}
+                </div>
+                {% if item.lyrics and item.key %}<div class="lyrics" hidden></div>{% endif %}
             </div>
             <form method="POST" action="/history/block" class="wrong" data-title="{{ item.title }}">
                 <input type="hidden" name="time" value="{{ item.time }}">
