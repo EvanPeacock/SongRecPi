@@ -89,6 +89,8 @@ LATEST_COUNT = 3
 # A title's trailing "(feat. ...)" / "[Remastered]" on the Pi's screen: as is, on its own
 # line without the brackets, on its own line in smaller, subtitle-style text, or left out.
 TITLE_MODES = ("inline", "newline", "subtitle", "hidden")
+# The song screen: cover and text in a box in the middle, or the cover as tall as the screen.
+SONG_LAYOUTS = ("standard", "big")
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
 DISPLAY_FLAGS = ("confirm", "progress", "dark_only", "panel")   # the yes/no display settings
 # Fonts for the Pi's screen: all already on Raspberry Pi OS (desktop), so nothing to download.
@@ -147,7 +149,7 @@ display = {"layout": "rows", "range": "latest", "label": "center",   # idle scre
            "confirm": False, "colors": "shazam", "font": "classic", "progress": True,
            "dark_only": False,   # Shazam colors: a light background swaps with the text color
            "panel": True,        # album art colors: the dark see-through box behind the text
-           "titles": "inline"}
+           "titles": "inline", "song_layout": "standard"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam"}   # settings page look, streaming links
 blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
 pending_token = 0                   # confirm mode: bumped by every match
@@ -187,6 +189,8 @@ def load_persisted_state():
     display["confirm"] = bool(state.get("confirm"))
     if state.get("colors") in COLOR_SOURCES:
         display["colors"] = state["colors"]
+    if state.get("song_layout") in SONG_LAYOUTS:
+        display["song_layout"] = state["song_layout"]
     if state.get("titles") in TITLE_MODES:
         display["titles"] = state["titles"]
     if state.get("font") in FONTS:
@@ -592,7 +596,8 @@ def unblock_song(index: int) -> bool:
 
 
 DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
-                   "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES}
+                   "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES,
+                   "song_layout": SONG_LAYOUTS}
 
 
 def set_display(**changes) -> bool:
@@ -896,6 +901,7 @@ def current():
     data["panel"] = display["panel"]
     data["font"] = FONTS[display["font"]][1]
     data["titles"] = display["titles"]
+    data["song_layout"] = display["song_layout"]
     with track_lock:
         matched_at, dur = current_track["matched_at"], current_track["duration"]
         pos = current_track["offset"] + (now - matched_at)
@@ -924,6 +930,7 @@ def settings_display():
     ok = set_display(layout=f.get("layout", display["layout"]), range=f.get("range", display["range"]),
                      label=f.get("label", display["label"]), colors=f.get("colors", display["colors"]),
                      font=f.get("font", display["font"]), titles=f.get("titles", display["titles"]),
+                     song_layout=f.get("song_layout", display["song_layout"]),
                      confirm=f.get("confirm") == "on", progress=f.get("progress") == "on",
                      dark_only=f.get("dark_only") == "on", panel=f.get("panel") == "on")
     flash("Display settings saved." if ok else "Unknown display setting.", "ok" if ok else "error")

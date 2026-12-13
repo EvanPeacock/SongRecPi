@@ -200,6 +200,16 @@
             </select>
             <p>When there are more songs than fit, the screen cycles through them every 10 seconds, newest first.</p>
             </div>
+            <h3>Song screen</h3>
+            {% for value, name, desc in [
+                ("standard", "Standard", "The cover and the song in a box in the middle of the screen."),
+                ("big", "Big art", "The cover as tall as the screen allows, on the left; the song beside it."),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="song_layout" value="{{ value }}" {% if display.song_layout == value %}checked{% endif %}>
+                <span><b>{{ name }}</b>{{ desc }}</span>
+            </label>
+            {% endfor %}
             <h3>Font</h3>
             <p>For everything on the Pi's screen. Your phone shows the closest font it has.</p>
             <div class="fonts">

@@ -124,6 +124,21 @@ body.has-progress { padding-bottom:28px; }   /* the panel stays clear of the bar
     border-radius:3px;
 }
 #progress span.moving { transition:width 1.05s linear; }
+
+/* Song screen "Big art": the cover fills the screen's height (above the progress bar when it's
+   on), close to the left edge; the song fills what's left on the right. No box: it would cost
+   the cover its margin. */
+body.song-big { padding:10px; }
+body.song-big.has-progress { padding-bottom:26px; }
+body.song-big #panel {
+    width:100%; height:100%; max-width:none; max-height:none;
+    padding:0; gap:16px; border-radius:0; justify-content:flex-start;
+    background:transparent; backdrop-filter:none; -webkit-backdrop-filter:none;
+}
+body.song-big #albumArt { height:100%; width:auto; border-radius:10px; }
+body.song-big .track-info { flex:1; padding-right:4px; }
+body.song-big .track-title { font-size:1.6rem; }
+body.song-big .track-artist { font-size:1rem; }
 /* Shazam colors: text straight on Apple's background color, no dark panel */
 body.no-panel #panel, body.joe #panel { background:transparent; backdrop-filter:none; -webkit-backdrop-filter:none; }
 body.joe .track-title { color:var(--joe-p); }
@@ -487,7 +502,8 @@ function applyView() {
     const off = isOffline();
     document.body.className = 'view-' + view + (qrOpen ? ' qr-open' : '') + (off ? ' offline' : '') +
         (joeOn ? ' joe' : '') + (panelOff ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
-        (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout;
+        (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
+        ' song-' + songLayout;
     const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : off ? 'offline' : 'listening';
     if (kind !== labelKind) {
         labelKind = kind;
@@ -535,7 +551,7 @@ function splitTitle(title) {
     return [main, extras.join(' · ')];
 }
 
-let titleMode = 'inline';
+let titleMode = 'inline', songLayout = 'standard';
 function setTitle(elem, title) {
     elem.textContent = '';
     let [main, extra] = titleMode === 'inline' ? [title, ''] : splitTitle(title);
@@ -552,6 +568,12 @@ function setTitle(elem, title) {
 
 function render(data) {
     applyFont(data.font);
+    if (data.song_layout && data.song_layout !== songLayout) {
+        songLayout = data.song_layout;
+        applyView();
+        resetLayoutAllowances();
+        fitPanel();
+    }
     if (data.titles && data.titles !== titleMode) {
         titleMode = data.titles;
         if (recent.items && recent.items.length) drawRecent(false);
@@ -1167,13 +1189,17 @@ function fitPanel() {
     const titleEl = document.getElementById('trackTitle');
     const artistEl = document.getElementById('trackArtist');
     const maxH = window.innerHeight - (progressOn ? 38 : 10);
+    // Big art: the box is always full height; what can overflow is the text beside the cover.
+    const info = panel.querySelector('.track-info');
+    const tooTall = () => songLayout === 'big' ? info.scrollHeight > panel.clientHeight : panel.scrollHeight > maxH;
     let safety = 30;
 
-    while (panel.scrollHeight > maxH && safety-- > 0) {
+    while (tooTall() && safety-- > 0) {
         if (titleEl.classList.contains('clamp4')) { titleEl.classList.replace('clamp4','clamp3'); continue; }
         if (titleEl.classList.contains('clamp3')) { titleEl.classList.replace('clamp3','clamp2'); continue; }
         if (titleEl.classList.contains('clamp2')) { titleEl.classList.replace('clamp2','clamp1'); continue; }
         if (artistEl.classList.contains('clamp2')) { artistEl.classList.replace('clamp2','clamp1'); continue; }
+        if (songLayout === 'big') break;   // the cover's size is set by the screen
         const currentArt = getArtSize();
         if (currentArt > 125) { setArtSize(Math.max(125, currentArt - 15)); continue; }
         if (currentArt > 110) { setArtSize(Math.max(110, currentArt - 5)); continue; }
