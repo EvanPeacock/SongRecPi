@@ -87,6 +87,9 @@ body {
    in title style or smaller, like a subtitle. Sized in em, so it works in every layout. */
 .paren-newline, .paren-subtitle { display:block; overflow:hidden; text-overflow:ellipsis; }
 .paren-subtitle { font-size:0.6em; font-weight:400; line-height:1.3; margin-top:0.2em; opacity:0.8; }
+/* Rows has no height to spare: there the subtitle follows the title on its line, after a dot. */
+.rows .paren-subtitle { display:inline; margin:0; }
+.rows .paren-subtitle::before { content:'\00B7'; margin:0 0.4em; }
 .track-title.clamp2 { -webkit-line-clamp:2; }
 .track-title.clamp3 { -webkit-line-clamp:3; }
 .track-title.clamp4 { -webkit-line-clamp:4; }
@@ -535,7 +538,8 @@ function splitTitle(title) {
 let titleMode = 'inline';
 function setTitle(elem, title) {
     elem.textContent = '';
-    const [main, extra] = titleMode === 'inline' ? [title, ''] : splitTitle(title);
+    let [main, extra] = titleMode === 'inline' ? [title, ''] : splitTitle(title);
+    if (titleMode === 'hidden') extra = '';
     elem.appendChild(document.createTextNode(main));
     if (extra) {
         const sub = document.createElement('span');

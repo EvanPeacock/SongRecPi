@@ -87,8 +87,8 @@ IDLE_RANGES = {"latest": 0, "hour": 3600, "day": 86400, "week": 7 * 86400,
                "month": 30 * 86400, "all": -1}
 LATEST_COUNT = 3
 # A title's trailing "(feat. ...)" / "[Remastered]" on the Pi's screen: as is, on its own
-# line without the brackets, or on its own line in smaller, subtitle-style text.
-TITLE_MODES = ("inline", "newline", "subtitle")
+# line without the brackets, on its own line in smaller, subtitle-style text, or left out.
+TITLE_MODES = ("inline", "newline", "subtitle", "hidden")
 COLOR_SOURCES = ("art", "shazam")   # song screen colors: from the cover, or Apple's palette
 # Fonts for the Pi's screen: all already on Raspberry Pi OS (desktop), so nothing to download.
 # The rest of each stack is for a phone previewing them on the settings page.

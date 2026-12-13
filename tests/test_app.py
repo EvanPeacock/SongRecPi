@@ -130,6 +130,7 @@ class DisplaySettingsTests(Base):
             self.assertEqual((app.display["font"], app.display["progress"]), ("serif", False))
             self.assertFalse(app.set_display(font="comic-sans"))
             self.assertTrue(app.set_display(titles="subtitle"))
+            self.assertTrue(app.set_display(titles="hidden"))
             self.assertFalse(app.set_display(titles="sideways"))
             self.assertFalse(app.set_display(layout="rows", bogus=1))
             self.assertEqual(app.display["font"], "serif")
