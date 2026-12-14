@@ -10,7 +10,7 @@
 set -u
 
 # shellcheck disable=SC1091
-[ -r /etc/default/songrecpi ] && . /etc/default/songrecpi   # may set PORT
+[ -r /etc/default/songrecpi ] && . /etc/default/songrecpi   # may set PORT, KIOSK_SCALE
 BASE="http://127.0.0.1:${PORT:-80}"
 URL=${KIOSK_URL:-$BASE/kiosk}
 LITE=0
@@ -41,11 +41,29 @@ fi
 
 # Without a window manager (Lite), Chromium needs to be told the screen size.
 SIZE_ARGS=()
-if [ "$LITE" = 1 ]; then
+size=""
+if [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xrandr >/dev/null; then
     size=$(xrandr --current 2>/dev/null | sed -n 's/.* current \([0-9]*\) x \([0-9]*\),.*/\1,\2/p')
+fi
+if [ "$LITE" = 1 ]; then
     # shellcheck disable=SC2054  # the commas are part of the flag values
     SIZE_ARGS=(--window-position=0,0 "--window-size=${size:-480,320}")
 fi
+
+# The kiosk page is laid out for a 320-pixel-high screen (the 3.5" panel). On a taller
+# one (the 4.3" DSI panel is 800x480) Chromium zooms the whole page by height/320, so it
+# keeps its proportions and renders sharply at the screen's own resolution: 800x480
+# becomes a 533x320 page at 1.5x. KIOSK_SCALE in /etc/default/songrecpi overrides it.
+SCALE=${KIOSK_SCALE:-}
+if [ -z "$SCALE" ]; then
+    h=${size#*,}
+    if [ -n "$size" ] && [ "$h" -gt 320 ] 2>/dev/null; then
+        SCALE=$(awk -v h="$h" 'BEGIN { printf "%.3g", h / 320 }')
+    else
+        SCALE=1
+    fi
+fi
+echo "screen ${size:-unknown}, scale $SCALE"
 
 # Open the splash page (splash/boot.html, from disk) right away: it shows the record until
 # the app answers, then switches to it. Without it, wait for the app here.
@@ -73,7 +91,7 @@ while true; do
     "$CHROMIUM" \
         --kiosk --app="$START" \
         "${SIZE_ARGS[@]}" \
-        --force-device-scale-factor=1 \
+        "--force-device-scale-factor=$SCALE" \
         --disable-renderer-accessibility --password-store=basic \
         --noerrdialogs --disable-infobars --no-first-run \
         --disable-session-crashed-bubble \

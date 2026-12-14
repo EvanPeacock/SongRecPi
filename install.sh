@@ -3,14 +3,22 @@
 #
 # Install script for SongRecPi on Raspberry Pi OS Bullseye or Trixie,
 # desktop or Lite (32- or 64-bit).
-# Tested on a GeeekPi 3.5" TFT LCD (tft35a driver, 320x480).
+# Tested on a GeeekPi 3.5" TFT LCD (tft35a driver, 320x480) on a Pi 4, and a Waveshare
+# 4.3" DSI LCD (800x480, touch over the ribbon) on a CM4 (Waveshare CM4-IO-BASE-A).
 #
 # Run as your normal user from the repo clone (the script will sudo where needed):
-#   bash install.sh [--desktop | --lite] [--songrec] [--splash | --no-splash]
+#   bash install.sh [--desktop | --lite] [--display=tft35a|dsi] [--songrec] [--splash | --no-splash]
 # Run it again with no options for a menu: Update / Change settings / Uninstall.
 #
 #   --desktop / --lite   Kiosk mode; auto-detected (desktop if the Pi boots to a
 #                        graphical session, otherwise Lite).
+#   --display=tft35a     Screen (fresh install only; auto-detected from config.txt, else dsi
+#   --display=dsi        on a Compute Module and tft35a elsewhere):
+#                        tft35a: GeeekPi 3.5" SPI panel (dtoverlay=tft35a:rotate=270).
+#                        dsi: a DSI panel driven like the official 7" one (Waveshare 4.3"
+#                        DSI LCD): dtoverlay=vc4-kms-dsi-7inch on DSI1 (--dsi-port=dsi0 for
+#                        CM4-IO-BASE-A boards before V4); on a CM4 also turns on the USB-A
+#                        ports (dtoverlay=dwc2,dr_mode=host). config.txt is backed up first.
 #   --songrec            Rebuild songrec even if a binary already exists.
 #   --splash             Boot splash: a spinning record from power-on until the screen
 #                        is up, instead of boot messages (edits cmdline.txt, moves fbcp
@@ -29,6 +37,8 @@ APP_DIR=/opt/songrecpi
 DRY_RUN=${DRY_RUN:-0}
 
 MODE=""
+DISPLAY_KIND=""
+DSI_PORT=dsi1
 ACTION=""
 SPLASH=""
 UPDATE=0
@@ -39,10 +49,12 @@ for arg in "$@"; do
         --lite)    MODE=lite ;;
         --update)  UPDATE=1 ;;
         --songrec) BUILD_SONGREC=1 ;;
+        --display=tft35a|--display=dsi) DISPLAY_KIND=${arg#--display=} ;;
+        --dsi-port=dsi0|--dsi-port=dsi1) DSI_PORT=${arg#--dsi-port=} ;;
         --splash)    SPLASH=1 ;;
         --no-splash) SPLASH=0 ;;
         --uninstall) ACTION=uninstall ;;
-        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -119,6 +131,13 @@ else
     BOOT_CONFIG=/boot/config.txt            # Bullseye and older
 fi
 CMDLINE="$(dirname "$BOOT_CONFIG")/cmdline.txt"
+MODEL=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null || true)
+if [ -z "$DISPLAY_KIND" ]; then
+    if grep -qsE '^[[:space:]]*dtoverlay=vc4-kms-dsi' "$BOOT_CONFIG"; then DISPLAY_KIND=dsi
+    elif grep -qs 'dtoverlay=tft35a' "$BOOT_CONFIG"; then DISPLAY_KIND=tft35a
+    elif [[ "$MODEL" == *"Compute Module"* ]]; then DISPLAY_KIND=dsi
+    else DISPLAY_KIND=tft35a; fi
+fi
 SPLASH_ARGS=(quiet splash plymouth.ignore-serial-consoles logo.nologo vt.global_cursor_default=0 loglevel=3)
 THEME_DIR=/usr/share/plymouth/themes/songrecpi
 RC_MARK="# songrecpi-fbcp.service runs this now: "
@@ -232,6 +251,7 @@ fi
 echo "================================================"
 echo "  SongRecPi $([ "$UPDATE" = 1 ] && echo Update || echo Installer)   boot splash: $([ "$SPLASH" = 1 ] && echo on || echo off)"
 echo "  OS: ${PRETTY_NAME:-unknown}   mode: $MODE   user: $RUN_USER"
+echo "  Board: ${MODEL:-unknown}   display: $DISPLAY_KIND$([ "$DISPLAY_KIND" = dsi ] && echo " ($DSI_PORT)")"
 echo "  Free space on /: $(avail_mb) MB"
 [ "$DRY_RUN" = 1 ] && echo "  DRY RUN: nothing will be changed"
 echo "================================================"
@@ -297,16 +317,61 @@ else
     SONGREC_PATH="$RUN_HOME/.cargo/bin/songrec"
 fi
 
-# ── 3. LCD display driver (fresh install only) ────────────────────────────────
-step 3/10 "LCD display (tft35a, rotate=270)"
+# ── 3. Display driver (fresh install only) ────────────────────────────────────
+# Lines are only added (and otg_mode=1 commented out); config.txt is copied to
+# $STATE/config.txt.orig the first time, so it can be put back by hand.
+backup_boot_config() {
+    as_root mkdir -p "$STATE"
+    [ -f "$STATE/config.txt.orig" ] || as_root cp "$BOOT_CONFIG" "$STATE/config.txt.orig"
+}
+in_all_section() {   # in_all_section LINE: LINE is set outside any [cm4]/[pi4]/... section
+    awk -v want="$1" '/^\[/ { all = ($0 == "[all]") } !/^\[/ && all && $0 == want { found = 1 }
+                      END { exit !found }' all=1 "$BOOT_CONFIG"
+}
+boot_config_add() {   # boot_config_add LINE: append under [all] unless already set there
+    in_all_section "$1" && return 0
+    if [ "$DRY_RUN" = 1 ]; then echo "  + append $1 to $BOOT_CONFIG"; return 0; fi
+    backup_boot_config
+    # Earlier lines may sit in a conditional section ([cm4], [pi4], ...): reset to [all].
+    [ "$(grep -E '^\[' "$BOOT_CONFIG" | tail -n 1)" = "[all]" ] || echo "[all]" | sudo tee -a "$BOOT_CONFIG" >/dev/null
+    echo "$1" | sudo tee -a "$BOOT_CONFIG" >/dev/null
+    echo "  added $1"
+}
+if [ "$DISPLAY_KIND" = dsi ]; then
+    step 3/10 "Display (DSI 800x480, $DSI_PORT)"
+else
+    step 3/10 "LCD display (tft35a, rotate=270)"
+fi
 if [ "$UPDATE" = 1 ]; then
     echo "Update mode: leaving $BOOT_CONFIG alone."
-elif grep -qs "dtoverlay=tft35a" "$BOOT_CONFIG"; then
-    echo "LCD overlay already present in $BOOT_CONFIG, skipping."
+elif [ "$DISPLAY_KIND" = dsi ]; then
+    if grep -qs "dtoverlay=tft35a" "$BOOT_CONFIG"; then
+        echo "  WARNING: $BOOT_CONFIG also loads the tft35a SPI overlay; remove it if no SPI panel is fitted."
+    fi
+    if ! grep -qsE '^[[:space:]]*dtoverlay=vc4-kms-v3d' "$BOOT_CONFIG"; then boot_config_add "dtoverlay=vc4-kms-v3d"; fi
+    if grep -qsE '^[[:space:]]*dtoverlay=vc4-kms-dsi' "$BOOT_CONFIG"; then
+        echo "  DSI overlay already present: $(grep -E '^[[:space:]]*dtoverlay=vc4-kms-dsi' "$BOOT_CONFIG" | head -n 1)"
+    else
+        boot_config_add "dtoverlay=vc4-kms-dsi-7inch,$DSI_PORT"
+    fi
+    if [[ "$MODEL" == *"Compute Module 4"* ]]; then
+        # Waveshare's CM4 base boards wire the USB-A ports to the DWC2 controller, which
+        # Raspberry Pi OS's default [cm4] otg_mode=1 leaves off.
+        if grep -qE '^[[:space:]]*otg_mode=1' "$BOOT_CONFIG"; then
+            if [ "$DRY_RUN" = 1 ]; then echo "  + comment out otg_mode=1 in $BOOT_CONFIG"
+            else backup_boot_config
+                 sudo sed -i -E 's|^([[:space:]]*otg_mode=1.*)$|#\1   # songrecpi: USB via dwc2 instead|' "$BOOT_CONFIG"
+                 echo "  commented out otg_mode=1"; fi
+        fi
+        boot_config_add "dtoverlay=dwc2,dr_mode=host"
+    fi
 else
-    if [ "$DRY_RUN" = 1 ]; then echo "  + append dtoverlay=tft35a:rotate=270 to $BOOT_CONFIG"
-    else echo "dtoverlay=tft35a:rotate=270" | sudo tee -a "$BOOT_CONFIG" >/dev/null; fi
-    echo "LCD overlay added to $BOOT_CONFIG"
+    if grep -qs "dtoverlay=tft35a" "$BOOT_CONFIG"; then
+        echo "LCD overlay already present in $BOOT_CONFIG, skipping."
+    else
+        boot_config_add "dtoverlay=tft35a:rotate=270"
+        echo "LCD overlay added to $BOOT_CONFIG"
+    fi
 fi
 
 # ── 4. App files ──────────────────────────────────────────────────────────────

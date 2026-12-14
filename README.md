@@ -4,9 +4,12 @@ A Raspberry Pi kiosk that continuously listens to ambient audio and displays the
 
 ## Hardware
 
-- Raspberry Pi (tested on Pi 4)
-- GeeekPi 3.5" TFT Touchscreen LCD ([Amazon](https://amazon.com/GeeekPi-Raspberry-Touchscreen-Heatsinks-320x480/dp/B083C12N57/))
-- USB microphone
+- Raspberry Pi (tested on Pi 4 and CM4) with one of these screens:
+  - GeeekPi 3.5" TFT Touchscreen LCD, SPI, 480x320 ([Amazon](https://amazon.com/GeeekPi-Raspberry-Touchscreen-Heatsinks-320x480/dp/B083C12N57/)): `--display=tft35a`
+  - Waveshare 4.3inch DSI LCD, 800x480 capacitive touch ([wiki](https://www.waveshare.com/wiki/4.3inch_DSI_LCD)): `--display=dsi`, the default on a Compute Module. Tested on a CM4 Lite on a Waveshare CM4-IO-BASE-A, wired base board DISP → Waveshare CM DSI adapter (22-pin to 15-pin) → the screen's 15-pin ribbon. The installer adds `dtoverlay=vc4-kms-dsi-7inch,dsi1` (`--dsi-port=dsi0` for base boards before V4) and, on a CM4, `dtoverlay=dwc2,dr_mode=host` so the USB-A ports work. Touch needs no driver.
+- USB microphone or audio interface
+
+The kiosk page is laid out for a 320-pixel-high screen; on a taller one `kiosk.sh` zooms Chromium by height/320 (1.5x on 800x480), or set `KIOSK_SCALE` in `/etc/default/songrecpi`.
 
 ## How It Works
 
