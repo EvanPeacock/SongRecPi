@@ -111,8 +111,10 @@ put_file() {
 }
 step() { echo ""; echo "[$1] $2"; }
 avail_mb() { df -Pm / | awk 'NR==2 {print $4}'; }
-pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "install ok installed"; }
-has_candidate() { apt-cache policy "$1" 2>/dev/null | grep -q 'Candidate: [0-9]'; }
+# Not `| grep -q`: grep -q stops reading at the first match, the command before it then dies of
+# SIGPIPE, and with pipefail the test fails even though it matched (apt-cache on Trixie).
+pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep "install ok installed" >/dev/null; }
+has_candidate() { apt-cache policy "$1" 2>/dev/null | grep 'Candidate: [0-9]' >/dev/null; }
 
 # ── detection ─────────────────────────────────────────────────────────────────
 if [ -z "$MODE" ]; then
@@ -228,7 +230,7 @@ if [ "$ACTION" = uninstall ]; then
     kill_kiosk
     remove_splash
     HOTSPOT_CON=$(. /etc/songrecpi.conf 2>/dev/null; echo "${HOTSPOT_CON:-SongRecPi-Hotspot}")
-    if nmcli -t -f NAME connection show 2>/dev/null | grep -qx "$HOTSPOT_CON"; then
+    if nmcli -t -f NAME connection show 2>/dev/null | grep -x "$HOTSPOT_CON" >/dev/null; then
         as_root nmcli connection delete "$HOTSPOT_CON" && echo "  deleted the $HOTSPOT_CON network profile"
     fi
     as_root rm -f /etc/systemd/system/songrec.service /etc/systemd/system/wifi-portal.service \
@@ -291,7 +293,7 @@ fi
 if ! python3 -c "import flask" 2>/dev/null; then
     # Only reached if apt's python3-flask is unavailable.
     PIP_ARGS=()
-    pip3 install --help 2>/dev/null | grep -q break-system-packages && PIP_ARGS=(--break-system-packages)
+    pip3 install --help 2>/dev/null | grep break-system-packages >/dev/null && PIP_ARGS=(--break-system-packages)
     run pip3 install --user "${PIP_ARGS[@]}" -r "$REPO_DIR/requirements.txt"
 fi
 if [ "$(systemctl is-active NetworkManager 2>/dev/null)" != active ]; then
@@ -470,7 +472,7 @@ EOF
 
 # ── 8. Migrate an older install ───────────────────────────────────────────────
 step 8/10 "Migrating old install (if any)"
-if crontab -u "$RUN_USER" -l 2>/dev/null | grep -q 'wifi-networks.txt'; then
+if crontab -u "$RUN_USER" -l 2>/dev/null | grep 'wifi-networks.txt' >/dev/null; then
     if [ "$DRY_RUN" = 1 ]; then echo "  + remove old cleanup line from user crontab"
     else crontab -u "$RUN_USER" -l | grep -v 'wifi-networks.txt' | crontab -u "$RUN_USER" -; fi
     echo "  removed old weekly line from the user crontab"
