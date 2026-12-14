@@ -308,7 +308,6 @@
                        pattern="#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})" autocapitalize="none" autocorrect="off" spellcheck="false">
             </div>
             <button type="submit">Save color</button>
-            <button type="submit" name="reset" value="1" class="secondary">Back to green</button>
         </form>
 
         <form method="POST" action="/settings/service" id="serviceForm">
@@ -418,15 +417,17 @@
                 .then(function (d) { notice(d.message, d.ok); return d; })
                 .catch(function () { notice('Couldn\'t save: is the Pi still on the network?', false); return {ok: false}; });
         }
-        // Re-render History (and the Blocked list), keeping the same days open.
+        // Re-render History (and the Blocked list), keeping the same days open. A day is known by its
+        // label ("Yesterday", "Mon, Dec 8"), not the whole heading: its song count changes on Block.
+        function dayKey(d) { var s = d.querySelector('summary'); return (s.firstElementChild || s).textContent; }
         function reloadHistory() {
             var list = document.getElementById('historyList');
             var open = {};
-            list.querySelectorAll('details').forEach(function (d) { open[d.querySelector('summary').textContent] = d.open; });
+            list.querySelectorAll('details').forEach(function (d) { open[dayKey(d)] = d.open; });
             return fetch('/history?limit=' + historyLimit, {cache: 'no-store'}).then(function (r) { return r.text(); }).then(function (html) {
                 list.innerHTML = html;
                 list.querySelectorAll('details').forEach(function (d) {
-                    var k = d.querySelector('summary').textContent;
+                    var k = dayKey(d);
                     if (k in open) d.open = open[k];
                 });
             }).catch(function () {});

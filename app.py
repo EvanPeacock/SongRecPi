@@ -1163,8 +1163,6 @@ def lyrics(key):
 @app.route("/settings/site", methods=["POST"])
 def settings_site():
     color = normalize_hex(request.form.get("accent", ""))
-    if request.form.get("reset"):
-        color = DEFAULT_ACCENT
     if not color:
         return saved("Use a hex color like #1db954.", False, "site")
     site["accent"] = color
