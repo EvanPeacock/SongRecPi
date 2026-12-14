@@ -271,6 +271,10 @@ if has_candidate libsoup-3.0-0; then
     PKGS+=(libsoup-3.0-0 glib-networking)
     for p in libpipewire-0.3-0t64 libasound2t64; do has_candidate "$p" && PKGS+=("$p"); done
 fi
+# The kiosk's font choices (Display tab). The desktop image has them; Lite has only DejaVu.
+for f in "URW Gothic:fonts-urw-base35" "Liberation Sans:fonts-liberation" "Quicksand:fonts-quicksand" "Piboto:fonts-piboto"; do
+    if ! fc-list : family 2>/dev/null | grep -x "${f%%:*}" >/dev/null && has_candidate "${f#*:}"; then PKGS+=("${f#*:}"); fi
+done
 if [ "$MODE" = lite ]; then
     PKGS+=(xserver-xorg xserver-xorg-video-fbdev xinit x11-xserver-utils)
 else
