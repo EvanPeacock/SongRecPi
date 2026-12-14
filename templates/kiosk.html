@@ -153,12 +153,16 @@ body.joe .track-artist { color:var(--joe-s); }
 body.joe #progress { background:color-mix(in srgb, var(--joe-s) 25%, transparent); }
 .track-artist.clamp2 { -webkit-line-clamp:2; }
 
-.flash {
-    animation:flash-bg 0.6s ease;
+/* A new song: a light glow over the dark box that fades to nothing. Only where the box is
+   drawn: painting the panel's own background would show a dark box for a moment where there
+   is none (Shazam colors, no box, or Big art, where the panel is the whole screen). */
+body:not(.joe):not(.no-panel):not(.song-big) #panel.flash::after {
+    content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+    animation:flash-glow 0.6s ease forwards;
 }
-@keyframes flash-bg {
-    0%   { background-color:rgba(255,255,255,0.12); }
-    100% { background-color:var(--panel-bg); }
+@keyframes flash-glow {
+    from { background:rgba(255,255,255,0.12); }
+    to   { background:rgba(255,255,255,0); }
 }
 
 /* Only the song view shows the panel; it stays laid out so fitPanel() can measure it. */
