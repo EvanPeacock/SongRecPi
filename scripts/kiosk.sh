@@ -45,11 +45,6 @@ size=""
 if [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xrandr >/dev/null; then
     size=$(xrandr --current 2>/dev/null | sed -n 's/.* current \([0-9]*\) x \([0-9]*\),.*/\1,\2/p')
 fi
-if [ "$LITE" = 1 ]; then
-    # shellcheck disable=SC2054  # the commas are part of the flag values
-    SIZE_ARGS=(--window-position=0,0 "--window-size=${size:-480,320}")
-fi
-
 # The kiosk page is laid out for a 320-pixel-high screen (the 3.5" panel). On a taller
 # one (the 4.3" DSI panel is 800x480) Chromium zooms the whole page by height/320, so it
 # keeps its proportions and renders sharply at the screen's own resolution: 800x480
@@ -63,7 +58,16 @@ if [ -z "$SCALE" ]; then
         SCALE=1
     fi
 fi
-echo "screen ${size:-unknown}, scale $SCALE"
+if [ "$LITE" = 1 ]; then
+    # Chromium reads --window-size in page pixels once --force-device-scale-factor is set, so
+    # the screen's size is divided by the scale (800x480 at 1.5 is 533x320); the full size
+    # would make a 1200x720 window, with the page centered off the bottom-right of the screen.
+    win=${size:-480,320}
+    win=$(awk -v w="${win%,*}" -v h="${win#*,}" -v s="$SCALE" 'BEGIN { printf "%d,%d", w / s + 0.5, h / s + 0.5 }')
+    # shellcheck disable=SC2054  # the commas are part of the flag values
+    SIZE_ARGS=(--window-position=0,0 "--window-size=$win")
+fi
+echo "screen ${size:-unknown}, scale $SCALE, window ${win:-full screen}"
 
 # Open the splash page (splash/boot.html, from disk) right away: it shows the record until
 # the app answers, then switches to it. Without it, wait for the app here.
