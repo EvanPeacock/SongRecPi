@@ -1,0 +1,11 @@
+# Build songrec for the Pi on Raspberry Pi OS 13 Trixie, 64-bit (arm64, glibc 2.41), from an
+# Apple Silicon Mac: docker's VM is arm64 too, so this is a native build in Debian Trixie
+# (the base of Raspberry Pi OS Trixie) and links against the same library versions the Pi has.
+FROM debian:trixie
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl build-essential pkg-config clang libclang-dev git gettext \
+        libasound2-dev libglib2.0-dev libssl-dev libsoup-3.0-dev libpipewire-0.3-dev libspa-0.2-dev libdbus-1-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+ENV PATH=/root/.cargo/bin:$PATH
+WORKDIR /src

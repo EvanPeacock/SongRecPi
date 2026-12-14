@@ -6,7 +6,7 @@ A Raspberry Pi kiosk that continuously listens to ambient audio and displays the
 
 - Raspberry Pi (tested on Pi 4 and CM4) with one of these screens:
   - GeeekPi 3.5" TFT Touchscreen LCD, SPI, 480x320 ([Amazon](https://amazon.com/GeeekPi-Raspberry-Touchscreen-Heatsinks-320x480/dp/B083C12N57/)): `--display=tft35a`
-  - Waveshare 4.3inch DSI LCD, 800x480 capacitive touch ([wiki](https://www.waveshare.com/wiki/4.3inch_DSI_LCD)): `--display=dsi`, the default on a Compute Module. Tested on a CM4 Lite on a Waveshare CM4-IO-BASE-A, wired base board DISP → Waveshare CM DSI adapter (22-pin to 15-pin) → the screen's 15-pin ribbon. The installer adds `dtoverlay=vc4-kms-dsi-7inch,dsi1` (`--dsi-port=dsi0` for base boards before V4) and, on a CM4, `dtoverlay=dwc2,dr_mode=host` so the USB-A ports work. Touch needs no driver.
+  - Waveshare 4.3inch DSI LCD, 800x480 capacitive touch ([wiki](https://www.waveshare.com/wiki/4.3inch_DSI_LCD)): `--display=dsi`, the default on a Compute Module. Tested on a CM4 Lite on a Waveshare CM4-IO-BASE-A, whose DISP connector is the standard 15-pin Pi DSI connector: the screen's own 15-pin ribbon goes straight in (no 22-pin adapter; those are for boards with a 22-pin DISP). The installer adds `dtoverlay=vc4-kms-dsi-7inch,dsi1` (`--dsi-port=dsi0` for base boards before V4) and, on a CM4, `dtoverlay=dwc2,dr_mode=host` so the USB-A ports work. Touch needs no driver.
 - USB microphone or audio interface
 
 The kiosk page is laid out for a 320-pixel-high screen; on a taller one `kiosk.sh` zooms Chromium by height/320 (1.5x on 800x480), or set `KIOSK_SCALE` in `/etc/default/songrecpi`.
@@ -106,7 +106,7 @@ Preview what either script would do with `DRY_RUN=1 bash update.sh`.
 
 ## Skips within a song
 
-Stock songrec prints a song only when it changes, so skipping ahead within a song wouldn't move the progress bar. SongRecPi's patched songrec 0.6.2 adds `listen --every-match`, which prints every match (about every 4 seconds); the app uses it automatically when the installed songrec has it, and moves the bar when Shazam's position is more than 3 seconds from where the bar is. To build it on an Apple Silicon Mac with colima and docker, run `bash tools/songrec/build.sh`, then copy the binary to the Pi's `~/.cargo/bin/songrec`.
+Stock songrec prints a song only when it changes, so skipping ahead within a song wouldn't move the progress bar. SongRecPi's patched songrec (0.6.2 for Bullseye, 0.8.4 for Trixie) adds `listen --every-match`, which prints every match (about every 4 seconds); the app uses it automatically when the installed songrec has it, and moves the bar when Shazam's position is more than 3 seconds from where the bar is. To build it on an Apple Silicon Mac with colima and docker, run `bash tools/songrec/build.sh` (32-bit Bullseye) or `bash tools/songrec/build.sh trixie` (64-bit Trixie), then copy the binary it prints to the Pi's `~/.cargo/bin/songrec` before running the installer.
 
 ## File Structure
 
@@ -120,7 +120,7 @@ songrecpi/
 ├── templates/                    # kiosk.html, settings.html (+ _history, _stats), login.html, setup.html, connecting.html
 ├── splash/                       # Boot splash: Plymouth theme, logo.png, boot.html (Chromium's first page)
 ├── tests/                        # Unit tests: python3 -m unittest
-├── tools/songrec/                # Cross-build the patched songrec (--every-match) on a Mac: build.sh, Dockerfile, patch
+├── tools/songrec/                # Cross-build the patched songrec (--every-match) on a Mac: build.sh, Dockerfiles, patches
 ├── config/
 │   └── songrecpi.conf            # Hotspot settings → /etc/songrecpi.conf
 ├── scripts/

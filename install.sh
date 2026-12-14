@@ -263,6 +263,12 @@ PKGS=(python3-flask python3-qrcode network-manager dnsmasq-base curl git)
 if ! command -v chromium-browser >/dev/null && ! command -v chromium >/dev/null; then
     if has_candidate chromium-browser; then PKGS+=(chromium-browser); else PKGS+=(chromium); fi
 fi
+# songrec 0.6.3+ (SongRecPi's Trixie build is 0.8.4) links libsoup 3, PipeWire and ALSA, and
+# reaches Shazam over HTTPS through glib-networking. Bullseye has no libsoup 3 (and runs 0.6.2).
+if has_candidate libsoup-3.0-0; then
+    PKGS+=(libsoup-3.0-0 glib-networking)
+    for p in libpipewire-0.3-0t64 libasound2t64; do has_candidate "$p" && PKGS+=("$p"); done
+fi
 if [ "$MODE" = lite ]; then
     PKGS+=(xserver-xorg xserver-xorg-video-fbdev xinit x11-xserver-utils)
 else
@@ -307,8 +313,9 @@ else
         exit 1
     fi
     echo "Building songrec (CLI only) from source; this takes 20-40 minutes on a Pi..."
-    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends build-essential pkg-config \
-        libasound2-dev libssl-dev libglib2.0-dev gettext
+    BUILD_DEPS=(build-essential pkg-config libasound2-dev libssl-dev libglib2.0-dev gettext)
+    has_candidate libsoup-3.0-dev && BUILD_DEPS+=(libsoup-3.0-dev libpipewire-0.3-dev libclang-dev clang)
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${BUILD_DEPS[@]}"
     if ! command -v cargo >/dev/null && [ ! -x "$RUN_HOME/.cargo/bin/cargo" ]; then
         if [ "$DRY_RUN" = 1 ]; then echo "  + install rustup"
         else curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; fi

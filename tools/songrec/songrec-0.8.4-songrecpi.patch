@@ -1,0 +1,72 @@
+diff --git a/songrec/src/cli_main.rs b/songrec/src/cli_main.rs
+index d1c94bf..c55febc 100644
+--- a/songrec/src/cli_main.rs
++++ b/songrec/src/cli_main.rs
+@@ -36,6 +36,9 @@ pub struct CLIParameters {
+     pub request_interval: u64,
+     pub input_file: Option<std::path::PathBuf>,
+     pub output_type: CLIOutputType,
++    /// SongRecPi patch: print every match, not only when the song changes (so a listener can
++    /// follow skips within a song through Shazam's offset).
++    pub every_match: bool,
+ }
+ 
+ /// Run the command line interface, and return whether it stopped without an
+@@ -212,7 +215,7 @@ pub fn cli_main(parameters: CLIParameters) -> Result<bool, Box<dyn Error>> {
+                 GUIMessage::SongRecognized(message) => {
+                     let track_key = Some(message.track_key.clone());
+ 
+-                    if last_track != track_key {
++                    if parameters.every_match || last_track != track_key {
+                         // TODO re-implement this with new lib
+                         #[cfg(all(target_os = "linux", feature = "mpris"))]
+                         if let Some(ref player) = mpris_obj {
+diff --git a/songrec/src/main.rs b/songrec/src/main.rs
+index 2e664c3..9b96a7e 100644
+--- a/songrec/src/main.rs
++++ b/songrec/src/main.rs
+@@ -141,6 +141,12 @@ SongRec {version}
+                         .action(ArgAction::SetTrue)
+                         .help(gettext("Disable MPRIS support"))
+                 )
++                .arg(
++                    Arg::new("every-match")
++                        .long("every-match")
++                        .action(ArgAction::SetTrue)
++                        .help("Print every match, not only when the song changes (SongRecPi patch)")
++                )
+         )
+         .subcommand(
+             Command::new("recognize")
+@@ -432,6 +438,7 @@ fn main() -> Result<(), Box<dyn Error>> {
+             let enable_csv = subcommand_args.get_flag("csv");
+ 
+             exit_on_failure(cli_main(CLIParameters {
++                every_match: subcommand_args.get_flag("every-match"),
+                 enable_mpris,
+                 list_devices,
+                 recognize_once: false,
+@@ -467,6 +474,7 @@ fn main() -> Result<(), Box<dyn Error>> {
+             let enable_csv = subcommand_args.get_flag("csv");
+ 
+             let succeeded = cli_main(CLIParameters {
++                every_match: false,
+                 enable_mpris: false,
+                 list_devices,
+                 recognize_once: true,
+@@ -495,6 +503,7 @@ fn main() -> Result<(), Box<dyn Error>> {
+             let request_interval = *subcommand_args.get_one::<u64>("request-interval").unwrap();
+ 
+             exit_on_failure(cli_main(CLIParameters {
++                every_match: false,
+                 enable_mpris: false,
+                 list_devices,
+                 recognize_once: true,
+@@ -537,6 +546,7 @@ fn main() -> Result<(), Box<dyn Error>> {
+         #[cfg(not(feature = "gui"))]
+         None => {
+             exit_on_failure(cli_main(CLIParameters {
++                every_match: false,
+                 enable_mpris: true,
+                 list_devices: false,
+                 recognize_once: false,
