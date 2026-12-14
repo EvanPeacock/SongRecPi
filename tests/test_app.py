@@ -207,6 +207,26 @@ class BlockTests(Base):
         self.assertTrue(app.is_blocked(app.parse_track(shazam_line("Bad (Remix)", "Y", key="2"))))
 
 
+class BackgroundSaveTests(Base):
+    def test_fetch_gets_json_and_form_gets_redirect(self):
+        app.app.secret_key = "test"    # flash() needs one; main() sets the real one
+        c = app.app.test_client()
+        with mock.patch.object(app, "save_state"):
+            r = c.post("/settings/site", data={"accent": "#4e9af1"}, headers={"X-Requested-With": "fetch"})
+            self.assertEqual(r.get_json(), {"ok": True, "message": "Accent color saved.",
+                                            "accent": "#4e9af1", "accent_text": app.accent_text("#4e9af1")})
+            r = c.post("/settings/site", data={"accent": "nope"}, headers={"X-Requested-With": "fetch"})
+            self.assertFalse(r.get_json()["ok"])
+            r = c.post("/settings/site", data={"accent": "#4e9af1"})
+            self.assertEqual(r.status_code, 303)
+            self.assertTrue(r.headers["Location"].endswith("#site"))
+
+    def test_history_fragment_has_blocked_list(self):
+        app.blocked.append({"title": "Bad", "artist": "Y", "key": "2"})
+        html = app.app.test_client().get("/history").get_data(as_text=True)
+        self.assertIn("Blocked songs (1)", html)
+
+
 class ConfirmTests(Base):
     def test_waits_then_shows(self):
         app.display["confirm"] = True

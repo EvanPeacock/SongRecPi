@@ -949,6 +949,15 @@ def api_recent():
                     "per_page": IDLE_LAYOUTS[display["layout"]], "items": recent_items(time.time())})
 
 
+def saved(message: str, ok: bool = True, tab: str = "", **extra):
+    """The answer to a settings form: JSON when the page sent it in the background (it shows the
+    message without reloading), else a flash message and a redirect back to the tab."""
+    if request.headers.get("X-Requested-With") == "fetch":
+        return jsonify(dict(extra, ok=ok, message=message))
+    flash(message, "ok" if ok else "error")
+    return redirect(url_for("index") + "#" + tab, code=303)
+
+
 @app.route("/settings/display", methods=["POST"])
 def settings_display():
     f = request.form
@@ -958,8 +967,7 @@ def settings_display():
                      song_layout=f.get("song_layout", display["song_layout"]),
                      confirm=f.get("confirm") == "on", progress=f.get("progress") == "on",
                      dark_only=f.get("dark_only") == "on", panel=f.get("panel") == "on")
-    flash("Display settings saved." if ok else "Unknown display setting.", "ok" if ok else "error")
-    return redirect(url_for("index") + "#display", code=303)
+    return saved("Display settings saved." if ok else "Unknown display setting.", ok, "display")
 
 
 @app.route("/api/mute", methods=["POST"])
@@ -1101,7 +1109,9 @@ def history_fragment():
         limit = max(1, min(HISTORY_MAX, int(request.args.get("limit", HISTORY_PAGE))))
     except ValueError:
         limit = HISTORY_PAGE
-    return render_template("_history.html", hist=history_days(limit, time.time()))
+    with track_lock:
+        blocked_list = list(blocked)
+    return render_template("_history.html", hist=history_days(limit, time.time()), blocked=blocked_list)
 
 
 @app.route("/stats")
@@ -1116,11 +1126,9 @@ def history_block():
     except ValueError:
         entry = None
     if entry:
-        flash("“%s” won't be shown or saved again (unblock it at the bottom of History)."
-              % entry["title"], "ok")
-    else:
-        flash("That song isn't in the history any more.", "error")
-    return redirect(url_for("index") + "#history", code=303)
+        return saved("“%s” won't be shown or saved again (unblock it at the bottom of History)."
+                     % entry["title"], True, "history")
+    return saved("That song isn't in the history any more.", False, "history")
 
 
 @app.route("/history/unblock", methods=["POST"])
@@ -1129,18 +1137,18 @@ def history_unblock():
         ok = unblock_song(int(request.form.get("index", "")))
     except ValueError:
         ok = False
-    flash("Unblocked." if ok else "That song isn't blocked.", "ok" if ok else "error")
-    return redirect(url_for("index") + "#history", code=303)
+    return saved("Unblocked." if ok else "That song isn't blocked.", ok, "history")
 
 
 @app.route("/settings/service", methods=["POST"])
 def settings_service():
     service = request.form.get("service", "")
-    if service in SERVICES:
-        site["service"] = service
-        save_state()
-        flash("Links now open in %s." % SERVICES[service] if service != "all" else "Showing links for all services.", "ok")
-    return redirect(url_for("index") + "#site", code=303)
+    if service not in SERVICES:
+        return saved("Unknown music service.", False, "site")
+    site["service"] = service
+    save_state()
+    return saved("Links now open in %s." % SERVICES[service] if service != "all"
+                 else "Showing links for all services.", True, "site")
 
 
 @app.route("/lyrics/<key>")
@@ -1158,12 +1166,10 @@ def settings_site():
     if request.form.get("reset"):
         color = DEFAULT_ACCENT
     if not color:
-        flash("Use a hex color like #1db954.", "error")
-    else:
-        site["accent"] = color
-        save_state()
-        flash("Accent color saved.", "ok")
-    return redirect(url_for("index") + "#site", code=303)
+        return saved("Use a hex color like #1db954.", False, "site")
+    site["accent"] = color
+    save_state()
+    return saved("Accent color saved.", True, "site", accent=color, accent_text=accent_text(color))
 
 
 @app.route("/settings/login", methods=["POST"])

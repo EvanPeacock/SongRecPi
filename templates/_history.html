@@ -33,3 +33,18 @@
 {% else %}
 <p>Nothing yet. Songs show up here as they're heard.</p>
 {% endif %}
+{% if blocked %}
+<details class="blocked">
+    <summary>Blocked songs ({{ blocked|length }})</summary>
+    <p>Marked as wrong: never shown or saved. Unblock one if it was a mistake.</p>
+    {% for b in blocked %}
+    <div class="net">
+        <span>{{ b.title }} <span class="artist">· {{ b.artist }}</span></span>
+        <form method="POST" action="/history/unblock">
+            <input type="hidden" name="index" value="{{ loop.index0 }}">
+            <button type="submit" class="small secondary">Unblock</button>
+        </form>
+    </div>
+    {% endfor %}
+</details>
+{% endif %}

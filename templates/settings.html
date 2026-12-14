@@ -104,12 +104,14 @@
 <body>
     <h2>🎵 SongRecPi</h2>
 
+    <div id="notices">
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}
       <p class="{{ category }} notice">{{ message }}<button type="button" class="notice-x" aria-label="Close"
           onclick="this.parentNode.remove()">&times;</button></p>
       {% endfor %}
     {% endwith %}
+    </div>
 
     <div class="card now">
         <div class="art" id="nowArt" {% if track.album_art and view == "song" %}style="background-image:url('{{ track.album_art }}')"{% endif %}></div>
@@ -141,21 +143,6 @@
             <button type="button" class="small secondary" id="refreshHistory">Refresh</button>
         </div>
         <div id="historyList">{% include "_history.html" %}</div>
-        {% if blocked %}
-        <details class="blocked">
-            <summary>Blocked songs ({{ blocked|length }})</summary>
-            <p>Marked as wrong: never shown or saved. Unblock one if it was a mistake.</p>
-            {% for b in blocked %}
-            <div class="net">
-                <span>{{ b.title }} <span class="artist">· {{ b.artist }}</span></span>
-                <form method="POST" action="/history/unblock">
-                    <input type="hidden" name="index" value="{{ loop.index0 }}">
-                    <button type="submit" class="small secondary">Unblock</button>
-                </form>
-            </div>
-            {% endfor %}
-        </details>
-        {% endif %}
     </section>
 
     <section class="panel" id="panel-stats">
@@ -409,7 +396,66 @@
             if (!confirm('Block “' + f.dataset.title + '”? It will be removed from history and never shown or saved again. You can unblock it later.')) e.preventDefault();
         });
 
-        document.getElementById('serviceForm').addEventListener('change', function () { this.submit(); });
+        // Settings, Block and Unblock save in the background: the page shows the answer in place
+        // instead of reloading. (Without this script the forms still work, with a reload.)
+        function notice(message, ok) {
+            var box = document.getElementById('notices');
+            var p = document.createElement('p'), x = document.createElement('button');
+            p.className = (ok ? 'ok' : 'error') + ' notice';
+            p.textContent = message;
+            x.type = 'button'; x.className = 'notice-x'; x.setAttribute('aria-label', 'Close'); x.innerHTML = '&times;';
+            x.onclick = function () { p.remove(); };
+            p.appendChild(x);
+            box.innerHTML = '';
+            box.appendChild(p);
+            if (ok) setTimeout(function () { p.remove(); }, 4000);
+        }
+        function saveInBackground(form, submitter) {
+            var body = new FormData(form);
+            if (submitter && submitter.name) body.append(submitter.name, submitter.value);
+            return fetch(form.action, {method: 'POST', body: body, headers: {'X-Requested-With': 'fetch'}})
+                .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+                .then(function (d) { notice(d.message, d.ok); return d; })
+                .catch(function () { notice('Couldn\'t save: is the Pi still on the network?', false); return {ok: false}; });
+        }
+        // Re-render History (and the Blocked list), keeping the same days open.
+        function reloadHistory() {
+            var list = document.getElementById('historyList');
+            var open = {};
+            list.querySelectorAll('details').forEach(function (d) { open[d.querySelector('summary').textContent] = d.open; });
+            return fetch('/history?limit=' + historyLimit, {cache: 'no-store'}).then(function (r) { return r.text(); }).then(function (html) {
+                list.innerHTML = html;
+                list.querySelectorAll('details').forEach(function (d) {
+                    var k = d.querySelector('summary').textContent;
+                    if (k in open) d.open = open[k];
+                });
+            }).catch(function () {});
+        }
+        function reloadStats() {
+            var current = document.querySelector('#statsBody button[data-range]:not(.secondary)');   // the range showing
+            var range = current ? current.dataset.range : 'month';
+            fetch('/stats?range=' + range, {cache: 'no-store'}).then(function (r) { return r.text(); })
+                .then(function (html) { document.getElementById('statsBody').innerHTML = html; }).catch(function () {});
+        }
+        document.addEventListener('submit', function (e) {
+            var f = e.target, action = f.getAttribute('action');
+            if (e.defaultPrevented) return;    // e.g. Block's confirm said no
+            if (['/settings/display', '/settings/service', '/settings/site', '/history/block', '/history/unblock'].indexOf(action) < 0) return;
+            e.preventDefault();
+            saveInBackground(f, e.submitter).then(function (d) {
+                if (action === '/history/block' || action === '/history/unblock') { reloadHistory(); reloadStats(); }
+                if (action === '/settings/service' && d.ok) reloadHistory();     // the song links change
+                if (action === '/settings/site' && d.ok) {
+                    document.documentElement.style.setProperty('--accent', d.accent);
+                    document.documentElement.style.setProperty('--accent-text', d.accent_text);
+                    hex.value = d.accent; picker.value = d.accent;
+                }
+            });
+        });
+        function submitForm(form) {   // like form.submit(), but through the handler above
+            if (form.requestSubmit) form.requestSubmit(); else form.submit();
+        }
+        document.getElementById('serviceForm').addEventListener('change', function () { submitForm(this); });
 
         // History: 30-second previews (one at a time) and lyrics (loaded when first opened).
         var player = new Audio(), playing = null;
@@ -486,11 +532,14 @@
 
         // Display settings save as soon as they change.
         var displayForm = document.getElementById('displayForm');
-        displayForm.addEventListener('change', function () { displayForm.submit(); });
         // Off: pick where "Listening..." goes; on: pick which songs.
-        var off = displayForm.querySelector('input[name=layout][value=off]').checked;
-        document.getElementById('labelOpts').style.display = off ? '' : 'none';
-        document.getElementById('rangeOpts').style.display = off ? 'none' : '';
+        function syncLayoutOpts() {
+            var off = displayForm.querySelector('input[name=layout][value=off]').checked;
+            document.getElementById('labelOpts').style.display = off ? '' : 'none';
+            document.getElementById('rangeOpts').style.display = off ? 'none' : '';
+        }
+        displayForm.addEventListener('change', function () { syncLayoutOpts(); submitForm(displayForm); });
+        syncLayoutOpts();
         document.getElementById('displaySave').style.display = 'none';
     </script>
 </body>
