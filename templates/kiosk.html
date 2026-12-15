@@ -1103,6 +1103,41 @@ function shownItems() {
     if (recent.layout === 'coverflow') return [recent.items[flowFront % recent.items.length]];
     return recent.items.slice(recentPage * recent.per_page, (recentPage + 1) * recent.per_page);
 }
+// Several songs on screen: each song's color solid behind its own row or card (from the screen's
+// edge for the first and last), changing to the next one's across the gap between them. The
+// change is eased over extra stops, so it looks soft rather than banded. Placed from where the
+// rows or cards really are, measured once per page.
+// px the change reaches into each song's row or card, past the gap: little for rows, whose text
+// fills nearly the row's height; more for columns, where there's room beside the covers.
+const BLEND_INTO = {rows: 8, columns: 24};
+function blendBackground(cs, els) {
+    const across = recent.layout === 'columns';
+    const box = document.getElementById('flowBg').getBoundingClientRect();
+    const size = across ? box.width : box.height;
+    if (!size || els.length < cs.length) {
+        return 'linear-gradient(' + (across ? '90deg' : '180deg') + ',' +
+               cs.map((c, i) => c.base + ' ' + Math.round((i + 0.5) / cs.length * 100) + '%').join(',') + ')';
+    }
+    const spans = Array.from(els).slice(0, cs.length).map(e => {
+        const r = e.getBoundingClientRect();
+        return across ? [r.left - box.left, r.right - box.left] : [r.top - box.top, r.bottom - box.top];
+    });
+    const pct = (px) => (Math.max(0, Math.min(size, px)) / size * 100).toFixed(2) + '%';
+    const ease = (t) => t * t * (3 - 2 * t);
+    const stops = [cs[0].base + ' 0%'];
+    for (let i = 0; i + 1 < cs.length; i++) {
+        const into = BLEND_INTO[recent.layout] || 8;
+        let from = spans[i][1] - into, to = spans[i + 1][0] + into;
+        if (to <= from) to = from + 1;
+        for (let k = 0; k <= 6; k++) {
+            const t = k / 6;
+            stops.push(mixHex(cs[i].base, cs[i + 1].base, ease(t)) + ' ' + pct(from + (to - from) * t));
+        }
+    }
+    stops.push(cs[cs.length - 1].base + ' 100%');
+    return 'linear-gradient(' + (across ? '90deg' : '180deg') + ',' + stops.join(',') + ')';
+}
+
 function applyFlowColors() {
     if (!flowColors.on) return;
     const items = shownItems();
@@ -1111,8 +1146,8 @@ function applyFlowColors() {
     Promise.all(items.map(itemColors)).then(cs => {
         if (token !== flowColors.token) return;
         // Each song's text in its own colors (Cover Flow's one title uses the page's).
-        document.querySelectorAll('#recentPage .rows .r, #recentPage .columns .c, #recentPage .single')
-            .forEach((e, i) => {
+        const songEls = document.querySelectorAll('#recentPage .rows .r, #recentPage .columns .c, #recentPage .single');
+        songEls.forEach((e, i) => {
                 const c = cs[Math.min(i, cs.length - 1)];
                 e.style.setProperty('--sp', c.p);
                 e.style.setProperty('--ss', c.s);
@@ -1122,9 +1157,7 @@ function applyFlowColors() {
         root.setProperty('--flow-s', cs[0].s);           // the header, top left, over the first song
         // The status, top right: over the last column, else the first song.
         root.setProperty('--flow-st', (recent.layout === 'columns' ? cs[cs.length - 1] : cs[0]).s);
-        const bg = cs.length === 1 ? cs[0].bg
-            : 'linear-gradient(' + (recent.layout === 'columns' ? '90deg' : '180deg') + ',' +
-              cs.map((c, i) => c.base + ' ' + Math.round((i + 0.5) / cs.length * 100) + '%').join(',') + ')';
+        const bg = cs.length === 1 ? cs[0].bg : blendBackground(cs, songEls);
         if (bg === flowColors.shown) return;
         flowColors.shown = bg;
         const layers = document.querySelectorAll('#flowBg i');
