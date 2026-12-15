@@ -2,6 +2,7 @@
 
 They use a temporary DATA_DIR and never start songrec or touch the network."""
 
+import io
 import json
 import os
 import sys
@@ -430,6 +431,102 @@ class RouteTests(Base):
         self.assertEqual(r.status_code, 403)
         r = self.c.post("/api/device/reboot", data={"x": "1"})
         self.assertEqual(r.status_code, 403)
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 40
+JPEG = b"\xff\xd8\xff\xe0" + b"\0" * 40
+
+
+class ArtTests(Base):
+    def setUp(self):
+        super().setUp()
+        app.art_cached.clear()
+        app.art_failed.clear()
+        app.overrides[:] = []
+        app.preferred[:] = []
+        app.app.secret_key = b"x" * 32
+        app.auth.clear()
+        self.c = app.app.test_client()
+
+    def test_cached_cover_served_locally(self):
+        url = "https://example.com/1.jpg"
+        with mock.patch.object(app, "fetch_image", return_value=JPEG) as fetch:
+            self.assertTrue(app.cache_art(url))
+            self.assertTrue(app.cache_art(url))   # once
+        self.assertEqual(fetch.call_count, 1)
+        app.accept_track(app.parse_track(shazam_line("Song", "X")))
+        d = self.c.get("/current").get_json()
+        self.assertEqual(d["album_art"], "/art/" + app.art_name(url))
+        self.assertEqual(d["art_id"], url)   # the kiosk sees the same song, not a new one
+        r = self.c.get(d["album_art"])
+        self.assertEqual((r.status_code, r.mimetype, r.data), (200, "image/jpeg", JPEG))
+        self.assertEqual(self.c.get("/api/recent").get_json()["items"][0]["album_art"], d["album_art"])
+        self.assertEqual(self.c.get("/art/../app.py").status_code, 404)
+
+    def test_failed_download_keeps_link(self):
+        with mock.patch.object(app, "fetch_image", side_effect=OSError("offline")):
+            self.assertFalse(app.cache_art("https://example.com/1.jpg"))
+        app.accept_track(app.parse_track(shazam_line("Song", "X")))
+        self.assertEqual(self.c.get("/current").get_json()["album_art"], "https://example.com/1.jpg")
+
+    def test_own_cover_upload_and_reset(self):
+        app.accept_track(app.parse_track(shazam_line("Song", "X")), now=1000)
+        h = {"X-Requested-With": "fetch"}
+        bad = self.c.post("/history/art", headers=h, data={"time": "1000", "title": "Song",
+                          "image": (io.BytesIO(b"not an image"), "x.txt")})
+        self.assertFalse(bad.get_json()["ok"])
+        r = self.c.post("/history/art", headers=h, data={"time": "1000", "title": "Song",
+                        "image": (io.BytesIO(PNG), "cover.png")})
+        self.assertTrue(r.get_json()["ok"])
+        d = self.c.get("/current").get_json()
+        self.assertTrue(d["album_art"].startswith("/art/c"))
+        self.assertEqual(d["joecolor"], {})
+        self.assertEqual(self.c.get(d["album_art"]).mimetype, "image/png")
+        html = self.c.get("/history").get_data(as_text=True)
+        self.assertIn(d["album_art"], html)
+        self.assertIn("Use Shazam's cover", html)
+        self.c.post("/history/art", headers=h, data={"time": "1000", "title": "Song", "action": "reset"})
+        self.assertEqual(self.c.get("/current").get_json()["album_art"], "https://example.com/1.jpg")
+        self.assertFalse(os.path.exists(os.path.join(app.ART_DIR, d["album_art"][5:])))
+
+    def test_versions_kept_and_picked(self):
+        app.accept_track(app.parse_track(shazam_line("Song", "Band", key="1")), now=1000)
+        app.accept_track(app.parse_track(shazam_line("Song - 2011 Remaster", "Band", key="2")), now=1010)
+        app.accept_track(app.parse_track(shazam_line("Song", "Band", key="1")), now=1020)
+        self.assertEqual(len(app.history), 1)
+        self.assertEqual([v["key"] for v in app.history[0]["versions"]], ["2"])
+        html = self.c.get("/history").get_data(as_text=True)
+        self.assertIn("Cover &amp; version", html)
+        r = self.c.post("/history/version", headers={"X-Requested-With": "fetch"},
+                        data={"time": "1000", "title": "Song", "index": "0"})
+        self.assertTrue(r.get_json()["ok"])
+        e = app.history[0]
+        self.assertEqual((e["title"], e["key"]), ("Song - 2011 Remaster", "2"))
+        self.assertEqual([v["key"] for v in e["versions"]], ["1"])
+        self.assertEqual(app.current_track["title"], "Song - 2011 Remaster")
+        # Heard again later, matched as the other version first: the picked one shows.
+        app.accept_track(app.parse_track(shazam_line("Song", "Band", key="1")), now=9000)
+        self.assertEqual(app.current_track["title"], "Song - 2011 Remaster")
+        self.assertEqual(app.history[-1]["key"], "2")
+
+    def test_collapse_keeps_versions(self):
+        items = [{"title": "Song", "artist": "Band", "album_art": "https://a/1", "time": 0},
+                 {"title": "Song (Remastered)", "artist": "Band", "album_art": "https://a/2", "time": 60}]
+        out = app.collapse_repeats(items)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["versions"][0]["title"], "Song (Remastered)")
+
+    def test_prune_keeps_own_covers(self):
+        app.history.append({"title": "A", "artist": "X", "album_art": "https://a/keep", "time": 1})
+        for name in (app.art_name("https://a/keep"), app.art_name("https://a/old"), "c" + "0" * 24):
+            app.write_art(name, JPEG)
+        app.stop_event.clear()
+        with mock.patch.object(app.art_wake, "wait", side_effect=[None, None]), \
+                mock.patch.object(app.stop_event, "is_set", side_effect=[False, False, True]):
+            app.art_worker()
+        self.assertIn(app.art_name("https://a/keep"), app.art_cached)
+        self.assertNotIn(app.art_name("https://a/old"), app.art_cached)
+        self.assertIn("c" + "0" * 24, app.art_cached)
 
 
 if __name__ == "__main__":

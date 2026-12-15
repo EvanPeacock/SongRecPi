@@ -80,9 +80,18 @@
         .legend i { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
         .legend span { color: #888; margin-left: auto; padding-left: 8px; }
         .explicit { display: inline-block; font-size: 10px; line-height: 14px; padding: 0 4px; margin-left: 6px; border-radius: 3px; background: #555; color: #eee; vertical-align: 2px; font-weight: 700; }
-        .links button.play, .links button.lyr { width: auto; margin: 0; padding: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: normal; }
+        .links button.play, .links button.lyr, .links button.edit { width: auto; margin: 0; padding: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: normal; }
         .links button.play.on { font-weight: 700; }
         .lyrics { margin-top: 8px; padding: 10px; background: #181818; border-radius: 8px; font-size: 14px; line-height: 1.5; color: #ccc; max-height: 320px; overflow-y: auto; }
+        .edit-box { margin-top: 8px; padding: 10px; background: #181818; border-radius: 8px; font-size: 14px; }
+        .edit-box[hidden] { display: none; }
+        .edit-head { color: #999; font-size: 13px; margin: 2px 0 6px; }
+        .edit-box form.version { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid #262626; }
+        .edit-box form.version .art { width: 40px; height: 40px; border-radius: 6px; }
+        .edit-box form.artform { margin-top: 10px; }
+        .edit-box input[type=file] { width: 100%; margin: 4px 0; color: #aaa; font-size: 14px; }
+        .edit-box input[type=text] { margin: 4px 0; font-size: 14px; padding: 10px; }
+        .edit-actions { display: flex; gap: 8px; margin-top: 4px; }
         .lyrics-foot { margin-top: 10px; font-size: 11px; color: #777; }
         .art.round { border-radius: 50%; }
         .title-preview { display: block; margin-top: 6px; padding-left: 10px; border-left: 2px solid #444; }
@@ -441,10 +450,11 @@
         document.addEventListener('submit', function (e) {
             var f = e.target, action = f.getAttribute('action');
             if (e.defaultPrevented) return;    // e.g. Block's confirm said no
-            if (['/settings/display', '/settings/service', '/settings/site', '/history/block', '/history/unblock'].indexOf(action) < 0) return;
+            if (['/settings/display', '/settings/service', '/settings/site', '/history/block', '/history/unblock',
+                 '/history/version'].indexOf(action) < 0) return;
             e.preventDefault();
             saveInBackground(f, e.submitter).then(function (d) {
-                if (action === '/history/block' || action === '/history/unblock') { reloadHistory(); reloadStats(); }
+                if (['/history/block', '/history/unblock', '/history/version'].indexOf(action) >= 0) { reloadHistory(); reloadStats(); }
                 if (action === '/settings/service' && d.ok) reloadHistory();     // the song links change
                 if (action === '/settings/site' && d.ok) {
                     document.documentElement.style.setProperty('--accent', d.accent);
@@ -452,6 +462,37 @@
                     hex.value = d.accent; picker.value = d.accent;
                 }
             });
+        });
+        // A cover of your own: a photo is cropped to a square and made 600 px (light for the Pi's
+        // screen) before it's sent. If the browser can't read it, the file goes as it is.
+        function squareJpeg(file, size) {
+            return new Promise(function (resolve, reject) {
+                var img = new Image(), src = URL.createObjectURL(file);
+                img.onload = function () {
+                    var w = img.naturalWidth, h = img.naturalHeight, s = Math.min(w, h), out = Math.min(size, s);
+                    var c = document.createElement('canvas');
+                    c.width = c.height = out;
+                    c.getContext('2d').drawImage(img, (w - s) / 2, (h - s) / 2, s, s, 0, 0, out, out);
+                    URL.revokeObjectURL(src);
+                    c.toBlob(function (b) { if (b) resolve(b); else reject(); }, 'image/jpeg', 0.9);
+                };
+                img.onerror = function () { URL.revokeObjectURL(src); reject(); };
+                img.src = src;
+            });
+        }
+        document.addEventListener('submit', function (e) {
+            var f = e.target;
+            if (f.getAttribute('action') !== '/history/art') return;
+            e.preventDefault();
+            var body = new FormData(f), file = f.querySelector('input[type=file]').files[0];
+            if (e.submitter && e.submitter.name) body.append(e.submitter.name, e.submitter.value);
+            var reset = e.submitter && e.submitter.value === 'reset';
+            (file && !reset ? squareJpeg(file, 600).then(function (b) { body.set('image', b, 'cover.jpg'); }, function () {})
+                            : Promise.resolve()).then(function () {
+                return fetch(f.action, {method: 'POST', body: body, headers: {'X-Requested-With': 'fetch'}});
+            }).then(function (r) { if (!r.ok) throw r.status; return r.json(); })
+              .then(function (d) { notice(d.message, d.ok); if (d.ok) { reloadHistory(); reloadStats(); refresh(); } })
+              .catch(function (s) { notice(s === 413 ? 'That image is too big (10 MB at most).' : 'Couldn\'t save: is the Pi still on the network?', false); });
         });
         function submitForm(form) {   // like form.submit(), but through the handler above
             if (form.requestSubmit) form.requestSubmit(); else form.submit();
@@ -467,6 +508,12 @@
                 var same = playing === b;
                 if (playing) { playing.classList.remove('on'); playing.textContent = '▶ Preview'; player.pause(); playing = null; }
                 if (!same) { player.src = b.dataset.src; player.play(); b.classList.add('on'); b.textContent = '❚❚ Pause'; playing = b; }
+                return;
+            }
+            var ed = e.target.closest('button.edit');
+            if (ed) {
+                var eb = ed.closest('.meta').querySelector('.edit-box');
+                eb.hidden = !eb.hidden;
                 return;
             }
             var l = e.target.closest('button.lyr');

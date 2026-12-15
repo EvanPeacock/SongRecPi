@@ -11,6 +11,10 @@ Features:
   cycling); history with streaming links and genres, kept in ~/.local/state/songrecpi.
 - Wrong matches: "Block" in History blocks a song for good; A -> B -> A drops B from history;
   optional "wait to confirm" holds a new song for CONFIRM_SECS.
+- Album art: each cover is downloaded once into DATA_DIR/art and served from /art, so the
+  screen doesn't fetch it from Apple again (Apple's link is used until it's saved). In History a
+  song can get a cover of its own, and where Shazam matched a song as more than one of its
+  entries (a remaster, a single), the version to show can be picked.
 - Fast shutdown: tracks subprocess; terminates on SIGINT/SIGTERM and exits.
 - /kiosk: the on-screen UI (Chromium kiosk):
     * Centered translucent panel that grows with content but keeps >=5px margin to edges.
@@ -42,6 +46,7 @@ Environment Variables:
 
 import io
 import os
+import hashlib
 import sys
 import json
 import time
@@ -222,6 +227,7 @@ def load_persisted_state():
     if state.get("service") in SERVICES:
         site["service"] = state["service"]
     site["accent"] = normalize_hex(state.get("accent", "")) or DEFAULT_ACCENT
+    load_art_state()
     global blocked
     loaded_blocked = _load_json("blocked.json", [])
     blocked = [b for b in loaded_blocked if isinstance(b, dict)] if isinstance(loaded_blocked, list) else []
@@ -380,6 +386,9 @@ def collapse_repeats(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for h in items:
         if out and same_song(out[-1], h) and h.get("time", 0) - out[-1].get("time", 0) < HISTORY_REPEAT_SECS:
+            add_version(out[-1], h)   # another of Shazam's entries for it: kept to pick from
+            for v in h.get("versions") or []:
+                add_version(out[-1], v)
             continue
         out.append(h)
     return out
@@ -489,7 +498,14 @@ def accept_pending(token: int, t: Dict[str, Any]):
 def accept_track(t: Dict[str, Any], now: Optional[int] = None):
     now = int(time.time()) if now is None else now
     removed_blip = None
+    incoming = t
     with track_lock:
+        pref = preferred_version(t)
+        if pref and not same_version(t, pref):
+            # The version picked in History for this song: show and save that one.
+            fields = {k: ({} if k == "joecolor" else False if k == "explicit" else "") for k in HISTORY_FIELDS}
+            fields.update({k: v for k, v in pref.items() if k in HISTORY_FIELDS})
+            t = dict(t, **fields)
         if current_track["updated"] > 0 and same_song(t, current_track) and not exact_song(t, current_track):
             # Another of Shazam's entries for the song on screen: keep showing the one it is.
             t = dict(t, **{k: current_track.get(k) for k in ("title", "artist", "album_art", "joecolor",
@@ -517,7 +533,9 @@ def accept_track(t: Dict[str, Any], now: Optional[int] = None):
         if not repeat:
             history.append(history_entry(t, now))
             del history[:-HISTORY_MAX]
-        snapshot = list(history) if (removed_blip or not repeat) else None
+        # Shazam's other entries for this song are kept on the play, to pick from in History.
+        version_added = bool(history and same_song(history[-1], incoming) and add_version(history[-1], incoming))
+        snapshot = list(history) if (removed_blip or not repeat or version_added) else None
 
     if t.get("adamid") and t["adamid"] not in durations:
         threading.Thread(target=lookup_duration, args=(t["adamid"],), daemon=True).start()
@@ -530,6 +548,8 @@ def accept_track(t: Dict[str, Any], now: Optional[int] = None):
         log.info("Track: %s - %s", t["artist"], t["title"])
     if snapshot is not None:
         _save_json("history.json", snapshot)
+    if changed or version_added:
+        art_wake.set()   # save the new cover
 
 
 def track_album(track: Dict[str, Any]) -> str:
@@ -541,6 +561,241 @@ def track_album(track: Dict[str, Any]) -> str:
             if isinstance(meta, dict) and meta.get("title") == "Album":
                 return str(meta.get("text") or "")
     return ""
+
+
+# --------------------------------------------------------------------------------------
+# Album art: saved on the SD card, the user's own covers, and versions of a song
+# --------------------------------------------------------------------------------------
+ART_DIR = os.path.join(DATA_DIR, "art")
+# A saved cover's file name: from its link's hash, or "c" + the image's own hash for a cover
+# set in History. Only these names are served, and only these (or https links) go in url().
+ART_NAME_RE = re.compile(r"c?[0-9a-f]{24}")
+ART_MAX_BYTES = 10 * 1024 * 1024
+ART_RETRY_SECS = 600     # a cover that didn't download is tried again after this
+ART_START_DELAY = 30     # after starting, let the Pi finish booting before saving old covers
+MAX_VERSIONS = 6
+art_cached: set = set()                 # file names in ART_DIR
+art_failed: Dict[str, float] = {}       # link -> when it last failed
+art_wake = threading.Event()            # a new song: save its cover now
+overrides: List[Dict[str, str]] = []    # {"title", "artist", "file"}: covers set in History
+preferred: List[Dict[str, Any]] = []    # versions picked in History, one per song
+
+
+def load_art_state():
+    global overrides, preferred
+    try:
+        art_cached.update(n for n in os.listdir(ART_DIR) if ART_NAME_RE.fullmatch(n))
+    except OSError:
+        pass
+    o = _load_json("covers.json", [])
+    overrides = [x for x in o if isinstance(x, dict) and ART_NAME_RE.fullmatch(str(x.get("file", "")))] \
+        if isinstance(o, list) else []
+    p = _load_json("versions.json", [])
+    preferred = [x for x in p if isinstance(x, dict) and x.get("title")] if isinstance(p, list) else []
+
+
+def image_type(head: bytes) -> str:
+    """The image's type from its first bytes: JPEG, PNG, WebP or GIF, else ''."""
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    if head[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return ""
+
+
+def art_name(url: str) -> str:
+    return hashlib.sha1(url.encode("utf-8")).hexdigest()[:24]
+
+
+def fetch_image(url: str) -> bytes:
+    import urllib.request
+    if not url.startswith("https://"):
+        raise ValueError("not an https link")
+    req = urllib.request.Request(url, headers={"User-Agent": "SongRecPi"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = r.read(ART_MAX_BYTES + 1)
+    if len(data) > ART_MAX_BYTES or not image_type(data[:12]):
+        raise ValueError("not an image")
+    return data
+
+
+def write_art(name: str, data: bytes):
+    os.makedirs(ART_DIR, exist_ok=True)
+    path = os.path.join(ART_DIR, name)
+    with open(path + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(path + ".tmp", path)
+    art_cached.add(name)
+
+
+def cache_art(url: str) -> bool:
+    """Download a cover once into ART_DIR. True if it's saved (now or before)."""
+    name = art_name(url)
+    if name in art_cached:
+        return True
+    try:
+        write_art(name, fetch_image(url))
+    except Exception as e:   # offline, gone, not an image, disk full: Apple's link stays in use
+        art_failed[url] = time.time()
+        log.info("Couldn't save a cover (%s): %s", url[:120], e)
+        return False
+    art_failed.pop(url, None)
+    return True
+
+
+def wanted_art() -> List[str]:
+    """Every cover History shows (versions too), newest first, each once."""
+    with track_lock:
+        urls = [current_track.get("album_art")]
+        for h in reversed(history):
+            urls.append(h.get("album_art"))
+            urls.extend(v.get("album_art") for v in h.get("versions") or [])
+    seen, out = set(), []
+    for u in urls:
+        if isinstance(u, str) and u.startswith("https://") and u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+def art_worker():
+    """Saves covers in the background: a new song's right away, then any older ones not saved
+    yet (one at a time, so it hardly uses the CPU), and deletes covers no longer in History."""
+    art_wake.wait(ART_START_DELAY)
+    while not stop_event.is_set():
+        art_wake.clear()
+        urls = wanted_art()
+        for u in urls:
+            if stop_event.is_set():
+                return
+            if art_name(u) in art_cached or time.time() - art_failed.get(u, 0) < ART_RETRY_SECS:
+                continue
+            if not cache_art(u) and wifi.online() is False:
+                break   # no internet: try again later
+            stop_event.wait(0.2)
+        with track_lock:
+            have_history = bool(history)
+        if have_history:   # never empty the cache because History didn't load
+            keep = {art_name(u) for u in urls}
+            for name in [n for n in art_cached if not n.startswith("c") and n not in keep]:
+                try:
+                    os.remove(os.path.join(ART_DIR, name))
+                except OSError:
+                    pass
+                art_cached.discard(name)
+        art_wake.wait(ART_RETRY_SECS)
+
+
+def cached_art(url: Any) -> str:
+    """The saved copy of a cover (/art/...) if there is one, else its link."""
+    url = https_or_empty(url)
+    return "/art/" + art_name(url) if url and art_name(url) in art_cached else url
+
+
+def art_override(item: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    return next((o for o in overrides if same_song(o, item) and o.get("file") in art_cached), None)
+
+
+def shown_art(item: Dict[str, Any]) -> str:
+    """The cover to show for a song: the one set in History, else Shazam's (saved or linked)."""
+    o = art_override(item)
+    return "/art/" + o["file"] if o else cached_art(item.get("album_art"))
+
+
+def set_override(song: Dict[str, Any], name: Optional[str]):
+    """Give a song (all its plays, and when it's heard again) a cover of its own, or (None) go
+    back to Shazam's. Covers no song uses any more are deleted."""
+    with track_lock:
+        old = [o for o in overrides if same_song(o, song)]
+        overrides[:] = [o for o in overrides if not same_song(o, song)]
+        if name:
+            overrides.append({"title": song.get("title", ""), "artist": song.get("artist", ""), "file": name})
+        snap = list(overrides)
+        used = {o["file"] for o in overrides}
+    _save_json("covers.json", snap)
+    for o in old:
+        if o["file"] not in used:
+            try:
+                os.remove(os.path.join(ART_DIR, o["file"]))
+            except OSError:
+                pass
+            art_cached.discard(o["file"])
+
+
+def version_of(t: Dict[str, Any]) -> Dict[str, Any]:
+    """What a version (one of Shazam's entries for a song) keeps: a play's fields."""
+    v = {k: t[k] for k in HISTORY_FIELDS if t.get(k)}
+    v.update(title=t.get("title", "-"), artist=t.get("artist", "-"))
+    if t.get("lyrics") and t.get("key"):
+        v["lyrics"] = True
+    return v
+
+
+def same_version(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    return exact_song(a, b) and (a.get("album_art") or "") == (b.get("album_art") or "")
+
+
+def add_version(entry: Dict[str, Any], t: Dict[str, Any]) -> bool:
+    """Remember another version of the song a play is (to pick from in History). True if new."""
+    if same_version(entry, t):
+        return False
+    versions = entry.get("versions") or []
+    if any(same_version(v, t) for v in versions):
+        return False
+    entry["versions"] = (versions + [version_of(t)])[-MAX_VERSIONS:]
+    return True
+
+
+def use_version(entry: Dict[str, Any], v: Dict[str, Any]):
+    """Make a play show version v; what it showed becomes one of its other versions."""
+    old = version_of(entry)
+    others = [x for x in entry.get("versions") or [] if not same_version(x, v)]
+    if not same_version(old, v) and not any(same_version(x, old) for x in others):
+        others.append(old)
+    for k in HISTORY_FIELDS + ("lyrics", "versions"):
+        entry.pop(k, None)
+    entry.update(version_of(v))
+    if others:
+        entry["versions"] = others[-MAX_VERSIONS:]
+
+
+def preferred_version(t: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    return next((p for p in preferred if same_song(p, t)), None)
+
+
+def find_play(when: int, title: Optional[str]) -> Optional[Dict[str, Any]]:
+    """A history entry by its time (and title). Call with track_lock held."""
+    return next((h for h in reversed(history) if h.get("time") == when and
+                 (title is None or h.get("title") == title)), None)
+
+
+def choose_version(when: int, title: Optional[str], index: int) -> Optional[Dict[str, Any]]:
+    """'Use' on one of a play's other versions: every play of the song shows it from now on,
+    and so does the screen, now and whenever Shazam matches the song as another version."""
+    with track_lock:
+        play = find_play(when, title)
+        versions = (play or {}).get("versions") or []
+        if not 0 <= index < len(versions):
+            return None
+        v = dict(versions[index])
+        for h in history:
+            if same_song(h, v) and not same_version(h, v):
+                use_version(h, v)
+        preferred[:] = [p for p in preferred if not same_song(p, v)] + [version_of(v)]
+        if current_track["updated"] > 0 and same_song(current_track, v):
+            current_track.update(title=v["title"], artist=v["artist"], album_art=v.get("album_art", ""),
+                                 joecolor=v.get("joecolor") or {}, explicit=bool(v.get("explicit")),
+                                 adamid=v.get("adamid", ""))
+        snap_h, snap_p = list(history), list(preferred)
+    _save_json("history.json", snap_h)
+    _save_json("versions.json", snap_p)
+    art_wake.set()
+    log.info("Version picked: %s - %s", v["artist"], v["title"])
+    return v
 
 
 def terminate_songrec():
@@ -803,6 +1058,8 @@ def recent_items(now: float) -> List[Dict[str, Any]]:
             items.append({k: h.get(k, "") for k in ("title", "artist", "album", "album_art", "time")})
             if len(items) >= limit:
                 break
+    for item in items:
+        item["album_art"] = shown_art(item)
     return items
 
 
@@ -983,6 +1240,7 @@ def _load_path_json(path: str) -> Any:
 # --------------------------------------------------------------------------------------
 app = Flask(__name__)
 app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True,
+                  MAX_CONTENT_LENGTH=ART_MAX_BYTES + 1024 * 1024,   # a cover upload, at most
                   PERMANENT_SESSION_LIFETIME=datetime.timedelta(days=90))
 
 
@@ -1076,6 +1334,13 @@ def current():
     now = time.time()
     with track_lock:
         data = dict(current_track)
+    # The cover: a saved copy when there is one. art_id stays the same when the screen could
+    # switch from Apple's link to the saved copy, so the kiosk doesn't redraw the song for it.
+    custom = art_override(data)
+    data["art_id"] = "custom:" + custom["file"] if custom else data.get("album_art", "")
+    data["album_art"] = shown_art(data)
+    if custom:
+        data["joecolor"] = {}   # Apple's palette is for its cover: colors from this one instead
     data["now"] = int(now)
     data["view"] = kiosk_view(now)
     data["muted"] = muted
@@ -1190,6 +1455,9 @@ def history_days(limit: int, now: float) -> Dict[str, Any]:
     days: List[Dict[str, Any]] = []
     for item in items:
         item["links"] = streaming_links(item)
+        item["custom_art"] = bool(art_override(item))
+        item["album_art"] = shown_art(item)
+        item["versions"] = [dict(v, album_art=cached_art(v.get("album_art"))) for v in item.get("versions") or []]
         label = day_label(item.get("time", 0), now)
         if not days or days[-1]["label"] != label:
             days.append({"label": label, "items": []})
@@ -1238,7 +1506,8 @@ def history_stats(range_name: str, now: float) -> Dict[str, Any]:
         "artists": len(artists),
         "active_days": len(per_day),
         "first": first,
-        "top_songs": [{"title": k[0], "artist": k[1], "count": c, "album_art": art.get(k, "")}
+        "top_songs": [{"title": k[0], "artist": k[1], "count": c,
+                       "album_art": shown_art({"title": k[0], "artist": k[1], "album_art": art.get(k, "")})}
                       for k, c in songs.most_common(10)],
         "top_artists": [{"name": a, "count": c, "art": artist_art.get(a, "")} for a, c in artists.most_common(10)],
         "genres": [{"name": g, "count": c} for g, c in genre_list],
@@ -1257,6 +1526,7 @@ def index():
     with track_lock:
         track = dict(current_track)
         blocked_list = list(blocked)
+    track["album_art"] = shown_art(track)
     return render_template(
         "settings.html",
         track=track, view=kiosk_view(now), muted=muted, mic=mic["present"], hist=history_days(HISTORY_PAGE, now),
@@ -1293,6 +1563,73 @@ def history_block():
         return saved("“%s” won't be shown or saved again (unblock it at the bottom of History)."
                      % entry["title"], True, "history")
     return saved("That song isn't in the history any more.", False, "history")
+
+
+@app.route("/art/<name>")
+def art_file(name):
+    """A saved cover. Its name is a hash of what it is, so browsers can keep it for good."""
+    if not ART_NAME_RE.fullmatch(name):
+        abort(404)
+    try:
+        with open(os.path.join(ART_DIR, name), "rb") as f:
+            data = f.read()
+    except OSError:
+        abort(404)
+    return Response(data, mimetype=image_type(data[:12]) or "application/octet-stream",
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@app.route("/history/version", methods=["POST"])
+def history_version():
+    try:
+        v = choose_version(int(request.form.get("time", "")), request.form.get("title"),
+                           int(request.form.get("index", "")))
+    except ValueError:
+        v = None
+    if v:
+        return saved("Showing “%s” by %s for this song from now on." % (v["title"], v["artist"]), True, "history")
+    return saved("That song isn't in the history any more.", False, "history")
+
+
+@app.route("/history/art", methods=["POST"])
+def history_art():
+    """A cover of your own for a song (uploaded, or from a link), or back to Shazam's."""
+    f = request.form
+    try:
+        when = int(f.get("time", ""))
+    except ValueError:
+        when = -1
+    with track_lock:
+        play = find_play(when, f.get("title"))
+        song = {"title": play["title"], "artist": play["artist"]} if play else None
+    if not song:
+        return saved("That song isn't in the history any more.", False, "history")
+    if f.get("action") == "reset":
+        set_override(song, None)
+        return saved("Back to Shazam's cover for “%s”." % song["title"], True, "history")
+    upload = request.files.get("image")
+    data = upload.read(ART_MAX_BYTES + 1) if upload else b""
+    url = f.get("url", "").strip()
+    if not data and url:
+        if not url.startswith("https://"):
+            return saved("Use an image link that starts with https://.", False, "history")
+        try:
+            data = fetch_image(url)
+        except Exception:
+            return saved("Couldn't get an image from that link.", False, "history")
+    if not data:
+        return saved("Pick an image or paste a link to one.", False, "history")
+    if len(data) > ART_MAX_BYTES or not image_type(data[:12]):
+        return saved("That isn't an image the screen can show (use a JPEG, PNG, WebP or GIF).", False, "history")
+    name = "c" + hashlib.sha1(data).hexdigest()[:24]
+    try:
+        write_art(name, data)
+    except OSError:
+        log.exception("Couldn't save a cover")
+        return saved("Couldn't save the cover on the Pi.", False, "history")
+    set_override(song, name)
+    log.info("Own cover set: %s - %s", song["artist"], song["title"])
+    return saved("New cover saved for “%s”." % song["title"], True, "history")
 
 
 @app.route("/history/unblock", methods=["POST"])
@@ -1602,6 +1939,7 @@ def start_background_threads():
     t1 = threading.Thread(target=songrec_worker, name="songrec-worker", daemon=True)
     t1.start()
     threading.Thread(target=mic_worker, name="mic-worker", daemon=True).start()
+    threading.Thread(target=art_worker, name="art-worker", daemon=True).start()
     return [t1]
 
 # --------------------------------------------------------------------------------------
