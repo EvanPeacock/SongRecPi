@@ -120,7 +120,9 @@ class RichFieldsTests(Base):
         self.assertEqual(app.kiosk_view(now - 60), "song")       # 10 s before the end + grace
         self.assertEqual(app.kiosk_view(now), "listening")
         app.current_track["duration"] = 0                          # unknown length: IDLE_TIMEOUT
-        self.assertEqual(app.kiosk_view(now), "song")
+        heard = int(now - 100)
+        self.assertEqual(app.kiosk_view(heard + app.IDLE_TIMEOUT - 1), "song")
+        self.assertEqual(app.kiosk_view(heard + app.IDLE_TIMEOUT + 1), "listening")
 
 
 class DisplaySettingsTests(Base):

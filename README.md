@@ -148,7 +148,7 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 | `SONGREC_DEVICE` | (empty) | The input songrec listens on, as `songrec listen --list-devices` names it. Empty: ALSA's default, or the USB mic when the default card has no input (on a Pi card 0 is HDMI, and the mic can come up as another card depending on the boot) |
 | `SONGREC_INTERVAL` | `4` | How often songrec asks Shazam, in seconds (songrec 0.6.3+; 0.6.2 always asks every 4). Each request sends the last 12 seconds of sound, so a shorter interval only shows new songs and skips sooner; songrec's own default is 10, to make rate-limiting less likely |
 | `MATCH_LAG` | `14` | Seconds added to Shazam's match position for the progress bar: the clip songrec records (about 12 s) plus the round trip. Raise it if the bar runs behind the song, lower it if ahead |
-| `IDLE_TIMEOUT` | `600` | Seconds without hearing a new song before the Recently Heard / "Listening…" view; `0` disables |
+| `IDLE_TIMEOUT` | `90` | Seconds without hearing a new song before the Recently Heard / "Listening…" view; `0` disables |
 | `QUIET_AFTER` | `300` | Seconds of "Listening…" before the label dims and stops pulsing; `0` disables |
 | `DATA_DIR` | `~/.local/state/songrecpi` | Where settings, history, blocked songs and the login are kept |
 

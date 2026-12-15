@@ -277,6 +277,10 @@ for f in "URW Gothic:fonts-urw-base35" "Liberation Sans:fonts-liberation" "Quick
 done
 if [ "$MODE" = lite ]; then
     PKGS+=(xserver-xorg xserver-xorg-video-fbdev xinit x11-xserver-utils)
+    # Bare X draws without waiting for the screen's refresh, so motion tears; this X's
+    # modesetting driver has no TearFree. A compositor with vsync fixes it (KMS screens only:
+    # the SPI panel's copy loop can't use it).
+    if [ "$DISPLAY_KIND" = dsi ] && has_candidate picom; then PKGS+=(picom); fi
 else
     PKGS+=(unclutter)
 fi

@@ -32,7 +32,7 @@ Environment Variables:
     HOST                      (default: 0.0.0.0)
     PORT                      (default: 80)
     POLL_INTERVAL             (seconds, float, default 1.0)
-    IDLE_TIMEOUT              (seconds, default 600; 0 disables the idle views)
+    IDLE_TIMEOUT              (seconds, default 90; 0 disables the idle views)
     QUIET_AFTER               (seconds of "Listening..." before it goes small/still, default 300)
     SONGRECPI_CONF            (default: /etc/songrecpi.conf)
     SETUP_STATE_FILE          (default: /run/songrecpi/setup.json)
@@ -70,7 +70,7 @@ import wifi
 SONGREC_PATH = os.environ.get("SONGREC_PATH", os.path.expanduser("~/.cargo/bin/songrec"))
 POLL_INTERVAL = float(os.environ.get("POLL_INTERVAL", "1.0"))
 POLL_INTERVAL_MS = int(POLL_INTERVAL * 1000)
-IDLE_TIMEOUT = int(os.environ.get("IDLE_TIMEOUT", "600"))
+IDLE_TIMEOUT = int(os.environ.get("IDLE_TIMEOUT", "90"))
 QUIET_AFTER = int(os.environ.get("QUIET_AFTER", "300"))
 DATA_DIR = os.environ.get("DATA_DIR", os.path.expanduser("~/.local/state/songrecpi"))
 PORTAL_URL = "http://10.42.0.1/"
