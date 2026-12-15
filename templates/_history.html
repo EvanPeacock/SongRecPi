@@ -16,46 +16,49 @@
                     {% if item.lyrics and item.key %}<button type="button" class="lyr" data-key="{{ item.key }}">Lyrics</button>{% endif %}
                     <button type="button" class="edit">{{ "Cover & version" if item.versions else "Cover" }}</button>
                 </div>
-                {% if item.lyrics and item.key %}<div class="lyrics" hidden></div>{% endif %}
-                <div class="edit-box" hidden>
-                    {% if item.versions %}
-                    <div class="edit-head">Shazam also matched this song as:</div>
-                    {% for v in item.versions %}
-                    <form method="POST" action="/history/version" class="version">
-                        <input type="hidden" name="time" value="{{ item.time }}">
-                        <input type="hidden" name="title" value="{{ item.title }}">
-                        <input type="hidden" name="index" value="{{ loop.index0 }}">
-                        <div class="art" {% if v.album_art %}style="background-image:url('{{ v.album_art }}')"{% endif %}></div>
-                        <div class="meta">
-                            <div class="title">{{ v.title }}</div>
-                            <div class="artist">{{ v.artist }}{% if v.album %} · {{ v.album }}{% endif %}{% if v.year %} ({{ v.year }}){% endif %}</div>
-                        </div>
-                        <button type="submit" class="small secondary" title="Show this version for every play of the song, and when it's heard again">Use</button>
-                    </form>
-                    {% endfor %}
-                    {% endif %}
-                    <div class="suggest" data-time="{{ item.time }}" data-title="{{ item.title }}">
-                        <div class="edit-head">Covers from Shazam, Apple Music and Deezer (tap one to use it):</div>
-                        <div class="tiles"></div>
-                    </div>
-                    <form method="POST" action="/history/art" enctype="multipart/form-data" class="artform">
-                        <input type="hidden" name="time" value="{{ item.time }}">
-                        <input type="hidden" name="title" value="{{ item.title }}">
-                        <div class="edit-head">{{ "Your own cover is showing." if item.custom_art else "Use a different cover:" }}</div>
-                        <input type="file" name="image" accept="image/*">
-                        <input type="text" name="url" placeholder="…or paste an image link (https://)" autocomplete="off">
-                        <div class="edit-actions">
-                            <button type="submit" class="small">Save cover</button>
-                            {% if item.custom_art %}<button type="submit" name="action" value="reset" class="small secondary">Use Shazam's cover</button>{% endif %}
-                        </div>
-                    </form>
-                </div>
             </div>
             <form method="POST" action="/history/block" class="wrong" data-title="{{ item.title }}">
                 <input type="hidden" name="time" value="{{ item.time }}">
                 <input type="hidden" name="title" value="{{ item.title }}">
                 <button type="submit" class="small block" title="Block: remove this song from history and never show it again">Block</button>
             </form>
+            {% if item.lyrics and item.key %}<div class="lyrics" hidden></div>{% endif %}
+            <div class="edit-box" hidden>
+                {% if item.versions %}
+                <div class="edit-head">Shazam also matched this song as:</div>
+                {% for v in item.versions %}
+                <form method="POST" action="/history/version" class="version">
+                    <input type="hidden" name="time" value="{{ item.time }}">
+                    <input type="hidden" name="title" value="{{ item.title }}">
+                    <input type="hidden" name="index" value="{{ loop.index0 }}">
+                    <div class="art" {% if v.album_art %}style="background-image:url('{{ v.album_art }}')"{% endif %}></div>
+                    <div class="meta">
+                        <div class="title">{{ v.title }}</div>
+                        <div class="artist">{{ v.artist }}{% if v.album %} · {{ v.album }}{% endif %}{% if v.year %} ({{ v.year }}){% endif %}</div>
+                    </div>
+                    <button type="submit" class="small secondary" title="Show this version for every play of the song, and when it's heard again">Use</button>
+                </form>
+                {% endfor %}
+                {% endif %}
+                <div class="suggest" data-time="{{ item.time }}" data-title="{{ item.title }}">
+                    <div class="edit-head">Covers from Shazam, Apple Music and Deezer (tap one to use it):</div>
+                    <div class="covers"></div>
+                </div>
+                <form method="POST" action="/history/art" enctype="multipart/form-data" class="artform">
+                    <input type="hidden" name="time" value="{{ item.time }}">
+                    <input type="hidden" name="title" value="{{ item.title }}">
+                    <div class="edit-head">{{ "Your own cover is showing. Change it:" if item.custom_art else "Or use your own:" }}</div>
+                    <div class="own-row">
+                        <label class="file-pick"><input type="file" name="image" accept="image/*">Choose a photo</label>
+                        <span class="file-name">No photo chosen</span>
+                    </div>
+                    <input type="text" name="url" placeholder="…or paste an image link (https://)" autocomplete="off">
+                    <div class="edit-actions">
+                        <button type="submit" class="small">Save cover</button>
+                        {% if item.custom_art %}<button type="submit" name="action" value="reset" class="small secondary">Use Shazam's cover</button>{% endif %}
+                    </div>
+                </form>
+            </div>
         </li>
         {% endfor %}
     </ul>

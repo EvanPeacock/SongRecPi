@@ -24,7 +24,8 @@
         .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
         .panel-head h3 { margin: 0; }
         .history { list-style: none; padding: 0; margin: 0; }
-        .history li { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid #222; }
+        .history li { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px 0; border-bottom: 1px solid #222; }
+        .history li > .lyrics, .history li > .edit-box { flex: 0 0 100%; box-sizing: border-box; margin-top: 0; }
         .history .art { width: 48px; height: 48px; }
         .history .when { color: #777; font-size: 12px; }
         .links { margin-top: 4px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 2px 12px; }
@@ -89,16 +90,21 @@
         .edit-head { color: #999; font-size: 13px; margin: 2px 0 6px; }
         .edit-box form.version { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid #262626; }
         .edit-box form.version .art { width: 40px; height: 40px; border-radius: 6px; }
-        .edit-box form.artform { margin-top: 10px; }
-        .edit-box input[type=file] { width: 100%; margin: 4px 0; color: #aaa; font-size: 14px; }
-        .edit-box input[type=text] { margin: 4px 0; font-size: 14px; padding: 10px; }
+        .edit-box input[type=text] { margin: 6px 0; font-size: 14px; padding: 10px; }
         .edit-actions { display: flex; gap: 8px; margin-top: 4px; }
-        .suggest .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
-        .suggest .tiles p { grid-column: 1 / -1; margin: 0; color: #777; font-size: 13px; }
-        .suggest button.tile { width: auto; margin: 0; padding: 0; background: none; color: #999; font: inherit; font-size: 11px; font-weight: normal; text-align: left; }
-        .suggest button.tile img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: #262626; }
-        .suggest button.tile span { display: block; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .suggest button.tile:disabled { opacity: 0.5; }
+        .edit-actions button { flex: 1; padding: 10px 12px; }
+        .covers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        .covers p { grid-column: 1 / -1; margin: 0; color: #777; font-size: 13px; }
+        .covers button { width: auto; min-width: 0; margin: 0; padding: 0; background: none; color: #999; font: inherit; font-size: 11px; font-weight: normal; text-align: left; }
+        .covers img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: #262626; }
+        .covers span { display: block; margin-top: 4px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .covers span b { color: #ccc; font-weight: 600; }
+        .covers button:disabled { opacity: 0.5; }
+        .edit-box form.artform { margin-top: 14px; padding-top: 12px; border-top: 1px solid #262626; }
+        .own-row { display: flex; align-items: center; gap: 10px; margin: 4px 0; min-width: 0; }
+        .file-pick { position: relative; flex-shrink: 0; padding: 8px 12px; border-radius: 8px; background: #333; color: #eee; font-size: 14px; font-weight: 600; cursor: pointer; }
+        .file-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+        .file-name { color: #777; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .lyrics-foot { margin-top: 10px; font-size: 11px; color: #777; }
         .art.round { border-radius: 50%; }
         .title-preview { display: block; margin-top: 6px; padding-left: 10px; border-left: 2px solid #444; }
@@ -623,28 +629,28 @@
             }
             var ed = e.target.closest('button.edit');
             if (ed) {
-                var eb = ed.closest('.meta').querySelector('.edit-box');
+                var eb = ed.closest('li').querySelector('.edit-box');
                 eb.hidden = !eb.hidden;
                 if (!eb.hidden) loadSuggestions(eb.querySelector('.suggest'));
                 return;
             }
-            var tile = e.target.closest('button.tile');
+            var tile = e.target.closest('.covers button');
             if (tile) {
                 var sg = tile.closest('.suggest'), body = new FormData();
                 body.append('time', sg.dataset.time);
                 body.append('title', sg.dataset.title);
                 body.append('url', tile.dataset.full);
-                sg.querySelectorAll('button.tile').forEach(function (b) { b.disabled = true; });
+                sg.querySelectorAll('.covers button').forEach(function (b) { b.disabled = true; });
                 fetch('/history/art', {method: 'POST', body: body, headers: {'X-Requested-With': 'fetch'}})
                     .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
                     .then(function (d) { notice(d.message, d.ok); if (d.ok) { reloadHistory(); reloadStats(); refresh(); } })
                     .catch(function () { notice('Couldn\'t save: is the Pi still on the network?', false); })
-                    .then(function () { sg.querySelectorAll('button.tile').forEach(function (b) { b.disabled = false; }); });
+                    .then(function () { sg.querySelectorAll('.covers button').forEach(function (b) { b.disabled = false; }); });
                 return;
             }
             var l = e.target.closest('button.lyr');
             if (l) {
-                var box = l.closest('.meta').querySelector('.lyrics');
+                var box = l.closest('li').querySelector('.lyrics');
                 if (!box.hidden) { box.hidden = true; return; }
                 box.hidden = false;
                 if (!box.dataset.loaded) {
@@ -656,32 +662,81 @@
             }
         });
 
-        // Suggested covers: looked up on the Pi the first time a song's cover box is opened.
+        // Suggested covers: looked up on the Pi the first time a song's cover box is opened. The same
+        // picture often comes from more than one place (and in more than one size): each picture
+        // shows once, compared by a tiny fingerprint of how it looks (the one showing is left out too).
+        function fingerprint(img) {
+            try {
+                var c = document.createElement('canvas'); c.width = 9; c.height = 8;
+                var x = c.getContext('2d', {willReadFrequently: true});
+                x.drawImage(img, 0, 0, 9, 8);
+                var d = x.getImageData(0, 0, 9, 8).data, bits = [];
+                for (var y = 0; y < 8; y++) for (var i = 0; i < 8; i++) {
+                    var p = (y * 9 + i) * 4, q = p + 4;
+                    bits.push(d[p] + d[p + 1] + d[p + 2] > d[q] + d[q + 1] + d[q + 2] ? 1 : 0);
+                }
+                return bits;
+            } catch (err) { return null; }   // the picture's server doesn't allow reading it
+        }
+        function samePicture(a, b) {
+            var diff = 0;
+            for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) diff++;
+            return diff <= 6;
+        }
+        function loadPicture(src, readable) {
+            return new Promise(function (resolve) {
+                var img = new Image();
+                if (readable) img.crossOrigin = 'anonymous';
+                img.onload = function () { resolve(img); };
+                img.onerror = function () { resolve(readable ? loadPicture(src, false) : null); };
+                img.src = src;
+            });
+        }
         function loadSuggestions(sg) {
             if (!sg || sg.dataset.loaded) return;
             sg.dataset.loaded = 1;
-            var tiles = sg.querySelector('.tiles');
-            function say(text) { tiles.innerHTML = ''; var p = document.createElement('p'); p.textContent = text; tiles.appendChild(p); }
+            var grid = sg.querySelector('.covers'), row = sg.closest('li');
+            function say(text) { grid.innerHTML = ''; var p = document.createElement('p'); p.textContent = text; grid.appendChild(p); }
             say('Looking for covers…');
             fetch('/history/art/suggest?time=' + encodeURIComponent(sg.dataset.time) + '&title=' + encodeURIComponent(sg.dataset.title),
                   {cache: 'no-store'})
                 .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
                 .then(function (d) {
-                    if (!d.covers || !d.covers.length) { say('No other covers found. You can still pick an image or paste a link below.'); return; }
-                    tiles.innerHTML = '';
-                    d.covers.forEach(function (c) {
-                        var b = document.createElement('button'), img = document.createElement('img'), cap = document.createElement('span');
-                        b.type = 'button'; b.className = 'tile'; b.dataset.full = c.full;
-                        b.title = c.source + (c.label ? ': ' + c.label : '');
-                        img.src = c.thumb; img.alt = ''; img.loading = 'lazy';
-                        img.onerror = function () { b.remove(); };
-                        cap.textContent = c.source + (c.label ? ' · ' + c.label : '');
-                        b.appendChild(img); b.appendChild(cap);
-                        tiles.appendChild(b);
+                    var covers = d.covers || [];
+                    var shown = (row.querySelector('.art').style.backgroundImage.match(/url\("?([^")]+)"?\)/) || [])[1];
+                    return Promise.all([shown ? loadPicture(shown, true) : null].concat(covers.map(function (c) {
+                        return loadPicture(c.thumb, true);
+                    }))).then(function (imgs) {
+                        var seen = [], first = imgs.shift(), fp = first && fingerprint(first);
+                        if (fp) seen.push(fp);
+                        grid.innerHTML = '';
+                        covers.forEach(function (c, n) {
+                            var img = imgs[n];
+                            if (!img) return;
+                            var f = fingerprint(img);
+                            if (f && seen.some(function (s) { return samePicture(s, f); })) return;
+                            if (f) seen.push(f);
+                            var b = document.createElement('button'), cap = document.createElement('span'), src = document.createElement('b');
+                            b.type = 'button'; b.dataset.full = c.full;
+                            b.title = c.source + (c.label ? ': ' + c.label : '');
+                            img.alt = '';
+                            src.textContent = c.source;
+                            cap.appendChild(src);
+                            if (c.label) cap.appendChild(document.createElement('br')), cap.appendChild(document.createTextNode(c.label));
+                            b.appendChild(img); b.appendChild(cap);
+                            grid.appendChild(b);
+                        });
+                        if (!grid.children.length) say('No other covers found. You can still use your own below.');
                     });
                 })
                 .catch(function () { delete sg.dataset.loaded; say('Couldn\'t look for covers just now (is the Pi online?).'); });
         }
+        document.getElementById('historyList').addEventListener('change', function (e) {
+            if (e.target.matches('.file-pick input')) {
+                var name = e.target.files[0] ? e.target.files[0].name : 'No photo chosen';
+                e.target.closest('.own-row').querySelector('.file-name').textContent = name;
+            }
+        });
 
         // Stats: the range buttons reload just the dashboard.
         document.getElementById('statsBody').addEventListener('click', function (e) {
