@@ -671,6 +671,85 @@ class FlowColorsTests(Base):
         self.assertEqual(r.status_code, 403)
 
 
+class CoverSuggestTests(Base):
+    def setUp(self):
+        super().setUp()
+        app.art_cached.clear()
+        app.suggest_cache.clear()
+        app.app.secret_key = b"x" * 32
+        app.auth.clear()
+        self.c = app.app.test_client()
+
+    def test_missing_cover_filled_by_a_later_match(self):
+        line = json.loads(shazam_line("Song", "Band"))
+        del line["track"]["images"]
+        app.accept_track(app.parse_track(json.dumps(line)), now=1000)
+        self.assertNotIn("album_art", app.history[0])
+        app.accept_track(app.parse_track(shazam_line("Song", "Band")), now=1010)
+        self.assertEqual(len(app.history), 1)
+        self.assertEqual(app.history[0]["album_art"], "https://example.com/1.jpg")
+        self.assertNotIn("versions", app.history[0])
+
+    def test_old_plays_take_a_versions_cover(self):
+        items = [{"title": "Song", "artist": "Band", "time": 0,
+                  "versions": [{"title": "Song", "artist": "Band", "album_art": "https://a/1"},
+                               {"title": "Song (Live)", "artist": "Band", "album_art": "https://a/2"}]}]
+        self.assertTrue(app.fill_missing_history_art(items))
+        self.assertEqual(items[0]["album_art"], "https://a/1")
+        self.assertEqual([v["title"] for v in items[0]["versions"]], ["Song (Live)"])
+        self.assertFalse(app.fill_missing_history_art(items))
+
+    def answers(self, url, timeout=8):
+        if "itunes.apple.com/lookup" in url:
+            return {"results": [{"trackName": "Song", "artistName": "Band", "collectionName": "Album X",
+                                 "releaseDate": "1977-01-01T00:00:00Z",
+                                 "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/a.jpg/100x100bb.jpg"}]}
+        if "itunes.apple.com/search" in url:
+            return {"results": [
+                {"trackName": "Song (2011 Remaster)", "artistName": "Band", "collectionName": "Best Of",
+                 "artworkUrl100": "https://is2-ssl.mzstatic.com/image/thumb/Music/v4/bb/b.jpg/100x100bb.jpg"},
+                {"trackName": "Song", "artistName": "Band", "collectionName": "Album X",
+                 "artworkUrl100": "https://is3-ssl.mzstatic.com/image/thumb/Music/v4/aa/a.jpg/100x100bb.jpg"},
+                {"trackName": "Other Song", "artistName": "Band",
+                 "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/cc/c.jpg/100x100bb.jpg"},
+                {"trackName": "Song", "artistName": "Someone Else",
+                 "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/dd/d.jpg/100x100bb.jpg"}]}
+        if "api.deezer.com" in url:
+            return {"data": [
+                {"title": "Song", "album": {"title": "Singles", "cover_big": "https://cdn-images.dzcdn.net/images/cover/ee/500x500-000000-80-0-0.jpg",
+                                            "cover_medium": "https://cdn-images.dzcdn.net/images/cover/ee/250x250-000000-80-0-0.jpg"}},
+                {"title": "Song", "album": {"title": "Bad", "cover_big": "https://evil.example.com/x.jpg",
+                                            "cover_medium": "https://evil.example.com/y.jpg"}}]}
+        raise AssertionError(url)
+
+    def test_suggestions(self):
+        t = app.parse_track(shazam_line("Song", "Band"))
+        t["adamid"] = "123"
+        t["album_art"] = "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/a.jpg/400x400cc.jpg"
+        app.accept_track(t, now=1000)
+        with mock.patch.object(app, "_get_json", side_effect=self.answers) as get:
+            d = self.c.get("/history/art/suggest?time=1000&title=Song").get_json()
+            self.c.get("/history/art/suggest?time=1000&title=Song")   # kept for an hour
+        self.assertEqual(get.call_count, 3)
+        self.assertTrue(d["ok"])
+        # The cover showing (the same image as Apple's lookup) is left out; one each otherwise.
+        self.assertEqual([(c["source"], c["label"]) for c in d["covers"]],
+                         [("Apple Music", "Best Of"), ("Deezer", "Singles")])
+        self.assertEqual(d["covers"][0]["full"],
+                         "https://is2-ssl.mzstatic.com/image/thumb/Music/v4/bb/b.jpg/600x600bb.jpg")
+        self.assertEqual(d["covers"][0]["thumb"],
+                         "https://is2-ssl.mzstatic.com/image/thumb/Music/v4/bb/b.jpg/200x200bb.jpg")
+        self.assertFalse(self.c.get("/history/art/suggest?time=5&title=Song").get_json()["ok"])
+        html = self.c.get("/history").get_data(as_text=True)
+        self.assertIn('class="suggest" data-time="1000"', html)
+
+    def test_suggestions_offline(self):
+        app.accept_track(app.parse_track(shazam_line("Song", "Band")), now=1000)
+        with mock.patch.object(app, "_get_json", side_effect=OSError("offline")):
+            d = self.c.get("/history/art/suggest?time=1000&title=Song").get_json()
+        self.assertEqual(d, {"ok": True, "covers": []})
+
+
 class WatchdogTests(Base):
     def test_kiosk_poll_counts_only_from_the_pi(self):
         c = app.app.test_client()

@@ -276,6 +276,9 @@ def load_persisted_state():
     blocked = [b for b in loaded_blocked if isinstance(b, dict)] if isinstance(loaded_blocked, list) else []
     loaded = _load_json("history.json", [])
     history = loaded[-HISTORY_MAX:] if isinstance(loaded, list) else []
+    if fill_missing_history_art(history):
+        log.info("History: filled in covers missing from plays")
+        _save_json("history.json", history)
     cleaned = collapse_repeats(history)
     if len(cleaned) != len(history):
         backup = os.path.join(DATA_DIR, "history.before-cleanup.json")
@@ -432,6 +435,7 @@ def collapse_repeats(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             add_version(out[-1], h)   # another of Shazam's entries for it: kept to pick from
             for v in h.get("versions") or []:
                 add_version(out[-1], v)
+            fill_missing_art(out[-1], h)
             continue
         out.append(h)
     return out
@@ -578,6 +582,8 @@ def accept_track(t: Dict[str, Any], now: Optional[int] = None):
             del history[:-HISTORY_MAX]
         # Shazam's other entries for this song are kept on the play, to pick from in History.
         version_added = bool(history and same_song(history[-1], incoming) and add_version(history[-1], incoming))
+        if history and fill_missing_art(history[-1], t):
+            version_added = True   # saved, and its cover is saved on the Pi
         snapshot = list(history) if (removed_blip or not repeat or version_added) else None
 
     if t.get("adamid") and t["adamid"] not in durations:
@@ -853,6 +859,35 @@ def add_version(entry: Dict[str, Any], t: Dict[str, Any]) -> bool:
         return False
     entry["versions"] = (versions + [version_of(t)])[-MAX_VERSIONS:]
     return True
+
+
+def fill_missing_art(entry: Dict[str, Any], t: Dict[str, Any]) -> bool:
+    """A play saved without a cover (Shazam's first answer had none) takes the cover of a later
+    answer for the same song, so History shows what the screen showed. True if it changed."""
+    if entry.get("album_art") or not https_or_empty(t.get("album_art")) or not same_song(entry, t):
+        return False
+    entry["album_art"] = t["album_art"]
+    if t.get("joecolor") and not entry.get("joecolor"):
+        entry["joecolor"] = t["joecolor"]
+    # The version that only differed by having a cover is the play itself now.
+    left = [v for v in entry.get("versions") or [] if not same_version(v, entry)]
+    if left:
+        entry["versions"] = left
+    else:
+        entry.pop("versions", None)
+    return True
+
+
+def fill_missing_history_art(items: List[Dict[str, Any]]) -> bool:
+    """Plays saved before fill_missing_art existed: take the cover from a version of the very
+    same entry (same title and artist) that has one."""
+    changed = False
+    for h in items:
+        if not h.get("album_art"):
+            v = next((v for v in h.get("versions") or [] if exact_song(v, h) and v.get("album_art")), None)
+            if v:
+                changed = fill_missing_art(h, v) or changed
+    return changed
 
 
 def use_version(entry: Dict[str, Any], v: Dict[str, Any]):
@@ -1801,6 +1836,142 @@ def history_art():
     set_override(song, name)
     log.info("Own cover set: %s - %s", song["artist"], song["title"])
     return saved("New cover saved for “%s”." % song["title"], True, "history")
+
+
+# --------------------------------------------------------------------------------------
+# Suggested covers for a song: Shazam's own, Apple Music's and Deezer's (no keys needed)
+# --------------------------------------------------------------------------------------
+SUGGEST_MAX = 12
+SUGGEST_CACHE_SECS = 3600
+SUGGEST_CACHE_MAX = 50
+suggest_cache: Dict[str, Tuple[float, List[Dict[str, str]]]] = {}
+# Apple's covers come in any size by changing the file name at the end of the link.
+_MZSTATIC_RE = re.compile(r"(https://is\d+(?:-ssl)?\.mzstatic\.com/image/thumb/([^?#]+))/\d+x\d+[a-z]*\.(?:jpg|png|webp)")
+# Only links like these are passed on: they go into the page (img src) and the Pi fetches them.
+_SUGGEST_URL_RE = re.compile(r"https://(?:[a-z0-9-]+\.)*(?:mzstatic\.com|dzcdn\.net)/[A-Za-z0-9._~%/+=,:-]+")
+
+
+def _get_json(url: str, timeout: float = 8) -> Any:
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "SongRecPi"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read(2_000_000).decode("utf-8"))
+
+
+def apple_sized(url: str, size: int) -> Tuple[str, str]:
+    """(the cover at size x size, a key that's the same for every size and server of it)."""
+    m = _MZSTATIC_RE.fullmatch(url or "")
+    if not m:
+        return url, url
+    return "%s/%dx%dbb.jpg" % (m.group(1), size, size), m.group(2)
+
+
+def _title_matches(song: Dict[str, Any], title: Any) -> bool:
+    return bool(song_title(title)) and song_title(title) == song_title(song.get("title"))
+
+
+def apple_covers(song: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Apple Music's cover for the song Shazam named (what the Music app shows), then the
+    covers of the albums the song is on."""
+    import urllib.parse
+    out: List[Dict[str, str]] = []
+    results: List[Any] = []
+    if str(song.get("adamid") or "").isdigit():
+        try:
+            results += (_get_json("https://itunes.apple.com/lookup?id=%s" % song["adamid"]) or {}).get("results") or []
+        except Exception as e:
+            log.info("Apple cover lookup failed: %s", e)
+    term = urllib.parse.quote_plus("%s %s" % (song.get("artist", ""), song.get("title", "")))
+    try:
+        found = (_get_json("https://itunes.apple.com/search?media=music&entity=song&limit=25&term=" + term)
+                 or {}).get("results") or []
+        results += [r for r in found if isinstance(r, dict) and _title_matches(song, r.get("trackName"))
+                    and song_artists(r.get("artistName")) & song_artists(song.get("artist"))]
+    except Exception as e:
+        log.info("Apple cover search failed: %s", e)
+    for r in results:
+        if isinstance(r, dict) and isinstance(r.get("artworkUrl100"), str):
+            year = str(r.get("releaseDate") or "")[:4]
+            label = str(r.get("collectionName") or "") + (" (%s)" % year if year.isdigit() else "")
+            out.append({"source": "Apple Music", "label": label, "art": r["artworkUrl100"]})
+    return out
+
+
+def deezer_covers(song: Dict[str, Any]) -> List[Dict[str, str]]:
+    import urllib.parse
+    q = urllib.parse.quote('artist:"%s" track:"%s"' % (str(song.get("artist", "")).replace('"', ""),
+                                                       song_title(song.get("title")) or song.get("title", "")))
+    try:
+        data = (_get_json("https://api.deezer.com/search?limit=15&q=" + q) or {}).get("data") or []
+    except Exception as e:
+        log.info("Deezer cover search failed: %s", e)
+        return []
+    out = []
+    for r in data:
+        album = r.get("album") if isinstance(r, dict) else None
+        if isinstance(album, dict) and _title_matches(song, r.get("title")) \
+                and isinstance(album.get("cover_big"), str) and isinstance(album.get("cover_medium"), str):
+            out.append({"source": "Deezer", "label": str(album.get("title") or ""),
+                        "full": album["cover_big"], "thumb": album["cover_medium"]})
+    return out
+
+
+def suggested_covers(song: Dict[str, Any], shazam: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Covers to pick from for a song, each once: {"source", "label", "thumb", "full"}.
+    Looked up only when the cover box is opened, and kept for an hour."""
+    from concurrent.futures import ThreadPoolExecutor
+    key = "%s|%s" % (song_title(song.get("title")), _plain(str(song.get("artist", ""))))
+    hit = suggest_cache.get(key)
+    if hit and time.time() - hit[0] < SUGGEST_CACHE_SECS:
+        found = hit[1]
+    else:
+        with ThreadPoolExecutor(2) as pool:
+            apple, deezer = pool.submit(apple_covers, song), pool.submit(deezer_covers, song)
+            found = apple.result() + deezer.result()
+        suggest_cache.pop(key, None)
+        suggest_cache[key] = (time.time(), found)
+        while len(suggest_cache) > SUGGEST_CACHE_MAX:
+            del suggest_cache[next(iter(suggest_cache))]
+    out: List[Dict[str, str]] = []
+    seen = set()
+    for c in shazam + found:
+        if "art" in c:
+            full, k = apple_sized(c["art"], 600)
+            thumb = apple_sized(c["art"], 200)[0]
+        else:
+            full, thumb = c.get("full", ""), c.get("thumb", "")
+            k = apple_sized(full, 600)[1]
+        if k in seen or not _SUGGEST_URL_RE.fullmatch(full) or not _SUGGEST_URL_RE.fullmatch(thumb):
+            continue
+        seen.add(k)
+        out.append({"source": c["source"], "label": c.get("label", "")[:80], "thumb": thumb, "full": full})
+        if len(out) >= SUGGEST_MAX:
+            break
+    return out
+
+
+@app.route("/history/art/suggest")
+def history_art_suggest():
+    try:
+        when = int(request.args.get("time", ""))
+    except ValueError:
+        when = -1
+    with track_lock:
+        play = find_play(when, request.args.get("title"))
+        play = dict(play) if play else None
+    if not play:
+        return jsonify(ok=False, covers=[])
+    # Shazam's covers for the play and its other versions (the one showing is left out
+    # unless a cover of your own is showing).
+    own = bool(art_override(play))
+    shazam = [{"source": "Shazam", "label": v.get("album", ""), "art": v["album_art"]}
+              for v in ([play] if own else []) + list(play.get("versions") or [])
+              if https_or_empty(v.get("album_art"))]
+    covers = suggested_covers(play, shazam)
+    if not own and play.get("album_art"):
+        showing = apple_sized(play["album_art"], 600)[1]
+        covers = [c for c in covers if apple_sized(c["full"], 600)[1] != showing]
+    return jsonify(ok=True, covers=covers)
 
 
 @app.route("/history/unblock", methods=["POST"])

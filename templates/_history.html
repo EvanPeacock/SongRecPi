@@ -34,6 +34,10 @@
                     </form>
                     {% endfor %}
                     {% endif %}
+                    <div class="suggest" data-time="{{ item.time }}" data-title="{{ item.title }}">
+                        <div class="edit-head">Covers from Shazam, Apple Music and Deezer (tap one to use it):</div>
+                        <div class="tiles"></div>
+                    </div>
                     <form method="POST" action="/history/art" enctype="multipart/form-data" class="artform">
                         <input type="hidden" name="time" value="{{ item.time }}">
                         <input type="hidden" name="title" value="{{ item.title }}">

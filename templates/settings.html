@@ -93,6 +93,12 @@
         .edit-box input[type=file] { width: 100%; margin: 4px 0; color: #aaa; font-size: 14px; }
         .edit-box input[type=text] { margin: 4px 0; font-size: 14px; padding: 10px; }
         .edit-actions { display: flex; gap: 8px; margin-top: 4px; }
+        .suggest .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+        .suggest .tiles p { grid-column: 1 / -1; margin: 0; color: #777; font-size: 13px; }
+        .suggest button.tile { width: auto; margin: 0; padding: 0; background: none; color: #999; font: inherit; font-size: 11px; font-weight: normal; text-align: left; }
+        .suggest button.tile img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: #262626; }
+        .suggest button.tile span { display: block; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .suggest button.tile:disabled { opacity: 0.5; }
         .lyrics-foot { margin-top: 10px; font-size: 11px; color: #777; }
         .art.round { border-radius: 50%; }
         .title-preview { display: block; margin-top: 6px; padding-left: 10px; border-left: 2px solid #444; }
@@ -589,7 +595,7 @@
             var f = e.target;
             if (f.getAttribute('action') !== '/history/art') return;
             e.preventDefault();
-            var body = new FormData(f), file = f.querySelector('input[type=file]').files[0];
+            var body = new FormData(f), input = f.querySelector('input[type=file]'), file = input && input.files[0];
             if (e.submitter && e.submitter.name) body.append(e.submitter.name, e.submitter.value);
             var reset = e.submitter && e.submitter.value === 'reset';
             (file && !reset ? squareJpeg(file, 600).then(function (b) { body.set('image', b, 'cover.jpg'); }, function () {})
@@ -619,6 +625,21 @@
             if (ed) {
                 var eb = ed.closest('.meta').querySelector('.edit-box');
                 eb.hidden = !eb.hidden;
+                if (!eb.hidden) loadSuggestions(eb.querySelector('.suggest'));
+                return;
+            }
+            var tile = e.target.closest('button.tile');
+            if (tile) {
+                var sg = tile.closest('.suggest'), body = new FormData();
+                body.append('time', sg.dataset.time);
+                body.append('title', sg.dataset.title);
+                body.append('url', tile.dataset.full);
+                sg.querySelectorAll('button.tile').forEach(function (b) { b.disabled = true; });
+                fetch('/history/art', {method: 'POST', body: body, headers: {'X-Requested-With': 'fetch'}})
+                    .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
+                    .then(function (d) { notice(d.message, d.ok); if (d.ok) { reloadHistory(); reloadStats(); refresh(); } })
+                    .catch(function () { notice('Couldn\'t save: is the Pi still on the network?', false); })
+                    .then(function () { sg.querySelectorAll('button.tile').forEach(function (b) { b.disabled = false; }); });
                 return;
             }
             var l = e.target.closest('button.lyr');
@@ -634,6 +655,33 @@
                 }
             }
         });
+
+        // Suggested covers: looked up on the Pi the first time a song's cover box is opened.
+        function loadSuggestions(sg) {
+            if (!sg || sg.dataset.loaded) return;
+            sg.dataset.loaded = 1;
+            var tiles = sg.querySelector('.tiles');
+            function say(text) { tiles.innerHTML = ''; var p = document.createElement('p'); p.textContent = text; tiles.appendChild(p); }
+            say('Looking for covers…');
+            fetch('/history/art/suggest?time=' + encodeURIComponent(sg.dataset.time) + '&title=' + encodeURIComponent(sg.dataset.title),
+                  {cache: 'no-store'})
+                .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
+                .then(function (d) {
+                    if (!d.covers || !d.covers.length) { say('No other covers found. You can still pick an image or paste a link below.'); return; }
+                    tiles.innerHTML = '';
+                    d.covers.forEach(function (c) {
+                        var b = document.createElement('button'), img = document.createElement('img'), cap = document.createElement('span');
+                        b.type = 'button'; b.className = 'tile'; b.dataset.full = c.full;
+                        b.title = c.source + (c.label ? ': ' + c.label : '');
+                        img.src = c.thumb; img.alt = ''; img.loading = 'lazy';
+                        img.onerror = function () { b.remove(); };
+                        cap.textContent = c.source + (c.label ? ' · ' + c.label : '');
+                        b.appendChild(img); b.appendChild(cap);
+                        tiles.appendChild(b);
+                    });
+                })
+                .catch(function () { delete sg.dataset.loaded; say('Couldn\'t look for covers just now (is the Pi online?).'); });
+        }
 
         // Stats: the range buttons reload just the dashboard.
         document.getElementById('statsBody').addEventListener('click', function (e) {
