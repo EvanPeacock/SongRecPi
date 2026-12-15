@@ -77,6 +77,9 @@ POLL_INTERVAL = float(os.environ.get("POLL_INTERVAL", "1.0"))
 POLL_INTERVAL_MS = int(POLL_INTERVAL * 1000)
 IDLE_TIMEOUT = int(os.environ.get("IDLE_TIMEOUT", "90"))
 QUIET_AFTER = int(os.environ.get("QUIET_AFTER", "300"))
+# The kiosk asks for /current every second. If it stops for this long (Chromium froze, or its
+# page crashed to "Aw, Snap!"), Chromium is restarted (kiosk.sh starts it again). 0: never.
+KIOSK_WATCHDOG_SECS = int(os.environ.get("KIOSK_WATCHDOG_SECS", "90"))
 DATA_DIR = os.environ.get("DATA_DIR", os.path.expanduser("~/.local/state/songrecpi"))
 PORTAL_URL = "http://10.42.0.1/"
 HISTORY_MAX = 5000      # a few years of listening; the stats are made from it
@@ -1410,6 +1413,8 @@ def api_art_color():
 @app.route("/current")
 def current():
     now = time.time()
+    if request.args.get("kiosk") and from_this_pi():
+        kiosk_seen["t"] = time.monotonic()   # the Pi's own screen is alive (kiosk_watchdog)
     with track_lock:
         data = dict(current_track)
     # The cover: a saved copy when there is one. art_id stays the same when the screen could
@@ -2038,11 +2043,54 @@ signal.signal(signal.SIGINT, shutdown_signal)
 # --------------------------------------------------------------------------------------
 # Thread Starters
 # --------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------------------
+# Kiosk watchdog
+# --------------------------------------------------------------------------------------
+kiosk_seen = {"t": 0.0}   # time.monotonic() of the kiosk's last /current; 0: not seen yet
+# The Chromium that kiosk.sh starts (its main process: only that one has --app=).
+CHROMIUM_PATTERN = r"^[^ ]*chromium[^ ]* .*--app=(http://(localhost|127\.0\.0\.1)[:/]|file://)"
+
+
+def restart_kiosk():
+    """Ask the kiosk's Chromium to quit (kiosk.sh starts a new one); kill it if it won't."""
+    me = str(os.getuid())
+    def signal_it(sig: str) -> bool:
+        try:
+            return subprocess.run(["pkill", "-" + sig, "-u", me, "-f", CHROMIUM_PATTERN],
+                                  capture_output=True, timeout=10).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    if not signal_it("TERM"):
+        log.warning("Kiosk watchdog: no kiosk Chromium found to restart.")
+        return
+    for _ in range(10):
+        if stop_event.wait(1):
+            return
+        if not signal_it("0"):   # gone
+            return
+    log.warning("Kiosk watchdog: Chromium didn't quit; killing it.")
+    signal_it("KILL")
+
+
+def kiosk_watchdog():
+    """Restarts the kiosk's Chromium when its page stops asking for /current."""
+    while not stop_event.wait(10):
+        seen = kiosk_seen["t"]
+        if not seen or time.monotonic() - seen < KIOSK_WATCHDOG_SECS:
+            continue
+        log.warning("Kiosk watchdog: the screen hasn't asked for an update in %d s; restarting Chromium.",
+                    int(time.monotonic() - seen))
+        kiosk_seen["t"] = 0.0   # wait for the new page before watching again
+        restart_kiosk()
+
+
 def start_background_threads():
     t1 = threading.Thread(target=songrec_worker, name="songrec-worker", daemon=True)
     t1.start()
     threading.Thread(target=mic_worker, name="mic-worker", daemon=True).start()
     threading.Thread(target=art_worker, name="art-worker", daemon=True).start()
+    if KIOSK_WATCHDOG_SECS > 0:
+        threading.Thread(target=kiosk_watchdog, name="kiosk-watchdog", daemon=True).start()
     return [t1]
 
 # --------------------------------------------------------------------------------------
