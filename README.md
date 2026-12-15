@@ -152,6 +152,7 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 | `MATCH_LAG` | `14` | Seconds added to Shazam's match position for the progress bar: the clip songrec records (about 12 s) plus the round trip. Raise it if the bar runs behind the song, lower it if ahead |
 | `IDLE_TIMEOUT` | `90` | Seconds without hearing a new song before the Recently Heard / "Listening…" view; `0` disables |
 | `QUIET_AFTER` | `300` | Seconds of "Listening…" before the label dims and stops pulsing; `0` disables |
+| `KIOSK_WATCHDOG_SECS` | `90` | If the Pi's screen hasn't asked the app for an update in this many seconds (Chromium froze, or its page crashed), Chromium is restarted; `0` turns this off |
 | `DATA_DIR` | `~/.local/state/songrecpi` | Where settings, history, blocked songs, saved covers and the login are kept |
 
 ## Troubleshooting
