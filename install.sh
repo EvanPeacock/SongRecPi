@@ -485,24 +485,25 @@ fi
 # ── 7. Storage management ─────────────────────────────────────────────────────
 step 7/10 "Storage management"
 # Less writing to the SD card (it wears, and a power cut can catch a write half done). The
-# kiosk keeps Chromium's profile and its log in memory (kiosk.sh). Here: the system log in
-# memory only, at most 20 MB (it starts fresh at each boot: `journalctl -b` still shows this
-# boot's), and /tmp in memory where the OS doesn't do that already. History, covers and
-# settings stay on the card. KEEP_LOGS=1 in /etc/default/songrecpi keeps the log on the card
-# (50 MB at most), to read after a crash or a power cut.
-KEEP_LOGS=${KEEP_LOGS:-$(. /etc/default/songrecpi 2>/dev/null; echo "${KEEP_LOGS:-0}")}
-if [ "$KEEP_LOGS" = 1 ]; then
-    JOURNAL_CONF="[Journal]
-SystemMaxUse=50M
-SystemMaxFileSize=10M
-RuntimeMaxUse=20M"
-    JOURNAL_MSG="capped the journal at 50 MB (kept on the card)"
-else
+# kiosk keeps Chromium's profile and its log in memory (kiosk.sh), and /tmp goes in memory
+# where the OS doesn't do that already. History, covers and settings stay on the card.
+# The system log stays on the card (50 MB at most), so it can be read after a crash or a
+# power cut; it writes little and in batches. LOGS_IN_MEMORY=1 in /etc/default/songrecpi
+# keeps it in memory instead (20 MB at most, fresh at each boot).
+LOGS_IN_MEMORY=${LOGS_IN_MEMORY:-$(. /etc/default/songrecpi 2>/dev/null; echo "${LOGS_IN_MEMORY:-0}")}
+if [ "$LOGS_IN_MEMORY" = 1 ]; then
     JOURNAL_CONF="[Journal]
 Storage=volatile
 RuntimeMaxUse=20M
 RuntimeMaxFileSize=5M"
     JOURNAL_MSG="the system log is kept in memory now (20 MB at most), off the SD card"
+else
+    JOURNAL_CONF="[Journal]
+Storage=persistent
+SystemMaxUse=50M
+SystemMaxFileSize=10M
+RuntimeMaxUse=20M"
+    JOURNAL_MSG="the system log is kept on the card across reboots (50 MB at most)"
 fi
 if echo "$JOURNAL_CONF" | put_file /etc/systemd/journald.conf.d/size.conf 644 root; then
     echo "  $JOURNAL_MSG"; as_root systemctl restart systemd-journald

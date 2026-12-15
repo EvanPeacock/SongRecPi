@@ -159,11 +159,12 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 
 ### Sparing the SD card
 
-SD cards wear out with writing, and a power cut in the middle of a write can damage one. So the
-system log (`journalctl`), `/tmp`, Chromium's profile and cache and the kiosk's log are kept in
-memory, and start fresh at each boot. Your history, saved covers and settings stay on the card.
-To keep the system log on the card instead (to read it after a crash or a power cut), put
-`KEEP_LOGS=1` in `/etc/default/songrecpi` and run `bash update.sh`. `KIOSK_PROFILE_ON_DISK=1`
+SD cards wear out with writing, and a power cut in the middle of a write can damage one. So
+Chromium's profile and cache, the kiosk's log and `/tmp` are kept in memory, and start fresh at
+each boot. Your history, saved covers and settings stay on the card. The system log
+(`journalctl`) stays on the card too, at most 50 MB, so you can read it after a crash or a power
+cut (`journalctl -b -1` shows the boot before this one). To keep it in memory instead, put
+`LOGS_IN_MEMORY=1` in `/etc/default/songrecpi` and run `bash update.sh`. `KIOSK_PROFILE_ON_DISK=1`
 there keeps Chromium's profile on the card.
 
 ## Troubleshooting
