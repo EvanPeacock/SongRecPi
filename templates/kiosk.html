@@ -1107,9 +1107,10 @@ function shownItems() {
 // edge for the first and last), changing to the next one's across the gap between them. The
 // change is eased over extra stops, so it looks soft rather than banded. Placed from where the
 // rows or cards really are, measured once per page.
-// px the change reaches into each song's row or card, past the gap: little for rows, whose text
-// fills nearly the row's height; more for columns, where there's room beside the covers.
-const BLEND_INTO = {rows: 8, columns: 24};
+// px the change reaches into each song's row or card, past the gap. Wide, so the change is
+// gradual; the easing keeps the edges of each row or card (where its text ends) close to its own
+// color, so the text stays readable.
+const BLEND_INTO = {rows: 30, columns: 70};
 function blendBackground(cs, els) {
     const across = recent.layout === 'columns';
     const box = document.getElementById('flowBg').getBoundingClientRect();
@@ -1127,10 +1128,13 @@ function blendBackground(cs, els) {
     const stops = [cs[0].base + ' 0%'];
     for (let i = 0; i + 1 < cs.length; i++) {
         const into = BLEND_INTO[recent.layout] || 8;
-        let from = spans[i][1] - into, to = spans[i + 1][0] + into;
-        if (to <= from) to = from + 1;
-        for (let k = 0; k <= 6; k++) {
-            const t = k / 6;
+        const mid = (spans[i][1] + spans[i + 1][0]) / 2;   // the middle of the gap
+        // Even on both sides, and never past either song's middle.
+        const half = Math.max(1, Math.min((spans[i + 1][0] - spans[i][1]) / 2 + into,
+                                          (spans[i][1] - spans[i][0]) / 2, (spans[i + 1][1] - spans[i + 1][0]) / 2));
+        const from = mid - half, to = mid + half;
+        for (let k = 0; k <= 10; k++) {
+            const t = k / 10;
             stops.push(mixHex(cs[i].base, cs[i + 1].base, ease(t)) + ' ' + pct(from + (to - from) * t));
         }
     }
