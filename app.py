@@ -94,6 +94,10 @@ IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "coverflow": 1, "off": 1}
 COVERFLOW_LATEST = 12   # Cover Flow on "latest": enough covers for a good loop
 COVERFLOW_MAX = 40      # ...and at most this many on longer ranges (the Pi animates them all)
 IDLE_LABELS = ("center", "bottom")   # "Listening..." when Recently Heard is off
+# Night: between two times (the Pi's clock) the screen dims or goes dark; a tap brings it back
+# for a minute.
+NIGHT_MODES = {"off": "Off", "dim": "Dim the screen", "blank": "Screen off"}
+NIGHT_TIMES = tuple("%02d:%02d" % (m // 60, m % 60) for m in range(0, 24 * 60, 15))
 IDLE_RANGES = {"latest": 0, "hour": 3600, "day": 86400, "week": 7 * 86400,
                "month": 30 * 86400, "all": -1}
 LATEST_COUNT = 3
@@ -193,7 +197,8 @@ display = {"layout": "rows", "range": "latest", "label": "center",   # idle scre
            "flow_reflections": True,   # Cover Flow: the covers' reflections
            "single_big": False,        # One at a time: the cover as tall as the screen
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
-           "titles": "inline", "song_layout": "standard"}
+           "titles": "inline", "song_layout": "standard",
+           "night": "off", "night_start": "23:00", "night_end": "07:00"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam"}   # settings page look, streaming links
 blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
 pending_token = 0                   # confirm mode: bumped by every match
@@ -239,6 +244,11 @@ def load_persisted_state():
         display["titles"] = state["titles"]
     if state.get("font") in FONTS:
         display["font"] = state["font"]
+    if state.get("night") in NIGHT_MODES:
+        display["night"] = state["night"]
+    for k in ("night_start", "night_end"):
+        if state.get(k) in NIGHT_TIMES:
+            display[k] = state[k]
     for flag in ("progress", "dark_only", "panel", "flow_colors", "flow_reflections", "single_big",
                  "bold_text"):
         if isinstance(state.get(flag), bool):
@@ -1089,7 +1099,8 @@ def unblock_song(index: int) -> bool:
 
 DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
                    "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES,
-                   "song_layout": SONG_LAYOUTS}
+                   "song_layout": SONG_LAYOUTS, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
+                   "night_end": NIGHT_TIMES}
 
 
 def set_display(**changes) -> bool:
@@ -1173,6 +1184,19 @@ def kiosk_view(now: float) -> str:
     if QUIET_AFTER > 0 and now - quiet_start > QUIET_AFTER:
         return "quiet"
     return "listening"
+
+
+def night_now(now: float) -> str:
+    """The night setting ("dim" or "blank") if it's night now by the Pi's clock, else ""."""
+    if display["night"] == "off":
+        return ""
+    t = time.localtime(now)
+    minute = t.tm_hour * 60 + t.tm_min
+    start, end = (int(x[:2]) * 60 + int(x[3:]) for x in (display["night_start"], display["night_end"]))
+    if start == end:
+        return ""
+    inside = start <= minute < end if start < end else (minute >= start or minute < end)
+    return display["night"] if inside else ""
 
 
 def song_ends_at() -> float:
@@ -1441,6 +1465,7 @@ def current():
     data["font"] = FONTS[display["font"]][1]
     data["titles"] = display["titles"]
     data["song_layout"] = display["song_layout"]
+    data["night"] = night_now(now)
     with track_lock:
         matched_at, dur = current_track["matched_at"], current_track["duration"]
         pos = current_track["offset"] + (now - matched_at)
@@ -1487,7 +1512,10 @@ def settings_display():
                      flow_colors=f.get("flow_colors") == "on",
                      flow_reflections=f.get("flow_reflections") == "on",
                      single_big=f.get("single_big") == "on",
-                     bold_text=f.get("bold_text") == "on")
+                     bold_text=f.get("bold_text") == "on",
+                     night=f.get("night", display["night"]),
+                     night_start=f.get("night_start", display["night_start"]),
+                     night_end=f.get("night_end", display["night_end"]))
     return saved("Display settings saved." if ok else "Unknown display setting.", ok, "display")
 
 
@@ -1624,6 +1652,7 @@ def index():
         track=track, view=kiosk_view(now), muted=muted, mic=mic["present"], hist=history_days(HISTORY_PAGE, now),
         stats=history_stats(request.args.get("stats", "month"), now), blocked=blocked_list,
         saved=wifi.saved_networks(), visible=wifi.visible_networks(), display=display,
+        night_modes=NIGHT_MODES, night_times=NIGHT_TIMES, pi_clock=time.strftime("%H:%M", time.localtime(now)),
         urls=settings_urls(), auth_user=auth.get("username", ""),
     )
 

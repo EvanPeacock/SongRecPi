@@ -346,6 +346,18 @@ body.view-loading, body.view-listening, body.view-quiet, body.view-checking, bod
     transition:opacity 0.15s ease;
 }
 #holdRing.on { opacity:1; }
+/* Night (Display tab): a black veil over everything, see-through when dimmed. A tap lifts it
+   for a minute. Not over the settings screen or Wi-Fi setup. */
+#nightShade {
+    position:fixed; inset:0;
+    background:#000;
+    opacity:0;
+    pointer-events:none;
+    transition:opacity 2s ease;
+    z-index:20;
+}
+body.night-dim #nightShade { opacity:0.7; }
+body.night-blank #nightShade { opacity:1; }
 /* Settings screen: settings QR on the left, Check for Updates on the right */
 body.qr-open #settingsQr {
     position:fixed;
@@ -483,6 +495,7 @@ html, body, body * {
   </div>
   <div id="idle"><span>Listening&hellip;</span></div>
   <div id="holdRing"></div>
+  <div id="nightShade"></div>
   <div id="settingsQr">
       <div class="col">
           <img id="settingsQrImg" alt="">
@@ -526,6 +539,8 @@ let lastId = "";
 let lastArtURL = "";
 let colorToken = 0;
 let view = 'loading';    // blank until the first /current answer
+let night = '', nightWakeUntil = 0;   // "dim" / "blank" overnight (from /current); a tap wakes it
+const NIGHT_WAKE_MS = 60000;
 let qrOpen = false;
 let lastTap = 0;
 let expectMuted = null;
@@ -566,7 +581,7 @@ function applyView() {
         (joeOn ? ' joe' : '') + (panelOff ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
         (flowColors.on ? ' flow-colors' : '') + (reflOn ? '' : ' no-refl') + (singleBig ? ' single-big' : '') +
-        (boldText ? ' bold-text' : '') +
+        (boldText ? ' bold-text' : '') + (nightShown() ? ' night-' + night : '') +
         ' song-' + songLayout;
     const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : noMic ? 'nomic' :
                  off ? 'offline' : 'listening';
@@ -652,6 +667,7 @@ function render(data) {
         if (recent.items && recent.items.length) drawRecent(false);
     }
     reflOn = data.flow_reflections !== false;
+    if ((data.night || '') !== night) { night = data.night || ''; nightWakeUntil = 0; }
     singleBig = !!data.single_big;
     if (!!data.bold_text !== boldText) {
         boldText = !!data.bold_text;
@@ -884,6 +900,7 @@ function pageCount() {
 
 function nextRecentPage() {
     if (!['listening', 'quiet', 'muted'].includes(view) || qrOpen) return;   // not on screen
+    if (night === 'blank' && nightShown()) return;                          // dark overnight
     recentPage = (recentPage + 1) % pageCount();
     if (recent.layout === 'coverflow') return advanceFlow();
     drawRecent(true);
@@ -1263,6 +1280,11 @@ const HOLD_SHOW_MS = 250;      // the ring appears once it's clearly a hold, not
 let holdTimer = 0, holdStart = 0, holdFrame = 0, holdX = 0, holdY = 0, suppressClick = false;
 const ring = document.getElementById('holdRing');
 
+function nightShown() {   // the veil is on: night, not woken by a tap, nothing that must show
+    return !!night && Date.now() > nightWakeUntil && !qrOpen &&
+        !['setup', 'checking', 'loading'].includes(view);
+}
+
 function holdable() {
     return !qrOpen && !['setup', 'checking', 'loading'].includes(view);
 }
@@ -1275,6 +1297,15 @@ function endHold() {
 }
 
 document.addEventListener('pointerdown', (e) => {
+    if (night && !qrOpen) {
+        const asleep = nightShown();
+        nightWakeUntil = Date.now() + NIGHT_WAKE_MS;   // every touch keeps it awake a minute more
+        if (asleep) {          // the first tap only wakes the screen
+            suppressClick = true;
+            applyView();
+            return;
+        }
+    }
     if (!holdable()) return;
     holdStart = Date.now();
     holdX = e.clientX; holdY = e.clientY;

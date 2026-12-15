@@ -40,7 +40,8 @@ class Base(unittest.TestCase):
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
         app.display.update(layout="rows", range="latest", label="center", confirm=False, font="classic", titles="inline", song_layout="standard",
                            progress=True, colors="art", dark_only=False, panel=True, flow_colors=False,
-                           flow_reflections=True, single_big=False, bold_text=False)
+                           flow_reflections=True, single_big=False, bold_text=False,
+                           night="off", night_start="23:00", night_end="07:00")
         app.muted = False
 
 
@@ -413,6 +414,35 @@ class HelperTests(unittest.TestCase):
             wifi._online["t"] = 0
             with mock.patch.object(wifi, "nmcli", return_value=mock.Mock(returncode=0, stdout=out)):
                 self.assertEqual(wifi.online(), want, out)
+
+
+class NightTests(Base):
+    def at(self, hhmm):
+        t = time.localtime()
+        return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, int(hhmm[:2]), int(hhmm[3:]), 0, 0, 0, -1))
+
+    def test_schedule(self):
+        self.assertEqual(app.night_now(self.at("23:30")), "")   # off by default
+        self.assertTrue(app.set_display(night="blank", night_start="23:00", night_end="07:00"))
+        self.assertEqual(app.night_now(self.at("23:30")), "blank")
+        self.assertEqual(app.night_now(self.at("03:00")), "blank")
+        self.assertEqual(app.night_now(self.at("07:00")), "")
+        self.assertEqual(app.night_now(self.at("12:00")), "")
+        self.assertTrue(app.set_display(night="dim", night_start="13:00", night_end="14:00"))
+        self.assertEqual(app.night_now(self.at("13:15")), "dim")
+        self.assertEqual(app.night_now(self.at("14:15")), "")
+        self.assertFalse(app.set_display(night_start="25:00"))
+        self.assertFalse(app.set_display(night="sleep"))
+
+    def test_settings_and_current(self):
+        c = app.app.test_client()
+        r = c.post("/settings/display", headers={"X-Requested-With": "fetch"},
+                   data={"night": "dim", "night_start": "00:00", "night_end": "23:45"})
+        self.assertTrue(r.get_json()["ok"])
+        self.assertEqual(app.display["night"], "dim")
+        with mock.patch.object(app.time, "time", return_value=self.at("12:00")):
+            self.assertEqual(c.get("/current").get_json()["night"], "dim")
+        self.assertIn('name="night"', c.get("/").get_data(as_text=True))
 
 
 class RouteTests(Base):

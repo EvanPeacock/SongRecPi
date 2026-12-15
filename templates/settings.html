@@ -108,6 +108,9 @@
         .choice:has(input:checked) svg.mini { border-color: #555; }
         .sub-choice[hidden] { display: none; }
         .fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+        .night-times { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+        .night-times[hidden] { display: none; }
+        .night-times p { grid-column: 1 / -1; margin-top: 0; }
         .font-choice { margin: 4px 0; padding: 10px; }
         .font-choice b { font-size: 18px; }
         /* Site */
@@ -348,6 +351,28 @@
                     was heard in between. Filters out one-off wrong matches (sound-alikes, songs that sample a
                     hit), but every song change appears a little later.</span>
             </label>
+            <h3>Night</h3>
+            <label class="field">Overnight
+                <select name="night" id="nightMode">
+                    {% for value, name in night_modes.items() %}
+                    <option value="{{ value }}" {% if display.night == value %}selected{% endif %}>{{ name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <div class="night-times" id="nightTimes" {% if display.night == 'off' %}hidden{% endif %}>
+                <label class="field">From
+                    <select name="night_start">
+                        {% for t in night_times %}<option {% if display.night_start == t %}selected{% endif %}>{{ t }}</option>{% endfor %}
+                    </select>
+                </label>
+                <label class="field">Until
+                    <select name="night_end">
+                        {% for t in night_times %}<option {% if display.night_end == t %}selected{% endif %}>{{ t }}</option>{% endfor %}
+                    </select>
+                </label>
+                <p>By the Pi's clock (it says {{ pi_clock }} now). A tap on the screen brings it back for a
+                   minute; the settings screen and Wi-Fi setup always show.</p>
+            </div>
             <p>Tip: hold the Pi's screen for a second to show this page's QR code, Check for Updates,
                Wi-Fi Setup and Reboot.</p>
             <button type="submit" class="secondary" id="displaySave">Save</button>
@@ -672,7 +697,11 @@
                 if (on) box.insertBefore(document.getElementById('flowColorsOpt'), box.firstChild);
             });
         }
-        displayForm.addEventListener('change', function () { syncLayoutOpts(); submitForm(displayForm); });
+        displayForm.addEventListener('change', function () {
+            syncLayoutOpts();
+            document.getElementById('nightTimes').hidden = document.getElementById('nightMode').value === 'off';
+            submitForm(displayForm);
+        });
         syncLayoutOpts();
         document.getElementById('displaySave').style.display = 'none';
     </script>
