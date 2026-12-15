@@ -19,7 +19,7 @@ The kiosk page is laid out for a 320-pixel-high screen; on a taller one `kiosk.s
 - Album art is fetched from Shazam's CDN. The song screen's colors come from Shazam by default: Apple Music's own palette for the cover, with matching text colors (optionally dark backgrounds only: a light background swaps with the text color). Or (Display tab) they're mixed from the album art, with or without a dark see-through box behind the song
 - A thin progress bar shows where in the song you are: Shazam says where it matched, and Apple's public lookup gives the song's length. When a song's known end passes (plus 45 seconds) without a new one, the screen goes to Recently Heard right away instead of after 10 minutes
 - After 10 minutes without hearing a new song the screen goes black and shows **Recently Heard** songs (album art, title, artist and album) with a pulsing "Listening…" at the bottom; 5 minutes later the label stops pulsing. Pick the layout on the settings page's **Display** tab: three rows (default), one song at a time (as big as the now-playing screen), two columns, **Cover Flow** (covers glide past in 3D, looping, a new one every 8 seconds, and the one in front shows its title and artist), or off (just "Listening…", big in the center or small at the bottom), and which songs to show: the latest few, or everything from the past hour, day, week, month or all time, cycling every 10 seconds
-- **Night** (Display tab): between two times, by the Pi's clock, the screen dims or goes dark. A tap brings it back for a minute; the settings screen and Wi-Fi setup always show.
+- **Night** (Display tab): between two times, by the Pi's clock, the screen dims or goes dark (Screen off also switches the backlight off, on screens that have a switchable one, like the 4.3" DSI). A tap brings it back for a minute; the settings screen and Wi-Fi setup always show.
 
 ## Mute and settings
 
@@ -154,6 +154,7 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 | `IDLE_TIMEOUT` | `90` | Seconds without hearing a new song before the Recently Heard / "Listening…" view; `0` disables |
 | `QUIET_AFTER` | `300` | Seconds of "Listening…" before the label dims and stops pulsing; `0` disables |
 | `KIOSK_WATCHDOG_SECS` | `90` | If the Pi's screen hasn't asked the app for an update in this many seconds (Chromium froze, or its page crashed), Chromium is restarted; `0` turns this off |
+| `NIGHT_BACKLIGHT` | `1` | Night > Screen off also switches the backlight off; `0` keeps it on, and the screen just shows black |
 | `DATA_DIR` | `~/.local/state/songrecpi` | Where settings, history, blocked songs, saved covers and the login are kept |
 
 ## Troubleshooting

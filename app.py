@@ -46,6 +46,7 @@ Environment Variables:
 
 import io
 import os
+import glob
 import hashlib
 import sys
 import json
@@ -80,6 +81,8 @@ QUIET_AFTER = int(os.environ.get("QUIET_AFTER", "300"))
 # The kiosk asks for /current every second. If it stops for this long (Chromium froze, or its
 # page crashed to "Aw, Snap!"), Chromium is restarted (kiosk.sh starts it again). 0: never.
 KIOSK_WATCHDOG_SECS = int(os.environ.get("KIOSK_WATCHDOG_SECS", "90"))
+# Night > Screen off also switches the screen's backlight off (0: the panel just shows black).
+NIGHT_BACKLIGHT = os.environ.get("NIGHT_BACKLIGHT", "1") != "0"
 DATA_DIR = os.environ.get("DATA_DIR", os.path.expanduser("~/.local/state/songrecpi"))
 PORTAL_URL = "http://10.42.0.1/"
 HISTORY_MAX = 5000      # a few years of listening; the stats are made from it
@@ -1492,6 +1495,9 @@ def current():
     data["titles"] = display["titles"]
     data["song_layout"] = display["song_layout"]
     data["night"] = night_now(now)
+    if request.args.get("kiosk") and from_this_pi():
+        # The screen says it has been fully black a few seconds (Screen off, not woken by a tap).
+        set_backlight(not (request.args.get("dark") == "1" and data["night"] == "blank"))
     with track_lock:
         matched_at, dur = current_track["matched_at"], current_track["duration"]
         pos = current_track["offset"] + (now - matched_at)
@@ -1983,6 +1989,15 @@ def from_this_pi() -> bool:
     return request.remote_addr in ("127.0.0.1", "::1")
 
 
+@app.route("/api/backlight", methods=["POST"])
+def api_backlight():
+    """A tap woke the screen at night: the backlight on now, without waiting for the next poll."""
+    if not from_this_pi():
+        abort(403)
+    set_backlight(True)
+    return ("", 204)
+
+
 @app.route("/api/update")
 def api_update():
     """Update progress, and with ?check=1 whether GitHub has a newer version (screen only)."""
@@ -2089,6 +2104,7 @@ def connect():
 # --------------------------------------------------------------------------------------
 def shutdown_signal(signum, frame):
     log.info("Signal %s received, initiating shutdown...", signum)
+    set_backlight(True)   # never leave the screen dark without the app to wake it
     stop_event.set()
     wake_event.set()
     terminate_songrec()
@@ -2141,6 +2157,61 @@ def kiosk_watchdog():
         restart_kiosk()
 
 
+# --------------------------------------------------------------------------------------
+# Backlight (Night > Screen off)
+# --------------------------------------------------------------------------------------
+# bl_power: 0 on, 4 off. install.sh's udev rule lets the app's user write it; a screen
+# without a backlight device (or without the rule) just shows black instead.
+BACKLIGHT_GLOB = "/sys/class/backlight/*/bl_power"
+backlight = {"off": False, "broken": False}
+backlight_lock = threading.Lock()
+
+
+def set_backlight(on: bool) -> None:
+    """Switch the screen's backlight; does nothing when it's already that way or can't be switched."""
+    with backlight_lock:
+        if on != backlight["off"] or (not on and (backlight["broken"] or not NIGHT_BACKLIGHT)):
+            return
+        wrote = False
+        for path in glob.glob(BACKLIGHT_GLOB):
+            try:
+                with open(path, "w") as f:
+                    f.write("0" if on else "4")
+                wrote = True
+            except OSError as e:
+                log.warning("Backlight: can't switch %s (%s); Screen off will show black instead.", path, e)
+                backlight["broken"] = True
+        if not on and not wrote:
+            backlight["broken"] = True   # nothing to switch: stop trying until the app restarts
+        backlight["off"] = not on and wrote
+    if wrote:
+        log.info("Backlight %s.", "on" if on else "off")
+
+
+def backlight_on_at_start() -> None:
+    """An earlier run may have left the backlight off (a crash at night): switch it back on."""
+    for path in glob.glob(BACKLIGHT_GLOB):
+        try:
+            with open(path) as f:
+                if f.read().strip() == "0":
+                    continue
+            with open(path, "w") as f:
+                f.write("0")
+        except OSError:
+            pass
+
+
+def backlight_check(now_mono: float, now: float) -> None:
+    """The backlight goes back on when the screen stops checking in or the night is over."""
+    if backlight["off"] and (now_mono - kiosk_seen["t"] > 15 or night_now(now) != "blank"):
+        set_backlight(True)
+
+
+def backlight_guard():
+    while not stop_event.wait(5):
+        backlight_check(time.monotonic(), time.time())
+
+
 def start_background_threads():
     t1 = threading.Thread(target=songrec_worker, name="songrec-worker", daemon=True)
     t1.start()
@@ -2148,6 +2219,8 @@ def start_background_threads():
     threading.Thread(target=art_worker, name="art-worker", daemon=True).start()
     if KIOSK_WATCHDOG_SECS > 0:
         threading.Thread(target=kiosk_watchdog, name="kiosk-watchdog", daemon=True).start()
+    backlight_on_at_start()
+    threading.Thread(target=backlight_guard, name="backlight-guard", daemon=True).start()
     return [t1]
 
 # --------------------------------------------------------------------------------------
