@@ -101,6 +101,10 @@ while true; do
     if [ -f "$PREFS" ]; then
         sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' "$PREFS"
     fi
+    # Extra Chromium flags, one per line, for trying things out (e.g. --remote-debugging-port=9222):
+    # ~/.config/songrecpi/chromium-flags. Read at each (re)start.
+    EXTRA_FLAGS=()
+    [ -f "$HOME/.config/songrecpi/chromium-flags" ] && mapfile -t EXTRA_FLAGS < <(grep -v '^[[:space:]]*\(#\|$\)' "$HOME/.config/songrecpi/chromium-flags")
     "$CHROMIUM" \
         --kiosk --app="$START" \
         "${SIZE_ARGS[@]}" \
@@ -110,7 +114,8 @@ while true; do
         --disable-session-crashed-bubble \
         --disable-features=Translate \
         --overscroll-history-navigation=0 --disable-pinch \
-        --check-for-update-interval=31536000
+        --check-for-update-interval=31536000 \
+        "${EXTRA_FLAGS[@]}"
     echo "Chromium exited ($?) at $(date); restarting in 3s"
     sleep 3
 done
