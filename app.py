@@ -213,13 +213,24 @@ def _load_json(name: str, default):
         return default
 
 
+_save_lock = threading.Lock()   # two threads saving one file would share its .tmp file
+# Bumped whenever what Recently Heard shows is saved (a play, a block, a cover or version
+# picked in History), so the kiosk knows to fetch it again.
+REV_FILES = ("history.json", "covers.json", "versions.json")
+data_rev = 0
+
+
 def _save_json(name: str, data):
+    global data_rev
+    if name in REV_FILES:
+        data_rev += 1
     try:
         path = os.path.join(DATA_DIR, name)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        os.replace(path + ".tmp", path)
+        with _save_lock:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            os.replace(path + ".tmp", path)
     except OSError:
         log.exception("Could not save %s", name)
 
@@ -707,34 +718,47 @@ def art_worker():
     art_wake.wait(ART_START_DELAY)
     while not stop_event.is_set():
         art_wake.clear()
-        urls = wanted_art()
-        for u in urls:
-            if stop_event.is_set():
-                return
-            if art_name(u) in art_cached or time.time() - art_failed.get(u, 0) < ART_RETRY_SECS:
-                continue
-            if not cache_art(u) and wifi.online() is False:
-                break   # no internet: try again later
-            stop_event.wait(0.2)
-        with track_lock:
-            have_history = bool(history)
-        if have_history:   # never empty the cache because History didn't load
-            keep = {art_name(u) for u in urls}
-            for name in [n for n in art_cached if not n.startswith("c") and n not in keep]:
-                try:
-                    os.remove(os.path.join(ART_DIR, name))
-                except OSError:
-                    pass
-                art_cached.discard(name)
-            with track_lock:
-                keep |= {o["file"] for o in overrides}
-                gone = [k for k in art_colors if k not in keep]
-                for k in gone:
-                    del art_colors[k]
-                snap = dict(art_colors) if gone else None
-            if snap is not None:
-                _save_json("art_colors.json", snap)
+        try:
+            save_wanted_art()
+        except Exception:   # keep the worker alive: covers are tried again next time round
+            log.exception("Saving covers failed")
         art_wake.wait(ART_RETRY_SECS)
+
+
+def save_wanted_art():
+    urls = wanted_art()
+    for u in urls:
+        if stop_event.is_set():
+            return
+        if art_name(u) in art_cached or time.time() - art_failed.get(u, 0) < ART_RETRY_SECS:
+            continue
+        if not cache_art(u) and wifi.online() is False:
+            break   # no internet: try again later
+        stop_event.wait(0.2)
+    now = time.time()
+    for u in [u for u, t in list(art_failed.items()) if now - t >= ART_RETRY_SECS]:
+        art_failed.pop(u, None)   # tried again above (or gone from History)
+    with track_lock:
+        have_history = bool(history)
+    if not have_history:   # never empty the cache because History didn't load
+        return
+    keep = {art_name(u) for u in urls}
+    # Shazam's covers only: their names are 24 characters (an own cover's is "c" + 24, and a
+    # Shazam name can start with "c" too). A copy: a cover set in History may be added meanwhile.
+    for name in [n for n in list(art_cached) if len(n) == 24 and n not in keep]:
+        try:
+            os.remove(os.path.join(ART_DIR, name))
+        except OSError:
+            pass
+        art_cached.discard(name)
+    with track_lock:
+        keep |= {o["file"] for o in overrides}
+        gone = [k for k in art_colors if k not in keep]
+        for k in gone:
+            del art_colors[k]
+        snap = dict(art_colors) if gone else None
+    if snap is not None:
+        _save_json("art_colors.json", snap)
 
 
 def cached_art(url: Any) -> str:
@@ -1161,9 +1185,11 @@ def set_muted(value: bool):
 # --------------------------------------------------------------------------------------
 # Views, links and QR codes
 # --------------------------------------------------------------------------------------
-def kiosk_view(now: float) -> str:
-    """What the screen should show: setup | checking | muted | song | listening | quiet."""
-    setup = wifi.read_state()
+def kiosk_view(now: float, setup: Any = False) -> str:
+    """What the screen should show: setup | checking | muted | song | listening | quiet.
+    setup: wifi.read_state(), if the caller has read it already."""
+    if setup is False:
+        setup = wifi.read_state()
     if setup:
         return "setup" if setup.get("mode") == "setup" else "checking"
     if muted:
@@ -1450,9 +1476,9 @@ def current():
     if custom:
         data["joecolor"] = {}   # Apple's palette is for its cover: colors from this one instead
     data["now"] = int(now)
-    data["view"] = kiosk_view(now)
-    data["muted"] = muted
     data["setup"] = wifi.read_state()
+    data["view"] = kiosk_view(now, data["setup"])
+    data["muted"] = muted
     data["online"] = wifi.online()
     data["mic"] = mic["present"]
     data["colors"] = display["colors"]
@@ -1478,10 +1504,12 @@ def current():
     with track_lock:
         last = history[-1]["time"] if history else 0
         count = len(history)
-    # The kiosk refetches /api/recent when this changes (time ranges slide every minute).
+    # The kiosk refetches /api/recent when this changes: a new play, a setting, a cover or
+    # version picked in History, and every minute for a range that slides (Past hour...).
+    slides = IDLE_RANGES.get(display["range"], 0) > 0
     data["idle"] = {"layout": display["layout"], "range": display["range"], "label": display["label"],
-                    "rev": "%s|%s|%d|%d|%d" % (display["layout"], display["range"], count, last,
-                                               int(now // 60))}
+                    "rev": "%s|%s|%d|%d|%d|%d" % (display["layout"], display["range"], count, last,
+                                                  data_rev, int(now // 60) if slides else 0)}
     return jsonify(data)
 
 

@@ -578,6 +578,44 @@ class ArtTests(Base):
         self.assertNotIn(app.art_name("https://a/old"), app.art_cached)
         self.assertIn("c" + "0" * 24, app.art_cached)
 
+    def test_prune_shazam_cover_named_c(self):
+        app.history.append({"title": "A", "artist": "X", "album_art": "https://a/keep", "time": 1})
+        old = app.art_name("https://a/old3")
+        self.assertTrue(old.startswith("c"))   # a Shazam cover's name can start with "c" too
+        app.write_art(old, JPEG)
+        with mock.patch.object(app, "fetch_image", return_value=JPEG):
+            app.save_wanted_art()
+        self.assertNotIn(old, app.art_cached)
+
+    def test_worker_survives_an_error(self):
+        app.stop_event.clear()
+        with mock.patch.object(app, "save_wanted_art", side_effect=RuntimeError("boom")) as save, \
+                mock.patch.object(app.art_wake, "wait", side_effect=[None, None, None]), \
+                mock.patch.object(app.stop_event, "is_set", side_effect=[False, False, True]):
+            app.art_worker()
+        self.assertEqual(save.call_count, 2)
+
+
+class RecentRevTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.c = app.app.test_client()
+
+    def rev(self, now):
+        with mock.patch.object(app.time, "time", return_value=now):
+            return self.c.get("/current").get_json()["idle"]["rev"]
+
+    def test_minute_tick_only_for_sliding_ranges(self):
+        self.assertEqual(self.rev(1000), self.rev(1100))   # latest: nothing slides
+        app.display["range"] = "hour"
+        self.assertNotEqual(self.rev(1000), self.rev(1100))
+
+    def test_picks_in_history_change_it(self):
+        app.accept_track(app.parse_track(shazam_line("Song", "X")), now=1000)
+        before = self.rev(2000)
+        app.set_override({"title": "Song", "artist": "X"}, None)
+        self.assertNotEqual(before, self.rev(2000))
+
 
 class FlowColorsTests(Base):
     def test_setting_and_recent_colors(self):

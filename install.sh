@@ -27,7 +27,7 @@
 #                        screen, via scripts/self-update.sh): copy files, render units,
 #                        migrate an old install, restart the app and kiosk. Skips
 #                        the LCD overlay and boot-behaviour changes.
-#   --uninstall          Remove what this script set up (history and songrec stay).
+#   --uninstall          Remove what this script set up (history, saved covers and songrec stay).
 #
 # DRY_RUN=1 prints the privileged / state-changing commands instead of running them.
 
@@ -223,7 +223,7 @@ kill_kiosk() {
 # ── uninstall ─────────────────────────────────────────────────────────────────
 if [ "$ACTION" = uninstall ]; then
     echo "This removes SongRecPi's services, files in $APP_DIR, its system settings and the"
-    echo "boot splash. Kept: your history ($RUN_HOME/.local/state/songrecpi), songrec itself,"
+    echo "boot splash. Kept: your history and saved covers ($RUN_HOME/.local/state/songrecpi), songrec,"
     echo "the LCD driver line in $BOOT_CONFIG, apt packages, and this clone ($REPO_DIR)."
     if [ -t 0 ] && ! ask_yn "Uninstall SongRecPi?" n; then echo "Nothing changed."; exit 0; fi
     as_root systemctl disable --now --quiet songrec wifi-portal 2>/dev/null || true
