@@ -1055,6 +1055,22 @@ def kiosk():
     )
 
 
+kiosk_frames: Dict[str, Any] = {}   # the kiosk's last Cover Flow glide, as it measured it
+
+
+@app.route("/api/kiosk/frames", methods=["GET", "POST"])
+def api_kiosk_frames():
+    """The kiosk POSTs how smoothly its last glide drew (frames, fps, slowest frame); GET reads
+    it. For checking the screen's frame rate."""
+    if request.method == "POST":
+        d = request.get_json(silent=True) or {}
+        kiosk_frames.clear()
+        kiosk_frames.update({k: d[k] for k in ("frames", "secs", "fps", "worst_ms", "dropped", "screen")
+                             if k in d}, at=int(time.time()))
+        return ("", 204)
+    return jsonify(kiosk_frames)
+
+
 @app.route("/current")
 def current():
     now = time.time()

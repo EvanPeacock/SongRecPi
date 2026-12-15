@@ -964,6 +964,21 @@ function buildFlow(page) {
     setFlowInfo();
 }
 
+// How smoothly a glide drew, for /api/kiosk/frames: frames, rate, the slowest frame, and how
+// many frames took over 1.5 refreshes (each one is a visible hitch).
+function reportFrames(times) {
+    if (times.length < 3) return;
+    const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+    const refresh = gaps[Math.floor(gaps.length / 2)];          // the median: one refresh
+    const secs = (times[times.length - 1] - times[0]) / 1000;
+    const body = JSON.stringify({ frames: times.length, secs: +secs.toFixed(2),
+        fps: +((times.length - 1) / secs).toFixed(1), worst_ms: +gaps[gaps.length - 1].toFixed(1),
+        dropped: gaps.filter(g => g > refresh * 1.5).length,
+        screen: screen.width + 'x' + screen.height + '@' + devicePixelRatio });
+    fetch('/api/kiosk/frames', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
+        .catch(() => {});
+}
+
 function advanceFlow() {
     if (!flowCovers.length) return drawRecent(false);
     cancelAnimationFrame(flowAnim);
@@ -972,12 +987,14 @@ function advanceFlow() {
     // Slow on purpose: the SPI panel shows only so many frames a second, and a longer glide
     // moves each cover less between them.
     const ease = (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    const times = [];
     const step = (now) => {
+        times.push(now);
         const t = Math.min(1, (now - start) / FLOW_GLIDE_MS);
         flowPos = from + ease(t);
         placeFlow();
         if (t < 1) flowAnim = requestAnimationFrame(step);
-        else flowPos = flowFront;
+        else { flowPos = flowFront; reportFrames(times); }
     };
     flowAnim = requestAnimationFrame(step);
     const info = document.getElementById('cfInfo');
