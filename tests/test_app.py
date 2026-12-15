@@ -415,40 +415,6 @@ class HelperTests(unittest.TestCase):
                 self.assertEqual(wifi.online(), want, out)
 
 
-class WatchdogTests(Base):
-    def test_kiosk_poll_counts_only_from_the_pi(self):
-        c = app.app.test_client()
-        app.kiosk_seen["t"] = 0.0
-        c.get("/current?kiosk=1", environ_base={"REMOTE_ADDR": "192.168.1.9"})
-        self.assertEqual(app.kiosk_seen["t"], 0.0)
-        c.get("/current")   # the settings page's own poll
-        self.assertEqual(app.kiosk_seen["t"], 0.0)
-        c.get("/current?kiosk=1")
-        self.assertGreater(app.kiosk_seen["t"], 0)
-
-    def test_restarts_a_stalled_kiosk_once(self):
-        app.stop_event.clear()
-        app.kiosk_seen["t"] = 100.0
-        with mock.patch.object(app.time, "monotonic", return_value=100.0 + app.KIOSK_WATCHDOG_SECS + 1), \
-                mock.patch.object(app, "restart_kiosk") as restart, \
-                mock.patch.object(app.stop_event, "wait", side_effect=[False, False, True]):
-            app.kiosk_watchdog()
-        self.assertEqual(restart.call_count, 1)   # then it waits for the new page
-        self.assertEqual(app.kiosk_seen["t"], 0.0)
-
-    def test_restart_signals_then_kills(self):
-        calls = []
-        def run(cmd, **kw):
-            calls.append(cmd[1])
-            return mock.Mock(returncode=0)   # found, and still there
-        app.stop_event.clear()
-        with mock.patch.object(app.subprocess, "run", side_effect=run), \
-                mock.patch.object(app.stop_event, "wait", return_value=False):
-            app.restart_kiosk()
-        self.assertEqual(calls[0], "-TERM")
-        self.assertEqual(calls[-1], "-KILL")
-
-
 class RouteTests(Base):
     def setUp(self):
         super().setUp()
@@ -619,6 +585,40 @@ class FlowColorsTests(Base):
         r = c.post("/api/art-color", json={"key": key, "color": "#000000"},
                    environ_base={"REMOTE_ADDR": "192.168.1.9"})
         self.assertEqual(r.status_code, 403)
+
+
+class WatchdogTests(Base):
+    def test_kiosk_poll_counts_only_from_the_pi(self):
+        c = app.app.test_client()
+        app.kiosk_seen["t"] = 0.0
+        c.get("/current?kiosk=1", environ_base={"REMOTE_ADDR": "192.168.1.9"})
+        self.assertEqual(app.kiosk_seen["t"], 0.0)
+        c.get("/current")   # the settings page's own poll
+        self.assertEqual(app.kiosk_seen["t"], 0.0)
+        c.get("/current?kiosk=1")
+        self.assertGreater(app.kiosk_seen["t"], 0)
+
+    def test_restarts_a_stalled_kiosk_once(self):
+        app.stop_event.clear()
+        app.kiosk_seen["t"] = 100.0
+        with mock.patch.object(app.time, "monotonic", return_value=100.0 + app.KIOSK_WATCHDOG_SECS + 1), \
+                mock.patch.object(app, "restart_kiosk") as restart, \
+                mock.patch.object(app.stop_event, "wait", side_effect=[False, False, True]):
+            app.kiosk_watchdog()
+        self.assertEqual(restart.call_count, 1)   # then it waits for the new page
+        self.assertEqual(app.kiosk_seen["t"], 0.0)
+
+    def test_restart_signals_then_kills(self):
+        calls = []
+        def run(cmd, **kw):
+            calls.append(cmd[1])
+            return mock.Mock(returncode=0)   # found, and still there
+        app.stop_event.clear()
+        with mock.patch.object(app.subprocess, "run", side_effect=run), \
+                mock.patch.object(app.stop_event, "wait", return_value=False):
+            app.restart_kiosk()
+        self.assertEqual(calls[0], "-TERM")
+        self.assertEqual(calls[-1], "-KILL")
 
 
 if __name__ == "__main__":
