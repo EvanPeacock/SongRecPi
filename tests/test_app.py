@@ -427,6 +427,22 @@ class RouteTests(Base):
         for url in ("/", "/history", "/stats?range=all", "/current", "/api/recent"):
             self.assertEqual(self.c.get(url).status_code, 200, url)
 
+    def test_bundled_fonts(self):
+        css = self.c.get("/fonts/fonts.css")
+        self.assertEqual((css.status_code, css.mimetype), (200, "text/css"))
+        text = css.get_data(as_text=True)
+        for f in __import__("re").findall(r"/fonts/([a-z0-9-]+\.woff2)", text):
+            r = self.c.get("/fonts/" + f)
+            self.assertEqual((r.status_code, r.mimetype), (200, "font/woff2"), f)
+            self.assertTrue(r.data.startswith(b"wOF2"), f)
+        for name, stack in app.FONTS.values():
+            first = stack.split(",")[0].strip()
+            if "Variable" in first or first == "'Bebas Neue'":
+                self.assertIn("font-family: %s;" % first, text, name)
+        self.assertEqual(len(app.FONTS) % 2, 0)   # two to a row on the settings page
+        self.assertEqual(self.c.get("/fonts/..%2Fapp.py").status_code, 404)
+        self.assertEqual(self.c.get("/fonts/x.py").status_code, 404)
+
     def test_wrong_host(self):
         self.assertEqual(self.c.get("/", headers={"Host": "evil.com"}).status_code, 421)
 
