@@ -167,18 +167,20 @@
 
 {% macro mini(kind) -%}
 <svg class="mini" viewBox="0 0 100 60" aria-hidden="true">
-{%- if kind in ("rows", "single", "columns", "coverflow") -%}
+{%- if kind in ("rows", "single", "columns", "coverflow", "single_big") -%}
   <rect class="s" x="5" y="3.5" width="22" height="2.5" rx="1"/><rect class="s" x="79" y="3.5" width="16" height="2.5" rx="1"/>
 {%- endif -%}
 {%- if kind == "rows" -%}
   {%- for y in (12, 27, 42) %}<rect class="a" x="8" y="{{ y }}" width="12" height="12" rx="1.5"/><rect class="t" x="25" y="{{ y + 2 }}" width="40" height="3.5" rx="1"/><rect class="s" x="25" y="{{ y + 7.5 }}" width="26" height="2.5" rx="1"/>{% endfor %}
 {%- elif kind == "single" -%}
   <rect class="a" x="10" y="17" width="30" height="30" rx="2"/><rect class="t" x="46" y="25" width="40" height="5" rx="1"/><rect class="s" x="46" y="34" width="28" height="3" rx="1"/>
+{%- elif kind == "single_big" -%}
+  <rect class="a" x="6" y="10" width="45" height="45" rx="2"/><rect class="t" x="57" y="26" width="34" height="5" rx="1"/><rect class="s" x="57" y="35" width="24" height="3" rx="1"/>
 {%- elif kind == "columns" -%}
   {%- for x in (16, 60) %}<rect class="a" x="{{ x }}" y="11" width="24" height="24" rx="2"/><rect class="t" x="{{ x - 2 }}" y="40" width="28" height="3.5" rx="1"/><rect class="s" x="{{ x + 3 }}" y="46" width="18" height="2.5" rx="1"/>{% endfor %}
 {%- elif kind == "coverflow" -%}
-  <polygon class="a" points="12,17 24,13 24,41 12,37" opacity=".55"/><polygon class="a" points="20,15 32,11 32,43 20,39" opacity=".75"/>
-  <polygon class="a" points="88,17 76,13 76,41 88,37" opacity=".55"/><polygon class="a" points="80,15 68,11 68,43 80,39" opacity=".75"/>
+  <polygon class="a" points="12,11 24,15 24,37 12,41" opacity=".55"/><polygon class="a" points="21,11 33,15 33,37 21,41" opacity=".75"/>
+  <polygon class="a" points="88,11 76,15 76,37 88,41" opacity=".55"/><polygon class="a" points="79,11 67,15 67,37 79,41" opacity=".75"/>
   <rect class="a" x="38" y="9" width="24" height="24" rx="1.5"/><rect class="a" x="38" y="34" width="24" height="7" opacity=".25"/>
   <rect class="t" x="32" y="46" width="36" height="3.5" rx="1"/><rect class="s" x="38" y="52" width="24" height="2.5" rx="1"/>
 {%- elif kind == "off" or kind == "center" -%}
@@ -216,14 +218,34 @@
                 {{ mini(value) }}
                 <span><b>{{ name }}</b>{{ desc }}</span>
             </label>
+            {% if value != "off" %}
+            {# This layout's own options, shown only while it's picked. The colors option is one
+               setting for every layout: it moves under the picked one. #}
+            <div class="layout-subs" data-for="{{ value }}" {% if display.layout != value %}hidden{% endif %}>
+                {% if value == (display.layout if display.layout != "off" else "rows") %}
+                <label class="choice sub-choice" id="flowColorsOpt">
+                    <input type="checkbox" name="flow_colors" {% if display.flow_colors %}checked{% endif %}>
+                    {{ mini("flow_colors") }}
+                    <span><b>In the songs' colors</b>The background and text match the songs on screen, from the
+                        same source as the song screen (Song screen colors, below). With several songs on screen
+                        the background blends from one song's color to the next.</span>
+                </label>
+                {% endif %}
+                {% if value == "single" %}
+                <label class="choice sub-choice">
+                    <input type="checkbox" name="single_big" {% if display.single_big %}checked{% endif %}>
+                    {{ mini("single_big") }}
+                    <span><b>Big art</b>The cover as tall as the screen allows, on the left; the song beside it.</span>
+                </label>
+                {% elif value == "coverflow" %}
+                <label class="choice sub-choice">
+                    <input type="checkbox" name="flow_reflections" {% if display.flow_reflections %}checked{% endif %}>
+                    <span><b>Reflections</b>A faded mirror image under each cover.</span>
+                </label>
+                {% endif %}
+            </div>
+            {% endif %}
             {% endfor %}
-            <label class="choice sub-choice" id="flowColorsOpt">
-                <input type="checkbox" name="flow_colors" {% if display.flow_colors %}checked{% endif %}>
-                {{ mini("flow_colors") }}
-                <span><b>In the songs' colors</b>The background and text match the songs on screen (in Cover Flow,
-                    the one in front), from the same source as the song screen (Song screen colors, below). With
-                    several songs on screen the background blends from one song's color to the next.</span>
-            </label>
             <div id="labelOpts">
                 <h3>“Listening…” label</h3>
                 {% for value, name, desc in [
@@ -268,6 +290,11 @@
                 </label>
                 {% endfor %}
             </div>
+            <label class="choice">
+                <input type="checkbox" name="bold_text" {% if display.bold_text %}checked{% endif %}>
+                <span><b>Bold text</b><span style="font-weight: 700">Artists, albums, labels and subtitles in bold,
+                    easier to read from across the room.</span></span>
+            </label>
             <h3>Parentheses in titles</h3>
             <p>For a song like “Stylo (feat. Mos Def and Bobby Womack)”.</p>
             {% for value, name, preview in [
@@ -637,7 +664,12 @@
             var off = displayForm.querySelector('input[name=layout][value=off]').checked;
             document.getElementById('labelOpts').style.display = off ? '' : 'none';
             document.getElementById('rangeOpts').style.display = off ? 'none' : '';
-            document.getElementById('flowColorsOpt').hidden = off;
+            var picked = displayForm.querySelector('input[name=layout]:checked');
+            displayForm.querySelectorAll('.layout-subs').forEach(function (box) {
+                var on = !!picked && box.dataset.for === picked.value;
+                box.hidden = !on;
+                if (on) box.insertBefore(document.getElementById('flowColorsOpt'), box.firstChild);
+            });
         }
         displayForm.addEventListener('change', function () { syncLayoutOpts(); submitForm(displayForm); });
         syncLayoutOpts();

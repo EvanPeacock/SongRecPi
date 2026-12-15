@@ -102,6 +102,12 @@ body {
 .rows .paren-newline { display:inline; }
 .rows .paren-subtitle { display:inline; margin:0; line-height:1; vertical-align:middle; position:relative; top:-0.12em; }
 .rows .paren-newline::before, .rows .paren-subtitle::before { content:'\00B7'; margin:0 0.4em; }
+/* "Bold text" (Display tab): artists, albums, labels and subtitles in the font's bold, and a
+   little less faded, for thin fonts read from across the room. */
+body.bold-text .track-artist, body.bold-text .rh-a, body.bold-text .rh-al, body.bold-text .rh-label,
+body.bold-text #idle, body.bold-text .paren-subtitle { font-weight:700; }
+body.bold-text .rh-al { color:rgba(255,255,255,0.7); }
+body.bold-text .paren-subtitle { opacity:0.9; }
 .track-title.clamp2 { -webkit-line-clamp:2; }
 .track-title.clamp3 { -webkit-line-clamp:3; }
 .track-title.clamp4 { -webkit-line-clamp:4; }
@@ -246,23 +252,31 @@ body.has-recent.view-muted #recent { opacity:1; visibility:visible; }
 /* A: rows */
 .rows { align-self:stretch; display:flex; flex-direction:column; gap:10px; padding:0 14px; }
 .rows .r { display:flex; gap:14px; align-items:center; min-width:0; }
-.rows .rh-art { width:82px; height:82px; border-radius:8px; }
+.rows .rh-art { width:82px; height:82px; border-radius:8px; box-shadow:0 3px 10px rgba(0,0,0,0.5); }
 .rows .m { min-width:0; }
 .rows .rh-t  { font-size:1.4rem; font-weight:600; }
 .rows .rh-a  { font-size:1.05rem; margin-top:3px; }
 .rows .rh-al { font-size:0.9rem; margin-top:2px; }
 /* B: one song at a time, at the song screen's sizes */
 .single { display:flex; gap:18px; align-items:center; padding:0 18px; max-width:100%; box-sizing:border-box; }
-.single .rh-art { width:170px; height:170px; border-radius:12px; }
+.single .rh-art { width:170px; height:170px; border-radius:12px; box-shadow:0 4px 14px rgba(0,0,0,0.5); }
 .single .m { min-width:0; }
 .single .rh-t { font-size:2rem; font-weight:600; line-height:1.18; white-space:normal;
                 display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; word-break:break-word; }
 .single .rh-a  { font-size:1.05rem; margin-top:8px; }
 .single .rh-al { font-size:0.95rem; margin-top:4px; }
+/* One at a time, "Big art": as on the song screen, the cover as tall as the space under the top
+   row, near the left edge, the song in what's left on the right. */
+body.single-big .single { align-self:stretch; gap:16px; padding:0 14px; }
+body.single-big .single .rh-art { width:calc(100 * var(--vh) - 50px); height:calc(100 * var(--vh) - 50px);
+                                  border-radius:10px; }
+body.single-big .single .m { flex:1; }
+body.single-big .single .rh-t { font-size:1.6rem; }
+body.single-big .single .rh-a { font-size:1rem; }
 /* C: two columns */
 .columns { display:flex; gap:20px; padding:0 16px; max-width:100%; box-sizing:border-box; }
 .columns .c { width:210px; min-width:0; text-align:center; }
-.columns .rh-art { width:150px; height:150px; margin:0 auto 8px; border-radius:10px; }
+.columns .rh-art { width:150px; height:150px; margin:0 auto 8px; border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,0.5); }
 .columns .rh-t  { font-size:1.3rem; font-weight:600; }
 .columns .rh-a  { font-size:1.05rem; margin-top:3px; }
 .columns .rh-al { font-size:0.9rem; margin-top:2px; }
@@ -290,6 +304,7 @@ body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding-top
 .cf-info { text-align:center; padding:0 24px; max-width:100%; box-sizing:border-box;
            margin-top:6px; transition:opacity .4s ease-in-out; }
 .cf-info.out { opacity:0; }
+body.no-refl .cf-refl { display:none; }   /* Cover Flow without reflections (Display tab) */
 .cf-info .rh-t { font-size:1.35rem; font-weight:600; }
 .cf-info .rh-a { font-size:1rem; margin-top:3px; }
 /* Recently Heard in the songs' colors: two full-screen layers behind the songs take turns,
@@ -538,7 +553,8 @@ function applyView() {
         (noMic ? ' no-mic' : '') +
         (joeOn ? ' joe' : '') + (panelOff ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
-        (flowColors.on ? ' flow-colors' : '') +
+        (flowColors.on ? ' flow-colors' : '') + (reflOn ? '' : ' no-refl') + (singleBig ? ' single-big' : '') +
+        (boldText ? ' bold-text' : '') +
         ' song-' + songLayout;
     const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : noMic ? 'nomic' :
                  off ? 'offline' : 'listening';
@@ -590,6 +606,7 @@ function splitTitle(title) {
 }
 
 let titleMode = 'inline', songLayout = 'standard';
+let reflOn = true, singleBig = false, boldText = false;   // Display tab, applied by applyView()
 function setTitle(elem, title) {
     elem.textContent = '';
     let [main, extra] = titleMode === 'inline' ? [title, ''] : splitTitle(title);
@@ -615,6 +632,14 @@ function render(data) {
     if (data.titles && data.titles !== titleMode) {
         titleMode = data.titles;
         if (recent.items && recent.items.length) drawRecent(false);
+    }
+    reflOn = data.flow_reflections !== false;
+    singleBig = !!data.single_big;
+    if (!!data.bold_text !== boldText) {
+        boldText = !!data.bold_text;
+        applyView();
+        resetLayoutAllowances();   // bold text measures wider: refit the song screen
+        fitPanel();
     }
     const settling = Date.now() - lastTap < TAP_SETTLE && data.muted !== expectMuted;
     const flowKey = !!data.flow_colors + '|' + data.colors + '|' + data.dark_only;
