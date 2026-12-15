@@ -1,6 +1,12 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script>
+// ?zoom=1.5 (kiosk.sh, under Wayland): lay the page out for a 320-pixel-high screen and draw
+// it at the screen's own resolution, as --force-device-scale-factor does under X.
+const PAGE_ZOOM = +new URLSearchParams(location.search).get('zoom') || 1;
+if (PAGE_ZOOM !== 1) document.documentElement.style.zoom = PAGE_ZOOM;
+</script>
 <meta charset="UTF-8" />
 <title>SongRec Pi</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
@@ -267,10 +273,17 @@ body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding-top
 .cf-cover {
     position:absolute; left:50%; top:0; width:176px; height:176px; margin-left:-88px;
     border-radius:4px; background:#222 center/cover no-repeat;
-    -webkit-box-reflect: below 3px linear-gradient(transparent 62%, rgba(255,255,255,0.22));
     /* Placed frame by frame by placeFlow(): no CSS transitions. */
     will-change: transform;
     backface-visibility:hidden;
+}
+/* The reflection: a flipped copy of the cover under it, faded by a mask. (-webkit-box-reflect
+   looks the same but was by far the costliest thing on the page: about 15 fps on the CM4.) */
+.cf-refl {
+    position:absolute; left:0; top:calc(100% + 3px); width:100%; height:100%;
+    background:inherit; border-radius:inherit; transform:scaleY(-1); pointer-events:none;
+    -webkit-mask-image:linear-gradient(transparent 62%, rgba(0,0,0,0.22));
+    mask-image:linear-gradient(transparent 62%, rgba(0,0,0,0.22));
 }
 .cf-info { text-align:center; padding:0 24px; max-width:100%; box-sizing:border-box;
            margin-top:6px; transition:opacity .4s ease-in-out; }
@@ -923,6 +936,7 @@ function placeFlow() {
                             'px) rotateY(' + (-side * turn).toFixed(1) + 'deg)';
         c.style.zIndex = 1000 - Math.round(a * 100);
         c.style.opacity = Math.max(0, Math.min(1, (4 - a) / 0.8)).toFixed(2);   // fades out past 3 away
+        c.style.visibility = a > 4 ? 'hidden' : '';     // and isn't drawn at all once it's gone
     });
 }
 
@@ -951,6 +965,7 @@ function buildFlow(page) {
     flowCovers = flowItems().map(item => {
         const c = artEl(item);
         c.className = 'cf-cover';
+        c.appendChild(el('div', 'cf-refl'));
         stage.appendChild(c);
         return c;
     });
@@ -1053,8 +1068,8 @@ document.addEventListener('pointerdown', (e) => {
     if (!holdable()) return;
     holdStart = Date.now();
     holdX = e.clientX; holdY = e.clientY;
-    ring.style.left = holdX + 'px';
-    ring.style.top = holdY + 'px';
+    ring.style.left = holdX / PAGE_ZOOM + 'px';     // touches come in unzoomed pixels
+    ring.style.top = holdY / PAGE_ZOOM + 'px';
     ring.style.setProperty('--p', 0);
     const tick = () => {
         const t = Date.now() - holdStart;
@@ -1300,7 +1315,7 @@ function fitPanel() {
     const panel = document.getElementById('panel');
     const titleEl = document.getElementById('trackTitle');
     const artistEl = document.getElementById('trackArtist');
-    const maxH = window.innerHeight - (progressOn ? 38 : 10);
+    const maxH = window.innerHeight / PAGE_ZOOM - (progressOn ? 38 : 10);
     // Big art: the box is always full height; what can overflow is the text beside the cover.
     const info = panel.querySelector('.track-info');
     const tooTall = () => songLayout === 'big' ? info.scrollHeight > panel.clientHeight : panel.scrollHeight > maxH;

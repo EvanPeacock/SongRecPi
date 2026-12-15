@@ -66,8 +66,14 @@ if [ -z "$SCALE" ]; then
     fi
 fi
 WAYLAND_ARGS=()
+SCALE_ARGS=("--force-device-scale-factor=$SCALE")
 if [ -n "${WAYLAND_DISPLAY:-}" ]; then
     WAYLAND_ARGS=(--ozone-platform=wayland)
+    # cage has no fractional scaling, and under Wayland Chromium's forced scale doesn't size
+    # the page to the screen (an 800x480 page drawn at 1200x720, off the screen's edges). So
+    # Chromium runs at 1x, native pixels, and the kiosk page zooms itself (?zoom=).
+    SCALE_ARGS=()
+    case "$URL" in *\?*) URL="$URL&zoom=$SCALE" ;; *) URL="$URL?zoom=$SCALE" ;; esac
 fi
 if [ "$LITE" = 1 ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then   # (cage makes the window full screen)
     # Chromium reads --window-size in page pixels once --force-device-scale-factor is set, so
@@ -110,7 +116,7 @@ while true; do
     "$CHROMIUM" \
         --kiosk --app="$START" \
         "${SIZE_ARGS[@]}" "${WAYLAND_ARGS[@]}" \
-        "--force-device-scale-factor=$SCALE" \
+        "${SCALE_ARGS[@]}" \
         --disable-renderer-accessibility --password-store=basic \
         --noerrdialogs --disable-infobars --no-first-run \
         --disable-session-crashed-bubble \
