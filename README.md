@@ -24,7 +24,7 @@ The kiosk page is laid out for a 320-pixel-high screen; on a taller one `kiosk.s
 
 - **Tap the screen** to mute: songrec stops completely (the microphone isn't read) and "Listening…" turns into a red **Muted**. Tap again to unmute. Mute is remembered across reboots.
 - Muted, the screen stays as it was with a red **Muted** (crossed-out mic) where "Listening…" was.
-- **Hold** anywhere on the screen for a second (a ring fills under your finger) for the settings screen: a QR code for the settings page, **Check for Updates** (see [Updating](#updating)), **Wi-Fi Setup** (starts the setup hotspot now, e.g. to move the Pi to another network; tap **Cancel** on the setup screen to go back) and **Reboot**. Wi-Fi Setup and Reboot need two taps. Tap the left side to close it; it also closes itself after two idle minutes.
+- **Hold** anywhere on the screen for a second (a ring fills under your finger) for the settings screen: a QR code for the settings page, **Check for Updates** (see [Updating](#updating)), **Wi-Fi Setup** (starts the setup hotspot now, e.g. to move the Pi to another network; tap **Cancel** on the setup screen to go back) and **Reboot**. Wi-Fi Setup and Reboot need two taps. Tap **Close** (top right) or the left side to close it; it also closes itself after two idle minutes.
 - **No internet** for two minutes (songrec needs it to look songs up): "Listening…" turns into an amber **No Internet**, and the settings screen suggests Wi-Fi Setup.
 - The **settings page** is at `http://<hostname>.local` (e.g. `http://vinyl.local`) from any phone or computer on the same network. It has:
   - mute / unmute;
