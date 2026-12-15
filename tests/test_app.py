@@ -705,5 +705,80 @@ class WatchdogTests(Base):
         self.assertEqual(calls[-1], "-KILL")
 
 
+class BacklightTests(Base):
+    at = NightTests.at
+
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp()
+        self.file = os.path.join(self.dir, "bl_power")
+        with open(self.file, "w") as f:
+            f.write("0\n")
+        app.backlight.update(off=False, broken=False)
+        app.kiosk_seen["t"] = 0.0
+        self.glob = mock.patch.object(app, "BACKLIGHT_GLOB", os.path.join(self.dir, "*"))
+        self.glob.start()
+        self.addCleanup(self.glob.stop)
+        app.set_display(night="blank", night_start="00:00", night_end="23:45")
+
+    def power(self):
+        with open(self.file) as f:
+            return f.read().strip()
+
+    def test_dark_screen_switches_it_off_and_a_tap_back_on(self):
+        c = app.app.test_client()
+        with mock.patch.object(app.time, "time", return_value=self.at("12:00")):
+            c.get("/current?kiosk=1")
+            self.assertEqual(self.power(), "0")          # not black long enough yet
+            c.get("/current?kiosk=1&dark=1", environ_base={"REMOTE_ADDR": "192.168.1.9"})
+            self.assertEqual(self.power(), "0")          # only the Pi's own screen counts
+            c.get("/current?kiosk=1&dark=1")
+            self.assertEqual(self.power(), "4")
+            self.assertEqual(c.post("/api/backlight", environ_base={"REMOTE_ADDR": "192.168.1.9"}).status_code, 403)
+            self.assertEqual(c.post("/api/backlight").status_code, 204)
+            self.assertEqual(self.power(), "0")
+            c.get("/current?kiosk=1&dark=1")
+            c.get("/current?kiosk=1")                    # woken: the next poll isn't dark
+            self.assertEqual(self.power(), "0")
+
+    def test_only_for_screen_off_at_night(self):
+        c = app.app.test_client()
+        with mock.patch.object(app.time, "time", return_value=self.at("23:50")):   # morning: not night
+            c.get("/current?kiosk=1&dark=1")
+        self.assertEqual(self.power(), "0")
+        app.set_display(night="dim")
+        with mock.patch.object(app.time, "time", return_value=self.at("12:00")):
+            c.get("/current?kiosk=1&dark=1")
+        self.assertEqual(self.power(), "0")
+
+    def test_guard_turns_it_back_on(self):
+        app.set_backlight(False)
+        self.assertEqual(self.power(), "4")
+        app.kiosk_seen["t"] = 1000.0
+        app.backlight_check(1005.0, self.at("12:00"))   # screen still checking in, still night
+        self.assertEqual(self.power(), "4")
+        app.backlight_check(1020.0, self.at("12:00"))   # screen quiet for 20 s
+        self.assertEqual(self.power(), "0")
+        app.set_backlight(False)
+        app.backlight_check(1001.0, self.at("23:50"))   # night over
+        self.assertEqual(self.power(), "0")
+
+    def test_start_and_missing_device(self):
+        with open(self.file, "w") as f:
+            f.write("4\n")
+        app.backlight_on_at_start()
+        self.assertEqual(self.power(), "0")
+        os.remove(self.file)
+        app.set_backlight(False)                        # nothing to switch: no error
+        self.assertFalse(app.backlight["off"])
+        self.assertTrue(app.backlight["broken"])
+        app.backlight["broken"] = False
+
+    def test_opt_out(self):
+        with mock.patch.object(app, "NIGHT_BACKLIGHT", False):
+            app.set_backlight(False)
+        self.assertEqual(self.power(), "0")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -541,6 +541,12 @@ let colorToken = 0;
 let view = 'loading';    // blank until the first /current answer
 let night = '', nightWakeUntil = 0;   // "dim" / "blank" overnight (from /current); a tap wakes it
 const NIGHT_WAKE_MS = 60000;
+let darkSince = 0;              // when the veil went fully black (Screen off)
+function backlightOff() {      // black for 3 s, after the fade: the app may switch the backlight off
+    if (night !== 'blank' || !nightShown()) { darkSince = 0; return false; }
+    if (!darkSince) darkSince = Date.now();
+    return Date.now() - darkSince > 3000;
+}
 let qrOpen = false;
 let lastTap = 0;
 let expectMuted = null;
@@ -558,7 +564,7 @@ async function fetchTrack() {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT);
     try {
-        const res = await fetch('/current?kiosk=1&ts=' + Date.now(), {signal: ctrl.signal, cache: 'no-store'});
+        const res = await fetch('/current?kiosk=1' + (backlightOff() ? '&dark=1' : '') + '&ts=' + Date.now(), {signal: ctrl.signal, cache: 'no-store'});
         if (res.ok) render(await res.json());
     } catch(e) {
         console.warn('fetch /current failed:', e);
@@ -1317,6 +1323,7 @@ document.addEventListener('pointerdown', (e) => {
         nightWakeUntil = Date.now() + NIGHT_WAKE_MS;   // every touch keeps it awake a minute more
         if (asleep) {          // the first tap only wakes the screen
             suppressClick = true;
+            if (night === 'blank') fetch('/api/backlight', {method: 'POST'}).catch(() => {});
             applyView();
             return;
         }

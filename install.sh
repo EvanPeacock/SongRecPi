@@ -239,7 +239,7 @@ if [ "$ACTION" = uninstall ]; then
     as_root rm -rf "$APP_DIR" /run/songrecpi "$STATE"
     as_root rm -f /etc/songrecpi.conf /etc/tmpfiles.d/songrecpi.conf /etc/sudoers.d/songrecpi \
         /etc/NetworkManager/dnsmasq-shared.d/songrecpi-captive.conf /etc/systemd/journald.conf.d/size.conf \
-        /etc/cron.weekly/songrecpi /etc/X11/songrecpi-fb0.conf /etc/X11/songrecpi-fb1.conf /etc/X11/songrecpi-fb2.conf
+        /etc/cron.weekly/songrecpi /etc/udev/rules.d/90-songrecpi-backlight.rules /etc/X11/songrecpi-fb0.conf /etc/X11/songrecpi-fb1.conf /etc/X11/songrecpi-fb2.conf
     run rm -f "$RUN_HOME/.config/autostart/songrecpi-kiosk.desktop"
     if grep -qsF "# >>> songrecpi kiosk >>>" "$RUN_HOME/.bash_profile"; then
         run sed -i "/# >>> songrecpi kiosk >>>/,/# <<< songrecpi kiosk <<</d" "$RUN_HOME/.bash_profile"
@@ -453,6 +453,19 @@ elif put_file /etc/sudoers.d/songrecpi 440 root < "$SUDOERS_TMP"; then
     echo "  allowed $RUN_USER to run nmcli, start updates and Wi-Fi setup, and reboot via sudo (/etc/sudoers.d/songrecpi)"
 fi
 rm -f "$SUDOERS_TMP"
+
+# Night > Screen off switches the backlight off: let the app's user write the screen's
+# bl_power. Screens without a backlight device are left alone.
+UDEV_RULE=/etc/udev/rules.d/90-songrecpi-backlight.rules
+if put_file "$UDEV_RULE" 644 root <<EOF
+# SongRecPi (install.sh): the app switches the backlight for Night > Screen off
+SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp $RUN_GROUP /sys/class/backlight/%k/bl_power", RUN+="/bin/chmod g+w /sys/class/backlight/%k/bl_power"
+EOF
+then
+    echo "  allowed $RUN_USER to switch the screen's backlight ($UDEV_RULE)"
+    as_root udevadm control --reload-rules || true
+    as_root udevadm trigger --subsystem-match=backlight --action=add || true
+fi
 
 # ── 6. Captive portal DNS ─────────────────────────────────────────────────────
 step 6/10 "Captive portal DNS"
