@@ -223,6 +223,23 @@ class MicTests(Base):
         with mock.patch.object(app, "SND_DIR", "/nonexistent"):
             self.assertTrue(app.mic_present())                    # can't tell: assume yes
 
+    def test_device_when_default_has_no_input(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "card2"))
+            open(os.path.join(d, "card2", "id"), "w").write("Device\n")
+            for n in ("pcmC0D0p", "pcmC1D0p", "pcmC2D0c"):
+                open(os.path.join(d, n), "w").close()
+            listed = mock.Mock(stdout="", stderr="Available device: alsa:default (Default)\n"
+                               "Available device: alsa:plughw:CARD=Device,DEV=0 (USB PnP Sound Device)\n")
+            with mock.patch.object(app, "SND_DIR", d), mock.patch.object(app, "ASOUND_DIR", d), \
+                    mock.patch.object(app.subprocess, "run", return_value=listed):
+                self.assertEqual(app.mic_card(), (2, 0, "Device"))
+                self.assertEqual(app.songrec_device_args("--list-devices"),
+                                 ["--audio-device", "alsa:plughw:CARD=Device,DEV=0"])
+                self.assertEqual(app.songrec_device_args("--audio-device"), [])   # 0.6.2: can't list
+                os.rename(os.path.join(d, "pcmC2D0c"), os.path.join(d, "pcmC0D0c"))
+                self.assertEqual(app.songrec_device_args("--list-devices"), [])   # default is the mic
+
     def test_current_reports_it(self):
         c = app.app.test_client()
         app.mic["present"] = False

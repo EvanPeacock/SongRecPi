@@ -145,6 +145,7 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 | `HOST` | `0.0.0.0` | Flask bind address (`127.0.0.1` hides the settings page from the network) |
 | `PORT` | `80` | Flask port (the setup portal needs 80) |
 | `POLL_INTERVAL` | `1.0` | How often the UI polls for track updates (seconds) |
+| `SONGREC_DEVICE` | (empty) | The input songrec listens on, as `songrec listen --list-devices` names it. Empty: ALSA's default, or the USB mic when the default card has no input (on a Pi card 0 is HDMI, and the mic can come up as another card depending on the boot) |
 | `SONGREC_INTERVAL` | `4` | How often songrec asks Shazam, in seconds (songrec 0.6.3+; 0.6.2 always asks every 4). Each request sends the last 12 seconds of sound, so a shorter interval only shows new songs and skips sooner; songrec's own default is 10, to make rate-limiting less likely |
 | `MATCH_LAG` | `14` | Seconds added to Shazam's match position for the progress bar: the clip songrec records (about 12 s) plus the round trip. Raise it if the bar runs behind the song, lower it if ahead |
 | `IDLE_TIMEOUT` | `600` | Seconds without hearing a new song before the Recently Heard / "Listening…" view; `0` disables |

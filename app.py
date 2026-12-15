@@ -55,7 +55,7 @@ import threading
 import subprocess
 from collections import Counter
 from functools import lru_cache
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from urllib.parse import quote_plus, urlparse
 
 from flask import (Flask, jsonify, Response, abort, flash, redirect, render_template,
@@ -117,6 +117,10 @@ BACKOFF_MAX = 60
 # A microphone is an ALSA capture device: /dev/snd/pcmC<card>D<device>c. Without one songrec
 # just quits, so the app waits for one (checking this often, seconds) and says so on screen.
 SND_DIR = os.environ.get("SND_DIR", "/dev/snd")
+ASOUND_DIR = os.environ.get("ASOUND_DIR", "/proc/asound")
+# Which input songrec listens on. Empty: ALSA's default, unless that card has no input (on a Pi
+# card 0 is HDMI, and the USB mic can come up as card 2 depending on the boot) -- then the mic.
+SONGREC_DEVICE = os.environ.get("SONGREC_DEVICE", "")
 MIC_POLL = 2.0
 STABLE_RUN_SECS = 60   # a run longer than this resets the backoff
 # With a songrec that has --every-match (SongRecPi's patched build), the song playing is
@@ -562,7 +566,7 @@ def songrec_extra_args() -> List[str]:
     args = ["--every-match"] if "--every-match" in out else []
     if "--request-interval" in out and SONGREC_INTERVAL > 0:
         args += ["--request-interval", str(SONGREC_INTERVAL)]
-    return args
+    return args + songrec_device_args(out)
 
 
 def run_songrec_once():
@@ -609,6 +613,47 @@ def mic_present() -> bool:
         return any(n.startswith("pcmC") and n.endswith("c") for n in os.listdir(SND_DIR))
     except OSError:
         return True
+
+
+def mic_card() -> Optional[Tuple[int, int, str]]:
+    """The first audio input: (card, device, card id), e.g. (2, 0, "Device")."""
+    try:
+        found = sorted((int(m.group(1)), int(m.group(2))) for m in
+                       (re.fullmatch(r"pcmC(\d+)D(\d+)c", n) for n in os.listdir(SND_DIR)) if m)
+    except OSError:
+        return None
+    if not found:
+        return None
+    card, dev = found[0]
+    try:
+        with open(os.path.join(ASOUND_DIR, "card%d" % card, "id")) as f:
+            card_id = f.read().strip()
+    except OSError:
+        card_id = str(card)
+    return card, dev, card_id
+
+
+def songrec_device_args(help_text: str) -> List[str]:
+    """--audio-device for the mic when ALSA's default (card 0) isn't one. Only for a songrec
+    that can list its devices (0.8+), so the name is one it gave."""
+    if SONGREC_DEVICE:
+        return ["--audio-device", SONGREC_DEVICE]
+    if "--list-devices" not in help_text:
+        return []
+    mc = mic_card()
+    if not mc or mc[0] == 0:
+        return []
+    try:
+        r = subprocess.run([SONGREC_PATH, "listen", "--list-devices"], capture_output=True, text=True, timeout=10)
+        listed = r.stdout + r.stderr
+    except Exception:
+        return []
+    for kind in ("plughw", "hw"):
+        for card in (mc[2], str(mc[0])):
+            name = "alsa:%s:CARD=%s,DEV=%d" % (kind, card, mc[1])
+            if name in listed:
+                return ["--audio-device", name]
+    return []
 
 
 def mic_worker():
