@@ -549,13 +549,14 @@ function applyView() {
     if (view === 'setup' || view === 'checking' || view === 'loading') qrOpen = false;
     const bottom = hasRecent || labelStyle === 'bottom';
     const off = isOffline();
-    document.body.className = 'view-' + view + (qrOpen ? ' qr-open' : '') + (off ? ' offline' : '') +
+    const cls = 'view-' + view + (qrOpen ? ' qr-open' : '') + (off ? ' offline' : '') +
         (noMic ? ' no-mic' : '') +
         (joeOn ? ' joe' : '') + (panelOff ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
         (flowColors.on ? ' flow-colors' : '') + (reflOn ? '' : ' no-refl') + (singleBig ? ' single-big' : '') +
         (boldText ? ' bold-text' : '') +
         ' song-' + songLayout;
+    if (document.body.className !== cls) document.body.className = cls;   // every poll: only when it changes
     const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : noMic ? 'nomic' :
                  off ? 'offline' : 'listening';
     if (kind !== labelKind) {
@@ -839,14 +840,22 @@ function swapTrack(data, newId) {
 const RANGE_LABELS = {latest: '', hour: 'Past hour', day: 'Past day', week: 'Past week',
                       month: 'Past month', all: 'All time'};
 
+let recentText = '', recentLoading = false;   // the last /api/recent answer, as sent
 async function loadRecent(rev) {
+    if (recentLoading) return;   // the poll asks every second; one fetch at a time
+    recentLoading = true;
     try {
         const res = await fetch('/api/recent', {cache: 'no-store'});
         if (!res.ok) return;
-        const next = await res.json();
+        const text = await res.text();
+        recentRev = rev;
+        // Nothing changed (the minute tick of a sliding range, say): keep the page as it is
+        // rather than rebuild it, which redraws every cover (and restarts Cover Flow's turn).
+        if (text === recentText) return;
+        recentText = text;
+        const next = JSON.parse(text);
         const sameLayout = next.layout === recent.layout && next.range === recent.range;
         recent = next;
-        recentRev = rev;
         hasRecent = recent.items.length > 0;
         if (!sameLayout) recentPage = 0;
         recentPage = Math.min(recentPage, pageCount() - 1);
@@ -857,6 +866,8 @@ async function loadRecent(rev) {
             ? setInterval(nextRecentPage, (recent.layout === 'coverflow' ? FLOW_SECS : PAGE_SECS) * 1000) : 0;
     } catch (e) {
         console.warn('recent failed:', e);
+    } finally {
+        recentLoading = false;
     }
 }
 
