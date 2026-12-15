@@ -153,17 +153,11 @@ body.joe .track-artist { color:var(--joe-s); }
 body.joe #progress { background:color-mix(in srgb, var(--joe-s) 25%, transparent); }
 .track-artist.clamp2 { -webkit-line-clamp:2; }
 
-/* A new song: a light glow over the dark box that fades to nothing. Only where the box is
-   drawn: painting the panel's own background would show a dark box for a moment where there
-   is none (Shazam colors, no box, or Big art, where the panel is the whole screen). */
-body:not(.joe):not(.no-panel):not(.song-big) #panel.flash::after {
-    content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
-    animation:flash-glow 0.6s ease forwards;
-}
-@keyframes flash-glow {
-    from { background:rgba(255,255,255,0.12); }
-    to   { background:rgba(255,255,255,0); }
-}
+/* A new song fades in: the panel fades out, the cover loads, the panel fades back in, and the
+   old background (a copy in #bgFade, above the new one) fades away. */
+#panel.swap-out { opacity:0 !important; transition:opacity .35s ease !important; }
+#panel.swap-in  { transition:opacity .45s ease !important; }
+#bgFade { position:fixed; inset:0; pointer-events:none; opacity:0; }
 
 /* Only the song view shows the panel; it stays laid out so fitPanel() can measure it. */
 body:not(.view-song) #panel { opacity:0; visibility:hidden; }
@@ -419,6 +413,7 @@ html, body, body * {
 </style>
 </head>
 <body class="view-loading">
+  <div id="bgFade"></div>
   <div id="panel">
       <div id="albumArt"></div>
       <div class="track-info">
@@ -615,7 +610,15 @@ function renderProgress(data, songId) {
     const bar = document.getElementById('progress');
     const fill = bar.firstElementChild;
     const p = data.progress;
-    if (!p || !p.duration || view !== 'song') { setProgressOn(false); progressSong = ''; return; }
+    const on = view === 'song' && ('progress_on' in data ? data.progress_on : !!(p && p.duration));
+    if (!on) { setProgressOn(false); progressSong = ''; return; }
+    if (!p || !p.duration) {             // length not known yet: an empty bar, in place already
+        fill.classList.remove('moving');
+        fill.style.width = '0%';
+        progressSong = '';
+        setProgressOn(true);
+        return;
+    }
     const pct = Math.min(100, p.pos / p.duration * 100) + '%';
     if (songId !== progressSong) {       // a new song: jump, don't slide back
         fill.classList.remove('moving');
@@ -667,29 +670,88 @@ function applyColors(data, art) {
         root.setProperty('--joe-p', title);
         root.setProperty('--joe-s', artist);
         root.setProperty('--bar', title);
-        document.body.style.background = 'linear-gradient(135deg,' + shade(bg, -18) + ',' + bg + ')';
+        setBackground('linear-gradient(135deg,' + shade(bg, -18) + ',' + bg + ')');
     } else {
         root.removeProperty('--bar');
         if (art) extractAndApplyDominantColor(art);
-        else { colorToken++; document.body.style.background = ''; }
+        else { colorToken++; setBackground(''); }
     }
     applyView();
 }
 
+// The song screen's background, crossfaded from the old one while the song screen shows
+// (gradients can't be transitioned, so a copy of the old one fades out on top).
+function setBackground(value) {
+    const body = document.body;
+    if (body.style.background === value) return;
+    const fade = document.getElementById('bgFade');
+    if (body.classList.contains('view-song')) {
+        const cs = getComputedStyle(body);
+        fade.style.transition = 'none';
+        fade.style.background = cs.backgroundImage !== 'none' ? cs.backgroundImage : cs.backgroundColor;
+        fade.style.opacity = '1';
+        void fade.offsetWidth;
+        body.style.background = value;
+        fade.style.transition = 'opacity .8s ease';
+        fade.style.opacity = '0';
+    } else {
+        body.style.background = value;
+    }
+}
+
+// A new song while one is on screen: fade out, wait for the new cover (at most a couple of
+// seconds), swap, fade in. From another screen the view change already fades the panel in.
+const SWAP_OUT_MS = 350, SWAP_IN_MS = 450, ART_WAIT_MS = 2000;
+let pendingId = '', pendingData = null, swapToken = 0;
+function preloadArt(url) {
+    return new Promise(resolve => {
+        if (!url) return resolve();
+        const img = new Image();
+        const done = () => resolve();
+        img.onload = img.onerror = done;
+        setTimeout(done, ART_WAIT_MS);
+        img.src = url;
+    });
+}
+function trackId(data) {
+    return (data.title || '-') + '|' + (data.artist || '-') + '|' + (data.album_art || '') + '|' + data.colors +
+           '|' + JSON.stringify(data.joecolor || {}) + '|' + data.dark_only + '|' + data.panel + '|' + titleMode;
+}
 function renderTrack(data) {
+    const newId = trackId(data);
+    if (newId === pendingId) { pendingData = data; return; }   // fading to it already
+    if (pendingId) {                                            // a different song mid-fade: go to it
+        pendingId = newId; pendingData = data;
+        return;
+    }
+    renderProgress(data, (data.title || '-') + '|' + (data.artist || '-'));
+    if (newId === lastId) return;
+    const panel = document.getElementById('panel');
+    if (!lastId || !document.body.classList.contains('view-song')) {
+        swapTrack(data, newId);
+        return;
+    }
+    pendingId = newId; pendingData = data;
+    const token = ++swapToken;
+    panel.classList.remove('swap-in');
+    panel.classList.add('swap-out');
+    Promise.all([preloadArt(data.album_art || ''), new Promise(r => setTimeout(r, SWAP_OUT_MS))]).then(() => {
+        if (token !== swapToken) return;
+        const d = pendingData, id = pendingId;
+        pendingId = ''; pendingData = null;
+        swapTrack(d, id);
+        renderProgress(d, (d.title || '-') + '|' + (d.artist || '-'));
+        void panel.offsetWidth;
+        panel.classList.add('swap-in');
+        panel.classList.remove('swap-out');
+        setTimeout(() => { if (token === swapToken) panel.classList.remove('swap-in'); }, SWAP_IN_MS + 50);
+    });
+}
+function swapTrack(data, newId) {
     const title = data.title || '-';
     const artist = data.artist || '-';
     const art = data.album_art || '';
-    const newId = title + '|' + artist + '|' + art + '|' + data.colors + '|' + JSON.stringify(data.joecolor || {}) +
-                  '|' + data.dark_only + '|' + data.panel +
-                  '|' + titleMode;
-    renderProgress(data, title + '|' + artist);
-    if (newId === lastId) return;
-
     const panel = document.getElementById('panel');
-    panel.classList.remove('flash');
-    void panel.offsetWidth;
-    panel.classList.add('flash');
 
     setTitle(document.getElementById('trackTitle'), title);
     document.getElementById('trackArtist').textContent = artist;
@@ -1274,7 +1336,7 @@ function extractAndApplyDominantColor(url) {
             b = Math.round(b*factor + avg*(1-factor));
             const darker = 'rgb(' + Math.max(0,r-40) + ',' + Math.max(0,g-40) + ',' + Math.max(0,b-40) + ')';
             const main   = 'rgb(' + r + ',' + g + ',' + b + ')';
-            document.body.style.background = 'linear-gradient(135deg,' + darker + ',' + main + ')';
+            setBackground('linear-gradient(135deg,' + darker + ',' + main + ')');
         } catch(err) {
             console.warn("Color extraction failed:", err);
         }

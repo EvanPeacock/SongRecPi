@@ -933,6 +933,9 @@ def current():
     # The kiosk's progress bar: where in the song we are now, and how long it is.
     data["progress"] = ({"pos": round(max(0.0, min(pos, dur)), 1), "duration": round(dur, 1)}
                         if dur and matched_at and display["progress"] else None)
+    # The bar shows whenever it's on, empty until the song's length is known (it's looked up
+    # just after the match), so the song screen's layout doesn't change a moment later.
+    data["progress_on"] = bool(display["progress"])
     with track_lock:
         last = history[-1]["time"] if history else 0
         count = len(history)

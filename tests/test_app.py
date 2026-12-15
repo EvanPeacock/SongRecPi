@@ -144,7 +144,15 @@ class DisplaySettingsTests(Base):
         self.assertIsNotNone(c.get("/current").get_json()["progress"])
         app.display["progress"] = False
         self.assertIsNone(c.get("/current").get_json()["progress"])
+        self.assertFalse(c.get("/current").get_json()["progress_on"])
         app.display["progress"] = True
+
+    def test_bar_on_before_length_known(self):
+        app.current_track.update(matched_at=time.time(), duration=0.0, offset=10.0)
+        app.display["progress"] = True
+        d = app.app.test_client().get("/current").get_json()
+        self.assertIsNone(d["progress"])       # no length yet...
+        self.assertTrue(d["progress_on"])      # ...but the kiosk keeps the bar's place
 
 
 class PositionTests(Base):
