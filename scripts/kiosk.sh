@@ -35,10 +35,11 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xset >/dev/null; then
 fi
 # Lite on a KMS screen: a compositor with vsync, so frames go out between refreshes, not mid-
 # way (no tearing). Without --unredir-if-possible: unredirecting the full-screen window would
-# bring the tearing back.
+# bring the tearing back. The xrender backend: the Pi's GPU has no GLSL 3.30, which picom's
+# glx and egl backends need (glx can't even get a context under this X).
 if [ "$LITE" = 1 ] && [ -e /dev/dri/card0 -o -e /dev/dri/card1 ] && command -v picom >/dev/null; then
     pkill -u "$USER" -x picom 2>/dev/null
-    picom --config /dev/null --backend glx --vsync >/tmp/picom.log 2>&1 &
+    picom --config /dev/null --backend xrender --vsync >/tmp/picom.log 2>&1 &
     echo "picom started (vsync)"
 fi
 if [ "$LITE" = 0 ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v unclutter >/dev/null; then
