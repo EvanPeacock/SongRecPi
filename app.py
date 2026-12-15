@@ -22,7 +22,7 @@ Features:
     * Dynamic background gradient from album art dominant color.
     * Flash animation on track change.
     * After IDLE_TIMEOUT without a new recognition: Recently Heard (or just "Listening...",
-      big in the center or small at the bottom); after QUIET_AFTER more it stops pulsing.
+      big in the center or small at the bottom); after QUIET_AFTER more it dims.
     * Muted: the idle screen with a red "Muted" in place of "Listening...".
     * Hold anywhere for a second: settings screen with the settings page QR, Check for
       Updates (pulls from GitHub and reinstalls), Wi-Fi Setup and Reboot (the Pi's own
@@ -37,7 +37,7 @@ Environment Variables:
     PORT                      (default: 80)
     POLL_INTERVAL             (seconds, float, default 1.0)
     IDLE_TIMEOUT              (seconds, default 90; 0 disables the idle views)
-    QUIET_AFTER               (seconds of "Listening..." before it goes small/still, default 300)
+    QUIET_AFTER               (seconds of "Listening..." before it dims, default 300)
     SONGRECPI_CONF            (default: /etc/songrecpi.conf)
     SETUP_STATE_FILE          (default: /run/songrecpi/setup.json)
     DATA_DIR                  (default: ~/.local/state/songrecpi)

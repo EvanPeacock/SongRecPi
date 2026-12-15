@@ -192,16 +192,10 @@ body:not(.view-song) #panel { opacity:0; visibility:hidden; }
 #idle span { display:inline-flex; align-items:center; gap:0.35em; }
 #idle svg { width:1em; height:1em; flex-shrink:0; }
 body.view-listening #idle, body.view-checking #idle, body.view-quiet #idle, body.view-muted #idle { opacity:1; }
-body.view-listening #idle, body.view-checking #idle { color:rgba(255,255,255,0.7); }
-/* The pulse fades the text in and out (opacity) rather than changing its color: the GPU does
-   that on its own, where a color change repaints the text every frame (a third of a core). */
-body.view-listening #idle span, body.view-checking #idle span { animation:breathe 4s ease-in-out infinite; will-change:opacity; }
-body.view-quiet #idle { color:rgba(255,255,255,0.35); }      /* still after QUIET_AFTER */
+body.view-quiet #idle { color:rgba(255,255,255,0.35); }      /* dimmer after QUIET_AFTER */
 body.view-muted #idle { color:rgb(235,87,87); }
 body.offline:not(.view-muted):not(.view-checking) #idle,
 body.no-mic:not(.view-muted):not(.view-checking) #idle { color:rgb(255,180,80); }
-body.offline:not(.view-muted):not(.view-checking) #idle span,
-body.no-mic:not(.view-muted):not(.view-checking) #idle span { animation:none; }
 body.label-bottom:not(.view-checking) #idle {
     align-items:flex-end;
     padding:0 14px 8px;
@@ -299,11 +293,6 @@ body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding-top
 .cf-info.out { opacity:0; }
 .cf-info .rh-t { font-size:1.35rem; font-weight:600; }
 .cf-info .rh-a { font-size:1rem; margin-top:3px; }
-
-@keyframes breathe {
-    0%,100% { opacity:0.5; }
-    50%     { opacity:1; }
-}
 
 /* Only the song view is colored; listening, connecting and muted are plain black */
 body.view-loading, body.view-listening, body.view-quiet, body.view-checking, body.view-muted { background:#000 !important; }
