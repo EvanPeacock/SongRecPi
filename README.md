@@ -157,6 +157,16 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 | `NIGHT_BACKLIGHT` | `1` | Night > Screen off also switches the backlight off; `0` keeps it on, and the screen just shows black |
 | `DATA_DIR` | `~/.local/state/songrecpi` | Where settings, history, blocked songs, saved covers and the login are kept |
 
+### Sparing the SD card
+
+SD cards wear out with writing, and a power cut in the middle of a write can damage one. So
+Chromium's profile and cache, the kiosk's log and `/tmp` are kept in memory, and start fresh at
+each boot. Your history, saved covers and settings stay on the card. The system log
+(`journalctl`) stays on the card too, at most 50 MB, so you can read it after a crash or a power
+cut (`journalctl -b -1` shows the boot before this one). To keep it in memory instead, put
+`LOGS_IN_MEMORY=1` in `/etc/default/songrecpi` and run `bash update.sh`. `KIOSK_PROFILE_ON_DISK=1`
+there keeps Chromium's profile on the card.
+
 ## Troubleshooting
 
 **Song not updating / blank screen**

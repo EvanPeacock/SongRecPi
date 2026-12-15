@@ -16,8 +16,17 @@ URL=${KIOSK_URL:-$BASE/kiosk}
 LITE=0
 [ "${1:-}" = "--lite" ] && LITE=1
 
+# The log (Chromium's messages too) is kept in memory, off the SD card; ~/.cache has a link to it.
 LOG="$HOME/.cache/songrecpi-kiosk.log"
 mkdir -p "$HOME/.cache"
+RAM_LOG="/dev/shm/songrecpi-kiosk-$(id -u).log"
+if [ "${KIOSK_PROFILE_ON_DISK:-0}" != 1 ] && [ -w /dev/shm ] && { [ ! -e "$RAM_LOG" ] || [ -O "$RAM_LOG" ]; } &&
+   [ ! -L "$RAM_LOG" ] && : >"$RAM_LOG" 2>/dev/null; then
+    ln -sfn "$RAM_LOG" "$LOG"
+    LOG=$RAM_LOG
+elif [ -L "$LOG" ]; then
+    rm -f "$LOG"
+fi
 exec >"$LOG" 2>&1
 echo "kiosk.sh starting (lite=$LITE) at $(date)"
 
@@ -99,11 +108,29 @@ else
     done
 fi
 
+# Chromium's profile and cache in memory (/dev/shm), not on the SD card: it writes to them
+# all the time, which wears the card and can be caught half-written by a power cut. Nothing
+# in it needs keeping (the kiosk keeps no logins or settings; covers come from the app). It
+# starts empty at each boot. KIOSK_PROFILE_ON_DISK=1 in /etc/default/songrecpi keeps it in
+# ~/.config/chromium instead.
+PROFILE_ARGS=()
+PROFILE_DIR="$HOME/.config/chromium"
+if [ "${KIOSK_PROFILE_ON_DISK:-0}" != 1 ] && [ -d /dev/shm ] && [ -w /dev/shm ]; then
+    ram="/dev/shm/songrecpi-chromium-$(id -u)"
+    [ -e "$ram" ] || mkdir -m 700 "$ram" 2>/dev/null
+    if [ -d "$ram" ] && [ ! -L "$ram" ] && [ -O "$ram" ]; then
+        PROFILE_DIR=$ram
+        # A cap on the cache, as it's in memory now.
+        PROFILE_ARGS=("--user-data-dir=$PROFILE_DIR" --disk-cache-size=33554432)
+    fi
+fi
+echo "Chromium profile: $PROFILE_DIR"
+
 # Raspberry Pi OS adds --force-renderer-accessibility to every Chromium
 # (/etc/chromium.d/00-rpi-vars) for screen readers; it makes Chromium keep a copy of the
 # page for assistive tech, redone on every change. Nothing reads it here, and
 # --disable-renderer-accessibility wins over it. --password-store=basic: no keyring prompt.
-PREFS="$HOME/.config/chromium/Default/Preferences"
+PREFS="$PROFILE_DIR/Default/Preferences"
 while true; do
     # A killed Chromium otherwise shows a "Restore pages?" bubble on the next start.
     if [ -f "$PREFS" ]; then
@@ -116,7 +143,7 @@ while true; do
     "$CHROMIUM" \
         --kiosk --app="$START" \
         "${SIZE_ARGS[@]}" "${WAYLAND_ARGS[@]}" \
-        "${SCALE_ARGS[@]}" \
+        "${SCALE_ARGS[@]}" "${PROFILE_ARGS[@]}" \
         --disable-renderer-accessibility --password-store=basic \
         --noerrdialogs --disable-infobars --no-first-run \
         --disable-session-crashed-bubble \
