@@ -273,7 +273,7 @@ body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding-top
     backface-visibility:hidden;
 }
 .cf-info { text-align:center; padding:0 24px; max-width:100%; box-sizing:border-box;
-           margin-top:6px; transition:opacity .4s ease; }
+           margin-top:6px; transition:opacity .4s ease-in-out; }
 .cf-info.out { opacity:0; }
 .cf-info .rh-t { font-size:1.35rem; font-weight:600; }
 .cf-info .rh-a { font-size:1rem; margin-top:3px; }
@@ -900,8 +900,7 @@ function drawRecent(fade) {
 const FLOW_FIRST = 150;   // px from the middle to the first side cover: a gap around the front one
 const FLOW_STEP = 38;     // px between the side covers
 const FLOW_ANGLE = 62;    // degrees a side cover is turned
-const FLOW_TURN = 0.6;    // a cover is fully turned by this far (in covers) from the middle
-const FLOW_GLIDE_MS = 1600;
+const FLOW_GLIDE_MS = 1800;
 let flowCovers = [], flowFront = 0, flowPos = 0, flowAnim = 0;
 
 function flowOffset(i, pos) {
@@ -916,7 +915,9 @@ function placeFlow() {
         const o = flowOffset(i, flowPos), a = Math.abs(o), side = Math.sign(o);
         const near = Math.min(1, a);                       // 0 in front .. 1 at the first side spot
         const x = a <= 1 ? FLOW_FIRST * a : FLOW_FIRST + (a - 1) * FLOW_STEP;
-        const turn = FLOW_ANGLE * Math.min(1, a / FLOW_TURN);
+        // The turn eases in and out over the whole step to the first side spot. (Finishing it
+        // sooner, the cover stopped turning abruptly mid-glide and looked as if it bounced back.)
+        const turn = FLOW_ANGLE * near * near * (3 - 2 * near);
         const z = 40 - 100 * near;
         c.style.transform = 'translateX(' + (side * x).toFixed(1) + 'px) translateZ(' + z.toFixed(1) +
                             'px) rotateY(' + (-side * turn).toFixed(1) + 'deg)';
@@ -981,7 +982,7 @@ function advanceFlow() {
     flowAnim = requestAnimationFrame(step);
     const info = document.getElementById('cfInfo');
     info.classList.add('out');                  // the old title fades as the covers move...
-    setTimeout(() => { setFlowInfo(); info.classList.remove('out'); }, 1300);   // ...the new one as they settle
+    setTimeout(() => { setFlowInfo(); info.classList.remove('out'); }, FLOW_GLIDE_MS - 400);   // ...the new one as they settle
 }
 
 function preloadNextPage() {
