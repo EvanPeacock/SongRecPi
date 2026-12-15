@@ -399,6 +399,12 @@ done
 for f in splash/boot.html splash/logo.png; do
     put_file "$APP_DIR/$f" 644 root < "$REPO_DIR/$f" && echo "  updated $f" || true
 done
+# The fonts that come with SongRecPi (the Display tab's Font list), with their licenses.
+for src in "$REPO_DIR"/fonts/*.woff2 "$REPO_DIR"/fonts/fonts.css "$REPO_DIR"/fonts/licenses/*.txt; do
+    [ -f "$src" ] || continue
+    f=${src#"$REPO_DIR"/}
+    put_file "$APP_DIR/$f" 644 root < "$src" && echo "  updated $f" || true
+done
 for src in "$REPO_DIR"/templates/*.html; do
     t=templates/$(basename "$src")
     put_file "$APP_DIR/$t" 644 root < "$src" && echo "  updated $t" || true

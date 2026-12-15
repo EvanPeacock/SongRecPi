@@ -13,6 +13,7 @@ document.documentElement.style.setProperty('--zoom', PAGE_ZOOM);
 <meta charset="UTF-8" />
 <title>SongRec Pi</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<link rel="stylesheet" href="/fonts/fonts.css">
 
 <style>
 :root { --zoom:1; --vw:calc(1vw / var(--zoom)); --vh:calc(1vh / var(--zoom)); }
@@ -599,7 +600,13 @@ function applyFont(stack) {
     fontStack = stack;
     document.documentElement.style.setProperty('--font', stack);
     const refit = () => { resetLayoutAllowances(); fitPanel(); };
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit); else refit();
+    if (!document.fonts) return refit();
+    // A font that comes with SongRecPi (fonts.css) only loads once it's asked for: load the
+    // weights the screen uses before measuring, then refit (once more when everything is in).
+    const first = stack.split(',')[0].trim();
+    Promise.all(['400', '600', '700'].map(w => document.fonts.load(w + ' 16px ' + first).catch(() => null)))
+        .then(refit, refit);
+    document.fonts.ready.then(refit);
     if (recent.items && recent.items.length) drawRecent(false);
 }
 

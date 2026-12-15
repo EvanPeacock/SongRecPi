@@ -102,8 +102,9 @@ SONG_LAYOUTS = ("standard", "big")
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
 DISPLAY_FLAGS = ("confirm", "progress", "dark_only", "panel", "flow_colors", "flow_reflections",
                  "single_big", "bold_text")   # the yes/no display settings
-# Fonts for the Pi's screen: all already on Raspberry Pi OS (desktop), so nothing to download.
-# The rest of each stack is for a phone previewing them on the settings page.
+# Fonts for the Pi's screen. The first seven are on Raspberry Pi OS already (install.sh adds any
+# Lite lacks); the rest of each of their stacks is for a phone previewing them on the settings
+# page. The others come with SongRecPi (fonts/, served from /fonts), so a phone shows them too.
 FONTS = {
     "classic":   ("Classic", "Arial, 'Liberation Sans', Helvetica, sans-serif"),
     "modern":    ("Modern", "Piboto, Roboto, 'Helvetica Neue', 'Segoe UI', sans-serif"),
@@ -112,7 +113,16 @@ FONTS = {
     "condensed": ("Condensed", "'Piboto Condensed', 'Nimbus Sans Narrow', 'Arial Narrow', 'Roboto Condensed', sans-serif-condensed, sans-serif"),
     "serif":     ("Serif", "P052, 'URW Palladio L', Palatino, 'Palatino Linotype', 'Book Antiqua', Georgia, serif"),
     "mono":      ("Typewriter", "'DejaVu Sans Mono', 'Nimbus Mono PS', Menlo, Consolas, monospace"),
+    "inter":     ("Inter", "'Inter Variable', Inter, sans-serif"),
+    "manrope":   ("Manrope", "'Manrope Variable', Manrope, sans-serif"),
+    "outfit":    ("Outfit", "'Outfit Variable', Outfit, sans-serif"),
+    "grotesk":   ("Space Grotesk", "'Space Grotesk Variable', 'Space Grotesk', sans-serif"),
+    "fraunces":  ("Fraunces", "'Fraunces Variable', Fraunces, Georgia, serif"),
+    "bebas":     ("Bebas Neue", "'Bebas Neue', Impact, 'Arial Narrow', sans-serif"),
+    "legible":   ("Hyperlegible", "'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible', sans-serif"),
 }
+FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+FONT_FILE_RE = re.compile(r"[a-z0-9-]+\.(woff2|css)")
 SERVICES = {"shazam": "Shazam", "spotify": "Spotify", "apple": "Apple Music",
             "youtube": "YouTube Music", "deezer": "Deezer", "all": "All of them"}
 DEFAULT_ACCENT = "#1db954"
@@ -1654,6 +1664,22 @@ def art_file(name):
         abort(404)
     return Response(data, mimetype=image_type(data[:12]) or "application/octet-stream",
                     headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@app.route("/fonts/<name>")
+def font_file(name):
+    """A font that comes with SongRecPi, or fonts.css (their @font-face rules)."""
+    if not FONT_FILE_RE.fullmatch(name):
+        abort(404)
+    try:
+        with open(os.path.join(FONT_DIR, name), "rb") as f:
+            data = f.read()
+    except OSError:
+        abort(404)
+    css = name.endswith(".css")
+    # A day: an update can bring new versions under the same names.
+    return Response(data, mimetype="text/css" if css else "font/woff2",
+                    headers={"Cache-Control": "no-cache" if css else "public, max-age=86400"})
 
 
 @app.route("/history/version", methods=["POST"])

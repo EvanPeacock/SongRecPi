@@ -3,6 +3,7 @@
 <head>
     <title>SongRecPi</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="/fonts/fonts.css">
     {% include "_style.html" %}
     <style>
         .now { display: flex; gap: 12px; align-items: center; }
@@ -281,7 +282,7 @@
             </label>
             {% endfor %}
             <h3>Font</h3>
-            <p>For everything on the Pi's screen. Your phone shows the closest font it has.</p>
+            <p>For everything on the Pi's screen. For the first few, your phone shows the closest font it has.</p>
             <div class="fonts">
                 {% for value, (name, stack) in fonts.items() %}
                 <label class="choice font-choice">
