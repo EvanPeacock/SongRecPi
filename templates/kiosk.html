@@ -732,7 +732,8 @@ function preloadArt(url) {
     });
 }
 function trackId(data) {
-    return (data.title || '-') + '|' + (data.artist || '-') + '|' + (data.album_art || '') + '|' + data.colors +
+    // art_id, not album_art: the cover's link turning into its saved copy on the Pi isn't a new song.
+    return (data.title || '-') + '|' + (data.artist || '-') + '|' + (data.art_id || data.album_art || '') + '|' + data.colors +
            '|' + JSON.stringify(data.joecolor || {}) + '|' + data.dark_only + '|' + data.panel + '|' + titleMode;
 }
 function renderTrack(data) {

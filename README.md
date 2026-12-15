@@ -34,6 +34,8 @@ The kiosk page is laid out for a 320-pixel-high screen; on a taller one `kiosk.s
   - **Wi-Fi**: saved networks (forget any except the one in use) and adding a network for later;
   - **Site**: the accent color (any hex code; buttons, links, charts), your **music service** for the links in History (Shazam by default; Spotify, Apple Music, YouTube Music, Deezer, or all of them), and an optional **login**.
 
+Album covers are saved on the Pi (in `~/.local/state/songrecpi/art`, a few tens of KB each) the first time a song is heard, and the screen and settings page load them from there; older songs in History are saved in the background a little after boot. **Cover** on a History entry sets a cover of your own for that song (a photo from your phone, cropped to a square, or an image link), used everywhere the song shows. When Shazam matched one song as more than one of its entries (a remaster, a single, the orchestra credited too), the play shows them under **Cover & version**: **Use** one and every play of the song shows it, and so does the screen whenever it's heard again.
+
 Blocking matches the title and artist, Shazam's track id, or the recording's ISRC, so a blocked recording stays blocked under another title. Wrong matches (sound-alikes, songs that sample a hit) are also cleaned up on their own: if song A is heard, then B, then A again within two minutes, B is dropped from history.
 
 Without a login anyone on your home network can open the settings page. Set a username and password on the **Site** tab to require them (the Pi's own screen and the Wi-Fi setup page never ask). Forgot the password? Over SSH, delete `~/.local/state/songrecpi/auth.json` on the Pi. The page only answers to the Pi's own names and addresses (`vinyl`, `vinyl.local`, `vinyl.lan`, an IP address), which blocks DNS-rebinding tricks by websites you visit.
@@ -150,7 +152,7 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 | `MATCH_LAG` | `14` | Seconds added to Shazam's match position for the progress bar: the clip songrec records (about 12 s) plus the round trip. Raise it if the bar runs behind the song, lower it if ahead |
 | `IDLE_TIMEOUT` | `90` | Seconds without hearing a new song before the Recently Heard / "Listening…" view; `0` disables |
 | `QUIET_AFTER` | `300` | Seconds of "Listening…" before the label dims and stops pulsing; `0` disables |
-| `DATA_DIR` | `~/.local/state/songrecpi` | Where settings, history, blocked songs and the login are kept |
+| `DATA_DIR` | `~/.local/state/songrecpi` | Where settings, history, blocked songs, saved covers and the login are kept |
 
 ## Troubleshooting
 
