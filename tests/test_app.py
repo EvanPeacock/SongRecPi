@@ -33,6 +33,9 @@ class Base(unittest.TestCase):
     def setUp(self):
         app.history[:] = []
         app.blocked[:] = []
+        app.overrides[:] = []
+        app.preferred[:] = []
+        app.art_colors.clear()
         app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
         app.display.update(layout="rows", range="latest", label="center", confirm=False, font="classic", titles="inline", song_layout="standard",
@@ -527,6 +530,46 @@ class ArtTests(Base):
         self.assertIn(app.art_name("https://a/keep"), app.art_cached)
         self.assertNotIn(app.art_name("https://a/old"), app.art_cached)
         self.assertIn("c" + "0" * 24, app.art_cached)
+
+
+class FlowColorsTests(Base):
+    def test_setting_and_recent_colors(self):
+        c = app.app.test_client()
+        app.app.secret_key = b"x" * 32
+        app.auth.clear()
+        c.post("/settings/display", data={"layout": "coverflow", "flow_colors": "on", "progress": "on"})
+        self.assertTrue(app.display["flow_colors"])
+        self.assertTrue(c.get("/current").get_json()["flow_colors"])
+        line = json.loads(shazam_line("Song", "Band"))
+        line["track"]["images"]["joecolor"] = "b:013569p:d7e0dds:c3d6df"
+        app.accept_track(app.parse_track(json.dumps(line)))
+        item = c.get("/api/recent").get_json()["items"][0]
+        self.assertEqual(item["joecolor"]["b"], "#013569")
+        html = c.get("/").get_data(as_text=True)
+        self.assertIn('name="flow_colors" checked', html)
+        self.assertIn('class="mini"', html)
+        c.post("/settings/display", data={"layout": "coverflow"})
+        self.assertFalse(app.display["flow_colors"])
+
+    def test_cover_color_kept(self):
+        c = app.app.test_client()
+        app.app.secret_key = b"x" * 32
+        app.auth.clear()
+        app.accept_track(app.parse_track(shazam_line("Song", "Band")))
+        item = c.get("/api/recent").get_json()["items"][0]
+        key = item["art_key"]
+        self.assertEqual(key, app.art_name(app.history[-1]["album_art"]))
+        self.assertEqual(item["art_color"], "")
+        self.assertEqual(c.post("/api/art-color", json={"key": key, "color": "#12AB34"}).status_code, 204)
+        self.assertEqual(c.get("/api/recent").get_json()["items"][0]["art_color"], "#12ab34")
+        self.assertEqual(c.get("/current").get_json()["art_color"], "#12ab34")
+        with open(os.path.join(app.DATA_DIR, "art_colors.json")) as f:
+            self.assertEqual(json.load(f), {key: "#12ab34"})
+        self.assertEqual(c.post("/api/art-color", json={"key": "../x", "color": "#000000"}).status_code, 400)
+        self.assertEqual(c.post("/api/art-color", json={"key": key, "color": "red"}).status_code, 400)
+        r = c.post("/api/art-color", json={"key": key, "color": "#000000"},
+                   environ_base={"REMOTE_ADDR": "192.168.1.9"})
+        self.assertEqual(r.status_code, 403)
 
 
 if __name__ == "__main__":
