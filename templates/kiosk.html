@@ -6,12 +6,16 @@
 // it at the screen's own resolution, as --force-device-scale-factor does under X.
 const PAGE_ZOOM = +new URLSearchParams(location.search).get('zoom') || 1;
 if (PAGE_ZOOM !== 1) document.documentElement.style.zoom = PAGE_ZOOM;
+// CSS zoom scales vw and vh too (100vh is 1.5 screens tall at zoom 1.5), so the styles below
+// size things with --vw and --vh: 1% of the screen, whatever the zoom.
+document.documentElement.style.setProperty('--zoom', PAGE_ZOOM);
 </script>
 <meta charset="UTF-8" />
 <title>SongRec Pi</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 
 <style>
+:root { --zoom:1; --vw:calc(1vw / var(--zoom)); --vh:calc(1vh / var(--zoom)); }
 :root {
     --panel-bg: rgba(20,20,20,0.55);
     --fallback-bg-1: #202020;
@@ -22,8 +26,8 @@ if (PAGE_ZOOM !== 1) document.documentElement.style.zoom = PAGE_ZOOM;
 html,body {
     margin:0;
     padding:0;
-    width:100vw;
-    height:100vh;
+    width:calc(100 * var(--vw));
+    height:calc(100 * var(--vh));
     overflow:hidden;
     font-family:var(--font, Arial, sans-serif);   /* the Display tab's font */
     background:linear-gradient(135deg,var(--fallback-bg-1),var(--fallback-bg-2));
@@ -49,8 +53,8 @@ body {
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
     box-sizing:border-box;
-    max-width:calc(100vw - 10px);
-    max-height:calc(100vh - 10px);
+    max-width:calc(calc(100 * var(--vw)) - 10px);
+    max-height:calc(calc(100 * var(--vh)) - 10px);
     overflow:visible;
     position:relative;
     transition:opacity 1.5s ease;
@@ -188,11 +192,10 @@ body:not(.view-song) #panel { opacity:0; visibility:hidden; }
 #idle span { display:inline-flex; align-items:center; gap:0.35em; }
 #idle svg { width:1em; height:1em; flex-shrink:0; }
 body.view-listening #idle, body.view-checking #idle, body.view-quiet #idle, body.view-muted #idle { opacity:1; }
-body.view-listening #idle, body.view-checking #idle { animation:breathe 4s ease-in-out infinite; }
-body.view-quiet #idle { color:rgba(255,255,255,0.35); }      /* still after QUIET_AFTER */
+body.view-quiet #idle { color:rgba(255,255,255,0.35); }      /* dimmer after QUIET_AFTER */
 body.view-muted #idle { color:rgb(235,87,87); }
 body.offline:not(.view-muted):not(.view-checking) #idle,
-body.no-mic:not(.view-muted):not(.view-checking) #idle { color:rgb(255,180,80); animation:none; }
+body.no-mic:not(.view-muted):not(.view-checking) #idle { color:rgb(255,180,80); }
 body.label-bottom:not(.view-checking) #idle {
     align-items:flex-end;
     padding:0 14px 8px;
@@ -291,11 +294,6 @@ body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding-top
 .cf-info .rh-t { font-size:1.35rem; font-weight:600; }
 .cf-info .rh-a { font-size:1rem; margin-top:3px; }
 
-@keyframes breathe {
-    0%,100% { color:rgba(255,255,255,0.35); }
-    50%     { color:rgba(255,255,255,0.7); }
-}
-
 /* Only the song view is colored; listening, connecting and muted are plain black */
 body.view-loading, body.view-listening, body.view-quiet, body.view-checking, body.view-muted { background:#000 !important; }
 
@@ -322,7 +320,7 @@ body.qr-open #settingsQr {
     display:flex;
     align-items:center;
     justify-content:space-evenly;
-    padding-bottom:4vh;
+    padding-bottom:calc(4 * var(--vh));
     box-sizing:border-box;
     background:#000;
     color:#ddd;
@@ -333,12 +331,12 @@ body.qr-open #settingsQr {
     display:flex;
     flex-direction:column;
     align-items:center;
-    gap:1.5vh;
-    width:42vw;
+    gap:calc(1.5 * var(--vh));
+    width:calc(42 * var(--vw));
 }
 #settingsQr img {
-    width:min(38vw, 58vh);
-    height:min(38vw, 58vh);
+    width:min(calc(38 * var(--vw)), calc(58 * var(--vh)));
+    height:min(calc(38 * var(--vw)), calc(58 * var(--vh)));
     background:#fff;
     border-radius:8px;
     image-rendering:pixelated;
@@ -396,17 +394,17 @@ body.qr-open #settingsQr {
     flex-direction:column;
     align-items:center;
     justify-content:center;
-    gap:2vh;
+    gap:calc(2 * var(--vh));
     color:#fff;
     text-align:center;
 }
 body.view-setup #setup { display:flex; }
 #setup h1 { margin:0; font-size:1.25rem; font-weight:600; }
-.qr-row { display:flex; gap:16vw; justify-content:center; }
-.qr-cell { display:flex; flex-direction:column; align-items:center; gap:1vh; }
+.qr-row { display:flex; gap:calc(16 * var(--vw)); justify-content:center; }
+.qr-cell { display:flex; flex-direction:column; align-items:center; gap:calc(1 * var(--vh)); }
 .qr-cell img {
-    width:min(30vw, 52vh);
-    height:min(30vw, 52vh);
+    width:min(calc(30 * var(--vw)), calc(52 * var(--vh)));
+    height:min(calc(30 * var(--vw)), calc(52 * var(--vh)));
     background:#fff;
     border-radius:8px;
     image-rendering:pixelated;
@@ -440,7 +438,7 @@ html, body, body * {
       <div id="recentPage"></div>
       <div id="recentFoot" class="rh-label"></div>
   </div>
-  <div id="idle">Listening&hellip;</div>
+  <div id="idle"><span>Listening&hellip;</span></div>
   <div id="holdRing"></div>
   <div id="settingsQr">
       <div class="col">
