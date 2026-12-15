@@ -1812,7 +1812,7 @@ def history_art():
         return saved("That song isn't in the history any more.", False, "history")
     if f.get("action") == "reset":
         set_override(song, None)
-        return saved("Back to Shazam's cover for “%s”." % song["title"], True, "history")
+        return saved("Back to Shazam's Album Art for “%s”." % song["title"], True, "history")
     upload = request.files.get("image")
     data = upload.read(ART_MAX_BYTES + 1) if upload else b""
     url = f.get("url", "").strip()
@@ -1832,10 +1832,10 @@ def history_art():
         write_art(name, data)
     except OSError:
         log.exception("Couldn't save a cover")
-        return saved("Couldn't save the cover on the Pi.", False, "history")
+        return saved("Couldn't save the Album Art on the Pi.", False, "history")
     set_override(song, name)
     log.info("Own cover set: %s - %s", song["artist"], song["title"])
-    return saved("New cover saved for “%s”." % song["title"], True, "history")
+    return saved("New Album Art saved for “%s”." % song["title"], True, "history")
 
 
 # --------------------------------------------------------------------------------------

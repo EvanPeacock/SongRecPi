@@ -11,17 +11,19 @@
                 <div class="artist">{{ item.artist }}{% if item.album %} · {{ item.album }}{% endif %}{% if item.year %} ({{ item.year }}){% endif %}</div>
                 <div class="when">{{ item.time | hhmm }}{% if item.genre %} · {{ item.genre }}{% endif %}{% if item.label %} · {{ item.label }}{% endif %}</div>
                 <div class="links">
-                    {% if item.preview %}<button type="button" class="play" data-src="{{ item.preview }}" aria-label="Play a preview">▶ Preview</button>{% endif %}
                     {% for link in item.links %}<a href="{{ link.url }}" target="_blank" rel="noopener">{{ link.name }}</a>{% endfor %}
                     {% if item.lyrics and item.key %}<button type="button" class="lyr" data-key="{{ item.key }}">Lyrics</button>{% endif %}
-                    <button type="button" class="edit">{{ "Cover & version" if item.versions else "Cover" }}</button>
+                    <button type="button" class="edit">{{ "Album Art & Version" if item.versions else "Album Art" }}</button>
                 </div>
             </div>
-            <form method="POST" action="/history/block" class="wrong" data-title="{{ item.title }}">
-                <input type="hidden" name="time" value="{{ item.time }}">
-                <input type="hidden" name="title" value="{{ item.title }}">
-                <button type="submit" class="small block" title="Block: remove this song from history and never show it again">Block</button>
-            </form>
+            <div class="side">
+                <form method="POST" action="/history/block" class="wrong" data-title="{{ item.title }}">
+                    <input type="hidden" name="time" value="{{ item.time }}">
+                    <input type="hidden" name="title" value="{{ item.title }}">
+                    <button type="submit" class="small block" title="Block: remove this song from history and never show it again">Block</button>
+                </form>
+                {% if item.preview %}<button type="button" class="play" data-src="{{ item.preview }}" aria-label="Play a preview">▶ Preview</button>{% endif %}
+            </div>
             {% if item.lyrics and item.key %}<div class="lyrics" hidden></div>{% endif %}
             <div class="edit-box" hidden>
                 {% if item.versions %}
@@ -41,21 +43,21 @@
                 {% endfor %}
                 {% endif %}
                 <div class="suggest" data-time="{{ item.time }}" data-title="{{ item.title }}">
-                    <div class="edit-head">Covers from Shazam, Apple Music and Deezer (tap one to use it):</div>
+                    <div class="edit-head">Album Art from Shazam, Apple Music and Deezer (tap one to use it):</div>
                     <div class="covers"></div>
                 </div>
                 <form method="POST" action="/history/art" enctype="multipart/form-data" class="artform">
                     <input type="hidden" name="time" value="{{ item.time }}">
                     <input type="hidden" name="title" value="{{ item.title }}">
-                    <div class="edit-head">{{ "Your own cover is showing. Change it:" if item.custom_art else "Or use your own:" }}</div>
+                    <div class="edit-head">{{ "Your own Album Art is showing. Change it:" if item.custom_art else "Or use your own:" }}</div>
                     <div class="own-row">
                         <label class="file-pick"><input type="file" name="image" accept="image/*">Choose a photo</label>
                         <span class="file-name">No photo chosen</span>
                     </div>
                     <input type="text" name="url" placeholder="…or paste an image link (https://)" autocomplete="off">
                     <div class="edit-actions">
-                        <button type="submit" class="small">Save cover</button>
-                        {% if item.custom_art %}<button type="submit" name="action" value="reset" class="small secondary">Use Shazam's cover</button>{% endif %}
+                        <button type="submit" class="small">Save Album Art</button>
+                        {% if item.custom_art %}<button type="submit" name="action" value="reset" class="small secondary">Use Shazam's Album Art</button>{% endif %}
                     </div>
                 </form>
             </div>

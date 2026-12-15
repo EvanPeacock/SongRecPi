@@ -25,7 +25,7 @@
         .panel-head h3 { margin: 0; }
         .history { list-style: none; padding: 0; margin: 0; }
         .history li { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px 0; border-bottom: 1px solid #222; }
-        .history li > .lyrics, .history li > .edit-box { flex: 0 0 100%; box-sizing: border-box; margin-top: 0; }
+        .history li > .lyrics, .history li > .edit-box { flex: 0 0 100%; min-width: 0; box-sizing: border-box; margin-top: 0; }
         .history .art { width: 48px; height: 48px; }
         .history .when { color: #777; font-size: 12px; }
         .links { margin-top: 4px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 2px 12px; }
@@ -48,7 +48,10 @@
         details.day summary span:first-child { flex: 1; }
         details.day .count { color: #777; font-size: 13px; font-weight: normal; }
         .history li:last-child { border-bottom: none; }
-        .history .wrong { margin-left: auto; align-self: center; }
+        .history .side { margin-left: auto; display: flex; flex-direction: column; justify-content: center; gap: 6px; width: 92px; flex-shrink: 0; }
+        .history .side button { width: 100%; min-height: 36px; }
+        button.play { margin: 0; padding: 4px 8px; background: none; color: var(--accent); border: 1px solid var(--accent); font-size: 12px; font-weight: 600; white-space: nowrap; }
+        button.play.on { background: var(--accent); color: var(--accent-text); }
         button.block { background: none; color: rgb(235,87,87); border: 1px solid rgba(235,87,87,0.6); font-weight: 600; font-size: 12px; padding: 4px 10px; }
         button.ghost { background: none; color: #777; border: 1px solid #333; font-weight: normal; font-size: 12px; padding: 4px 8px; white-space: nowrap; }
         .blocked { margin-top: 24px; }
@@ -82,18 +85,19 @@
         .legend i { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
         .legend span { color: #888; margin-left: auto; padding-left: 8px; }
         .explicit { display: inline-block; font-size: 10px; line-height: 14px; padding: 0 4px; margin-left: 6px; border-radius: 3px; background: #555; color: #eee; vertical-align: 2px; font-weight: 700; }
-        .links button.play, .links button.lyr, .links button.edit { width: auto; margin: 0; padding: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: normal; }
-        .links button.play.on { font-weight: 700; }
-        .lyrics { margin-top: 8px; padding: 10px; background: #181818; border-radius: 8px; font-size: 14px; line-height: 1.5; color: #ccc; max-height: 320px; overflow-y: auto; }
+        .links button.lyr, .links button.edit { width: auto; margin: 0; padding: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: normal; }
+                .lyrics { margin-top: 8px; padding: 10px; background: #181818; border-radius: 8px; font-size: 14px; line-height: 1.5; color: #ccc; max-height: 320px; overflow-y: auto; }
         .edit-box { margin-top: 8px; padding: 10px; background: #181818; border-radius: 8px; font-size: 14px; }
         .edit-box[hidden] { display: none; }
         .edit-head { color: #999; font-size: 13px; margin: 2px 0 6px; }
-        .edit-box form.version { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid #262626; }
+        .edit-box form.version { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid #262626; min-width: 0; }
+        .edit-box form.version .meta { min-width: 0; }
+        .edit-box form.version button { flex-shrink: 0; }
         .edit-box form.version .art { width: 40px; height: 40px; border-radius: 6px; }
         .edit-box input[type=text] { margin: 6px 0; font-size: 14px; padding: 10px; }
         .edit-actions { display: flex; gap: 8px; margin-top: 4px; }
         .edit-actions button { flex: 1; padding: 10px 12px; }
-        .covers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        .covers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
         .covers p { grid-column: 1 / -1; margin: 0; color: #777; font-size: 13px; }
         .covers button { width: auto; min-width: 0; margin: 0; padding: 0; background: none; color: #999; font: inherit; font-size: 11px; font-weight: normal; text-align: left; }
         .covers img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: #262626; }
@@ -226,7 +230,7 @@
                 ("rows", "Rows", "Three songs at a time in a list."),
                 ("single", "One at a time", "One song at a time, as big as the now-playing screen."),
                 ("columns", "Two columns", "Two songs side by side with large album art."),
-                ("coverflow", "Cover Flow", "Covers glide past in 3D, looping; the one in front shows its title."),
+                ("coverflow", "Cover Flow", "Album art glides past in 3D, looping; the one in front shows its title."),
                 ("off", "Off", "Just “Listening…”, no songs."),
             ] %}
             <label class="choice">
@@ -251,12 +255,12 @@
                 <label class="choice sub-choice">
                     <input type="checkbox" name="single_big" {% if display.single_big %}checked{% endif %}>
                     {{ mini("single_big") }}
-                    <span><b>Big art</b>The cover as tall as the screen allows, on the left; the song beside it.</span>
+                    <span><b>Big art</b>The album art as tall as the screen allows, on the left; the song beside it.</span>
                 </label>
                 {% elif value == "coverflow" %}
                 <label class="choice sub-choice">
                     <input type="checkbox" name="flow_reflections" {% if display.flow_reflections %}checked{% endif %}>
-                    <span><b>Reflections</b>A faded mirror image under each cover.</span>
+                    <span><b>Reflections</b>A faded mirror image under the album art.</span>
                 </label>
                 {% endif %}
             </div>
@@ -287,8 +291,8 @@
             </div>
             <h3>Song screen</h3>
             {% for value, name, desc in [
-                ("standard", "Standard", "The cover and the song in a box in the middle of the screen."),
-                ("big", "Big art", "The cover as tall as the screen allows, on the left; the song beside it."),
+                ("standard", "Standard", "The album art and the song in a box in the middle of the screen."),
+                ("big", "Big art", "The album art as tall as the screen allows, on the left; the song beside it."),
             ] %}
             <label class="choice">
                 <input type="radio" name="song_layout" value="{{ value }}" {% if display.song_layout == value %}checked{% endif %}>
@@ -331,9 +335,9 @@
             </label>
             <h3>Song screen colors</h3>
             {% for value, name, desc, flag, flag_name, flag_desc in [
-                ("shazam", "From Shazam", "Apple Music's palette for the cover: a background and matching text colors (falls back to the album art when a song has none).",
+                ("shazam", "From Shazam", "Apple Music's palette for the album art: a background and matching text colors (falls back to the album art when a song has none).",
                  "dark_only", "Dark backgrounds only", "When the background is light, it swaps with the text color."),
-                ("art", "From the album art", "The background is mixed from the cover's own colors.",
+                ("art", "From the album art", "The background is mixed from the album art's own colors.",
                  "panel", "Dark box behind the song", "A see-through dark box behind the cover and text (just the text with Big art)."),
             ] %}
             <label class="choice">
@@ -697,7 +701,7 @@
             sg.dataset.loaded = 1;
             var grid = sg.querySelector('.covers'), row = sg.closest('li');
             function say(text) { grid.innerHTML = ''; var p = document.createElement('p'); p.textContent = text; grid.appendChild(p); }
-            say('Looking for covers…');
+            say('Looking for Album Art…');
             fetch('/history/art/suggest?time=' + encodeURIComponent(sg.dataset.time) + '&title=' + encodeURIComponent(sg.dataset.title),
                   {cache: 'no-store'})
                 .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
@@ -726,10 +730,10 @@
                             b.appendChild(img); b.appendChild(cap);
                             grid.appendChild(b);
                         });
-                        if (!grid.children.length) say('No other covers found. You can still use your own below.');
+                        if (!grid.children.length) say('No other Album Art found. You can still use your own below.');
                     });
                 })
-                .catch(function () { delete sg.dataset.loaded; say('Couldn\'t look for covers just now (is the Pi online?).'); });
+                .catch(function () { delete sg.dataset.loaded; say('Couldn\'t look for Album Art just now (is the Pi online?).'); });
         }
         document.getElementById('historyList').addEventListener('change', function (e) {
             if (e.target.matches('.file-pick input')) {

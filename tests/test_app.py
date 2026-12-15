@@ -534,7 +534,7 @@ class ArtTests(Base):
         self.assertEqual(self.c.get(d["album_art"]).mimetype, "image/png")
         html = self.c.get("/history").get_data(as_text=True)
         self.assertIn(d["album_art"], html)
-        self.assertIn("Use Shazam's cover", html)
+        self.assertIn("Use Shazam's Album Art", html)
         self.c.post("/history/art", headers=h, data={"time": "1000", "title": "Song", "action": "reset"})
         self.assertEqual(self.c.get("/current").get_json()["album_art"], "https://example.com/1.jpg")
         self.assertFalse(os.path.exists(os.path.join(app.ART_DIR, d["album_art"][5:])))
@@ -546,7 +546,7 @@ class ArtTests(Base):
         self.assertEqual(len(app.history), 1)
         self.assertEqual([v["key"] for v in app.history[0]["versions"]], ["2"])
         html = self.c.get("/history").get_data(as_text=True)
-        self.assertIn("Cover &amp; version", html)
+        self.assertIn("Album Art &amp; Version", html)
         r = self.c.post("/history/version", headers={"X-Requested-With": "fetch"},
                         data={"time": "1000", "title": "Song", "index": "0"})
         self.assertTrue(r.get_json()["ok"])
