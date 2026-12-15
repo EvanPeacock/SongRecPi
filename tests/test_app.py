@@ -173,6 +173,44 @@ class PositionTests(Base):
         self.assertEqual(len(app.history), 1)
 
 
+class SameSongTests(Base):
+    def test_versions_are_the_same_song(self):
+        s = lambda t, a: {"title": t, "artist": a}
+        self.assertTrue(app.same_song(s("The Hustle", "Van McCoy"), s("The Hustle (Original Mix)", "Van McCoy")))
+        self.assertTrue(app.same_song(s("The Hustle", "Van McCoy"),
+                                      s("The Hustle", "Van McCoy & The Soul City Symphony")))
+        self.assertTrue(app.same_song(s("Dreams - 2004 Remaster", "Fleetwood Mac"), s("Dreams", "Fleetwood Mac")))
+        self.assertFalse(app.same_song(s("Dreams", "Fleetwood Mac"), s("Dreams", "The Cranberries")))
+        self.assertFalse(app.same_song(s("Closer", "Kings of Leon"), s("Closer to Fine", "Kings of Leon")))
+
+    def test_screen_keeps_its_version(self):
+        a = app.parse_track(shazam_line("The Hustle", "Van McCoy", key="1"))
+        b = app.parse_track(shazam_line("The Hustle", "Van McCoy & The Soul City Symphony", key="2"))
+        app.accept_track(a, now=1000)
+        app.accept_track(b, now=1010)
+        self.assertEqual(app.current_track["artist"], "Van McCoy")
+        self.assertEqual(len(app.history), 1)
+
+    def test_collapse_repeats(self):
+        h = [{"title": "The Hustle", "artist": "Van McCoy", "time": 1000},
+             {"title": "The Hustle (Original Mix)", "artist": "Van McCoy", "time": 1050},
+             {"title": "The Hustle", "artist": "Van McCoy & The Soul City Symphony", "time": 1060},
+             {"title": "Closer", "artist": "Kings of Leon", "time": 1100},
+             {"title": "Closer", "artist": "Kings of Leon", "time": 1100 + app.HISTORY_REPEAT_SECS}]
+        self.assertEqual([x["time"] for x in app.collapse_repeats(h)], [1000, 1100, 1100 + app.HISTORY_REPEAT_SECS])
+
+    def test_block_stays_exact(self):
+        app.blocked.append({"title": "The Hustle (Remix)", "artist": "Van McCoy"})
+        self.assertFalse(app.is_blocked({"title": "The Hustle", "artist": "Van McCoy"}))
+
+    def test_interval_args(self):
+        with mock.patch.object(app.subprocess, "run") as run:
+            run.return_value.stdout = "--every-match  ...  -i, --request-interval <request-interval>"
+            self.assertEqual(app.songrec_extra_args(), ["--every-match", "--request-interval", str(app.SONGREC_INTERVAL)])
+            run.return_value.stdout = "--every-match"     # 0.6.2: no interval option
+            self.assertEqual(app.songrec_extra_args(), ["--every-match"])
+
+
 class HistoryTests(Base):
     def test_repeat_not_logged_twice(self):
         app.accept_track(app.parse_track(shazam_line("A", "X")), now=1000)

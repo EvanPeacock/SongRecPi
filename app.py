@@ -119,6 +119,11 @@ STABLE_RUN_SECS = 60   # a run longer than this resets the backoff
 # reported on every match, not just when it changes, so skips within a song move the progress
 # bar. A new position closer than this (seconds) to where the bar already is, is ignored.
 POSITION_SLACK = 3.0
+# How often songrec asks Shazam (seconds; songrec 0.6.3+). Its own default is 10, to make
+# rate-limiting less likely; 4 is what 0.6.2 always used, for months without a block. Each
+# request sends the last 12 s of sound either way, so this only changes how soon a new song
+# or a skip shows (half the interval sooner, on average).
+SONGREC_INTERVAL = int(os.environ.get("SONGREC_INTERVAL", "4"))
 
 # Logging
 logging.basicConfig(
@@ -213,6 +218,15 @@ def load_persisted_state():
     blocked = [b for b in loaded_blocked if isinstance(b, dict)] if isinstance(loaded_blocked, list) else []
     loaded = _load_json("history.json", [])
     history = loaded[-HISTORY_MAX:] if isinstance(loaded, list) else []
+    cleaned = collapse_repeats(history)
+    if len(cleaned) != len(history):
+        backup = os.path.join(DATA_DIR, "history.before-cleanup.json")
+        if not os.path.exists(backup):
+            _save_json("history.before-cleanup.json", history)
+        log.info("History: merged %d repeat plays (versions of one song, or left by blocking)",
+                 len(history) - len(cleaned))
+        history = cleaned
+        _save_json("history.json", history)
 
 # --------------------------------------------------------------------------------------
 # SongRec Worker
@@ -316,14 +330,56 @@ def parse_joecolor(value: Any) -> Dict[str, str]:
     return out if "b" in out else {}
 
 
-def same_song(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+def exact_song(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
     return a.get("title") == b.get("title") and a.get("artist") == b.get("artist")
+
+
+_TITLE_EXTRA = re.compile(r"\s*[\(\[][^)\]]*[\)\]]")       # "(Original Mix)", "[Remastered]"
+_ARTIST_SPLIT = re.compile(r"\s*(?:,|&|/|;|\band\b|\bx\b|\bwith\b|\bfeat\.?|\bft\.?)\s*")
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[\W_]+", " ", text.lower()).strip()
+
+
+def song_title(title: Any) -> str:
+    """The title without its extras: "The Hustle (Original Mix)" and "Song - 2011 Remaster"
+    -> "the hustle", "song"."""
+    t = _TITLE_EXTRA.sub("", str(title or ""))
+    return _plain(re.split(r"\s+-\s+", t)[0])
+
+
+def song_artists(artist: Any) -> set:
+    """"Van McCoy & The Soul City Symphony" -> {"van mccoy", "the soul city symphony"}."""
+    return {p for p in (_plain(x) for x in _ARTIST_SPLIT.split(str(artist or "").lower())) if p}
+
+
+def same_song(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    """The same song, maybe as another of Shazam's entries for it (a remaster, a "mix", the
+    orchestra credited too): the same title without its extras, and an artist in common."""
+    if exact_song(a, b):
+        return True
+    title = song_title(a.get("title"))
+    return bool(title) and title == song_title(b.get("title")) and \
+        bool(song_artists(a.get("artist")) & song_artists(b.get("artist")))
+
+
+def collapse_repeats(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Plays of the same song within HISTORY_REPEAT_SECS of the one before count once (like
+    accept_track does as they come in): versions flip-flopping, or plays that blocking a wrong
+    match in between left side by side."""
+    out: List[Dict[str, Any]] = []
+    for h in items:
+        if out and same_song(out[-1], h) and h.get("time", 0) - out[-1].get("time", 0) < HISTORY_REPEAT_SECS:
+            continue
+        out.append(h)
+    return out
 
 
 def is_blocked(t: Dict[str, Any]) -> bool:
     """Same title and artist, or the same Shazam key, or the same ISRC (the recording's
     industry id: catches the same recording under a different title)."""
-    return any(same_song(t, b) or any(t.get(k) and t.get(k) == b.get(k) for k in ("key", "isrc"))
+    return any(exact_song(t, b) or any(t.get(k) and t.get(k) == b.get(k) for k in ("key", "isrc"))
                for b in blocked)
 
 
@@ -425,6 +481,10 @@ def accept_track(t: Dict[str, Any], now: Optional[int] = None):
     now = int(time.time()) if now is None else now
     removed_blip = None
     with track_lock:
+        if current_track["updated"] > 0 and same_song(t, current_track) and not exact_song(t, current_track):
+            # Another of Shazam's entries for the song on screen: keep showing the one it is.
+            t = dict(t, **{k: current_track.get(k) for k in ("title", "artist", "album_art", "joecolor",
+                                                              "explicit", "adamid")})
         changed = not same_song(t, current_track) or t["album_art"] != current_track["album_art"]
         if not same_song(t, current_track) or not current_track.get("duration"):
             current_track["duration"] = durations.get(t.get("adamid"), 0)
@@ -487,13 +547,17 @@ def terminate_songrec():
 
 
 def songrec_extra_args() -> List[str]:
-    """--every-match if this songrec has it (SongRecPi's patched build); stock songrec doesn't."""
+    """--every-match if this songrec has it (SongRecPi's patched build), and --request-interval
+    (songrec 0.6.3+; 0.6.2 always asks every 4 s)."""
     try:
         out = subprocess.run([SONGREC_PATH, "listen", "--help"], capture_output=True, text=True,
                              timeout=10).stdout
     except Exception:
         return []
-    return ["--every-match"] if "--every-match" in out else []
+    args = ["--every-match"] if "--every-match" in out else []
+    if "--request-interval" in out and SONGREC_INTERVAL > 0:
+        args += ["--request-interval", str(SONGREC_INTERVAL)]
+    return args
 
 
 def run_songrec_once():
@@ -599,7 +663,7 @@ def block_song(when: int, title: Optional[str] = None) -> Optional[Dict[str, Any
         entry = {k: match.get(k, "") for k in ("title", "artist", "key", "isrc", "album_art")}
         if not is_blocked(entry):
             blocked.append(entry)
-        history[:] = [h for h in history if not is_blocked(h)]
+        history[:] = collapse_repeats([h for h in history if not is_blocked(h)])
         if same_song(entry, current_track):
             current_track["updated"] = 0   # off the screen now
         snap_h, snap_b = list(history), list(blocked)
