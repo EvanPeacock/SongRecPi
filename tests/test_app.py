@@ -39,7 +39,8 @@ class Base(unittest.TestCase):
         app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
         app.display.update(layout="rows", range="latest", label="center", confirm=False, font="classic", titles="inline", song_layout="standard",
-                           progress=True, colors="art", dark_only=False, panel=True)
+                           progress=True, colors="art", dark_only=False, panel=True, flow_colors=False,
+                           flow_reflections=True, single_big=False, bold_text=False)
         app.muted = False
 
 
@@ -550,6 +551,20 @@ class FlowColorsTests(Base):
         self.assertIn('class="mini"', html)
         c.post("/settings/display", data={"layout": "coverflow"})
         self.assertFalse(app.display["flow_colors"])
+
+    def test_layout_options(self):
+        c = app.app.test_client()
+        app.app.secret_key = b"x" * 32
+        app.auth.clear()
+        self.assertTrue(app.display["flow_reflections"])
+        c.post("/settings/display", data={"layout": "single", "single_big": "on", "bold_text": "on"})
+        d = c.get("/current").get_json()
+        self.assertEqual((d["single_big"], d["bold_text"], d["flow_reflections"]), (True, True, False))
+        html = c.get("/").get_data(as_text=True)
+        self.assertIn('name="single_big" checked', html)
+        self.assertNotIn('data-for="single" hidden', html)   # the picked layout's options show
+        self.assertIn('data-for="rows" hidden', html)
+        self.assertEqual(html.count('id="flowColorsOpt"'), 1)
 
     def test_cover_color_kept(self):
         c = app.app.test_client()

@@ -102,6 +102,12 @@ body {
 .rows .paren-newline { display:inline; }
 .rows .paren-subtitle { display:inline; margin:0; line-height:1; vertical-align:middle; position:relative; top:-0.12em; }
 .rows .paren-newline::before, .rows .paren-subtitle::before { content:'\00B7'; margin:0 0.4em; }
+/* "Bold text" (Display tab): artists, albums, labels and subtitles in the font's bold, and a
+   little less faded, for thin fonts read from across the room. */
+body.bold-text .track-artist, body.bold-text .rh-a, body.bold-text .rh-al, body.bold-text .rh-label,
+body.bold-text #idle, body.bold-text .paren-subtitle { font-weight:700; }
+body.bold-text .rh-al { color:rgba(255,255,255,0.7); }
+body.bold-text .paren-subtitle { opacity:0.9; }
 .track-title.clamp2 { -webkit-line-clamp:2; }
 .track-title.clamp3 { -webkit-line-clamp:3; }
 .track-title.clamp4 { -webkit-line-clamp:4; }
@@ -246,23 +252,31 @@ body.has-recent.view-muted #recent { opacity:1; visibility:visible; }
 /* A: rows */
 .rows { align-self:stretch; display:flex; flex-direction:column; gap:10px; padding:0 14px; }
 .rows .r { display:flex; gap:14px; align-items:center; min-width:0; }
-.rows .rh-art { width:82px; height:82px; border-radius:8px; }
+.rows .rh-art { width:82px; height:82px; border-radius:8px; box-shadow:0 3px 10px rgba(0,0,0,0.5); }
 .rows .m { min-width:0; }
 .rows .rh-t  { font-size:1.4rem; font-weight:600; }
 .rows .rh-a  { font-size:1.05rem; margin-top:3px; }
 .rows .rh-al { font-size:0.9rem; margin-top:2px; }
 /* B: one song at a time, at the song screen's sizes */
 .single { display:flex; gap:18px; align-items:center; padding:0 18px; max-width:100%; box-sizing:border-box; }
-.single .rh-art { width:170px; height:170px; border-radius:12px; }
+.single .rh-art { width:170px; height:170px; border-radius:12px; box-shadow:0 4px 14px rgba(0,0,0,0.5); }
 .single .m { min-width:0; }
 .single .rh-t { font-size:2rem; font-weight:600; line-height:1.18; white-space:normal;
                 display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; word-break:break-word; }
 .single .rh-a  { font-size:1.05rem; margin-top:8px; }
 .single .rh-al { font-size:0.95rem; margin-top:4px; }
+/* One at a time, "Big art": as on the song screen, the cover as tall as the space under the top
+   row, near the left edge, the song in what's left on the right. */
+body.single-big .single { align-self:stretch; gap:16px; padding:0 14px; }
+body.single-big .single .rh-art { width:calc(100 * var(--vh) - 50px); height:calc(100 * var(--vh) - 50px);
+                                  border-radius:10px; }
+body.single-big .single .m { flex:1; }
+body.single-big .single .rh-t { font-size:1.6rem; }
+body.single-big .single .rh-a { font-size:1rem; }
 /* C: two columns */
 .columns { display:flex; gap:20px; padding:0 16px; max-width:100%; box-sizing:border-box; }
 .columns .c { width:210px; min-width:0; text-align:center; }
-.columns .rh-art { width:150px; height:150px; margin:0 auto 8px; border-radius:10px; }
+.columns .rh-art { width:150px; height:150px; margin:0 auto 8px; border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,0.5); }
 .columns .rh-t  { font-size:1.3rem; font-weight:600; }
 .columns .rh-a  { font-size:1.05rem; margin-top:3px; }
 .columns .rh-al { font-size:0.9rem; margin-top:2px; }
@@ -290,6 +304,7 @@ body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding-top
 .cf-info { text-align:center; padding:0 24px; max-width:100%; box-sizing:border-box;
            margin-top:6px; transition:opacity .4s ease-in-out; }
 .cf-info.out { opacity:0; }
+body.no-refl .cf-refl { display:none; }   /* Cover Flow without reflections (Display tab) */
 .cf-info .rh-t { font-size:1.35rem; font-weight:600; }
 .cf-info .rh-a { font-size:1rem; margin-top:3px; }
 /* Recently Heard in the songs' colors: two full-screen layers behind the songs take turns,
@@ -538,7 +553,8 @@ function applyView() {
         (noMic ? ' no-mic' : '') +
         (joeOn ? ' joe' : '') + (panelOff ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
-        (flowColors.on ? ' flow-colors' : '') +
+        (flowColors.on ? ' flow-colors' : '') + (reflOn ? '' : ' no-refl') + (singleBig ? ' single-big' : '') +
+        (boldText ? ' bold-text' : '') +
         ' song-' + songLayout;
     const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : noMic ? 'nomic' :
                  off ? 'offline' : 'listening';
@@ -590,6 +606,7 @@ function splitTitle(title) {
 }
 
 let titleMode = 'inline', songLayout = 'standard';
+let reflOn = true, singleBig = false, boldText = false;   // Display tab, applied by applyView()
 function setTitle(elem, title) {
     elem.textContent = '';
     let [main, extra] = titleMode === 'inline' ? [title, ''] : splitTitle(title);
@@ -615,6 +632,14 @@ function render(data) {
     if (data.titles && data.titles !== titleMode) {
         titleMode = data.titles;
         if (recent.items && recent.items.length) drawRecent(false);
+    }
+    reflOn = data.flow_reflections !== false;
+    singleBig = !!data.single_big;
+    if (!!data.bold_text !== boldText) {
+        boldText = !!data.bold_text;
+        applyView();
+        resetLayoutAllowances();   // bold text measures wider: refit the song screen
+        fitPanel();
     }
     const settling = Date.now() - lastTap < TAP_SETTLE && data.muted !== expectMuted;
     const flowKey = !!data.flow_colors + '|' + data.colors + '|' + data.dark_only;
@@ -1078,6 +1103,41 @@ function shownItems() {
     if (recent.layout === 'coverflow') return [recent.items[flowFront % recent.items.length]];
     return recent.items.slice(recentPage * recent.per_page, (recentPage + 1) * recent.per_page);
 }
+// Several songs on screen: each song's color solid behind its own row or card (from the screen's
+// edge for the first and last), changing to the next one's across the gap between them. The
+// change is eased over extra stops, so it looks soft rather than banded. Placed from where the
+// rows or cards really are, measured once per page.
+// px the change reaches into each song's row or card, past the gap: little for rows, whose text
+// fills nearly the row's height; more for columns, where there's room beside the covers.
+const BLEND_INTO = {rows: 8, columns: 24};
+function blendBackground(cs, els) {
+    const across = recent.layout === 'columns';
+    const box = document.getElementById('flowBg').getBoundingClientRect();
+    const size = across ? box.width : box.height;
+    if (!size || els.length < cs.length) {
+        return 'linear-gradient(' + (across ? '90deg' : '180deg') + ',' +
+               cs.map((c, i) => c.base + ' ' + Math.round((i + 0.5) / cs.length * 100) + '%').join(',') + ')';
+    }
+    const spans = Array.from(els).slice(0, cs.length).map(e => {
+        const r = e.getBoundingClientRect();
+        return across ? [r.left - box.left, r.right - box.left] : [r.top - box.top, r.bottom - box.top];
+    });
+    const pct = (px) => (Math.max(0, Math.min(size, px)) / size * 100).toFixed(2) + '%';
+    const ease = (t) => t * t * (3 - 2 * t);
+    const stops = [cs[0].base + ' 0%'];
+    for (let i = 0; i + 1 < cs.length; i++) {
+        const into = BLEND_INTO[recent.layout] || 8;
+        let from = spans[i][1] - into, to = spans[i + 1][0] + into;
+        if (to <= from) to = from + 1;
+        for (let k = 0; k <= 6; k++) {
+            const t = k / 6;
+            stops.push(mixHex(cs[i].base, cs[i + 1].base, ease(t)) + ' ' + pct(from + (to - from) * t));
+        }
+    }
+    stops.push(cs[cs.length - 1].base + ' 100%');
+    return 'linear-gradient(' + (across ? '90deg' : '180deg') + ',' + stops.join(',') + ')';
+}
+
 function applyFlowColors() {
     if (!flowColors.on) return;
     const items = shownItems();
@@ -1086,8 +1146,8 @@ function applyFlowColors() {
     Promise.all(items.map(itemColors)).then(cs => {
         if (token !== flowColors.token) return;
         // Each song's text in its own colors (Cover Flow's one title uses the page's).
-        document.querySelectorAll('#recentPage .rows .r, #recentPage .columns .c, #recentPage .single')
-            .forEach((e, i) => {
+        const songEls = document.querySelectorAll('#recentPage .rows .r, #recentPage .columns .c, #recentPage .single');
+        songEls.forEach((e, i) => {
                 const c = cs[Math.min(i, cs.length - 1)];
                 e.style.setProperty('--sp', c.p);
                 e.style.setProperty('--ss', c.s);
@@ -1097,9 +1157,7 @@ function applyFlowColors() {
         root.setProperty('--flow-s', cs[0].s);           // the header, top left, over the first song
         // The status, top right: over the last column, else the first song.
         root.setProperty('--flow-st', (recent.layout === 'columns' ? cs[cs.length - 1] : cs[0]).s);
-        const bg = cs.length === 1 ? cs[0].bg
-            : 'linear-gradient(' + (recent.layout === 'columns' ? '90deg' : '180deg') + ',' +
-              cs.map((c, i) => c.base + ' ' + Math.round((i + 0.5) / cs.length * 100) + '%').join(',') + ')';
+        const bg = cs.length === 1 ? cs[0].bg : blendBackground(cs, songEls);
         if (bg === flowColors.shown) return;
         flowColors.shown = bg;
         const layers = document.querySelectorAll('#flowBg i');

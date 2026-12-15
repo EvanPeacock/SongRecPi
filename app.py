@@ -100,7 +100,8 @@ TITLE_MODES = ("inline", "newline", "subtitle", "hidden")
 # The song screen: cover and text in a box in the middle, or the cover as tall as the screen.
 SONG_LAYOUTS = ("standard", "big")
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
-DISPLAY_FLAGS = ("confirm", "progress", "dark_only", "panel", "flow_colors")   # the yes/no display settings
+DISPLAY_FLAGS = ("confirm", "progress", "dark_only", "panel", "flow_colors", "flow_reflections",
+                 "single_big", "bold_text")   # the yes/no display settings
 # Fonts for the Pi's screen: all already on Raspberry Pi OS (desktop), so nothing to download.
 # The rest of each stack is for a phone previewing them on the settings page.
 FONTS = {
@@ -176,6 +177,9 @@ display = {"layout": "rows", "range": "latest", "label": "center",   # idle scre
            "dark_only": False,   # Shazam colors: a light background swaps with the text color
            "panel": True,        # album art colors: the dark see-through box behind the text
            "flow_colors": False,  # Recently Heard in the songs' colors (Shazam's or the art's)
+           "flow_reflections": True,   # Cover Flow: the covers' reflections
+           "single_big": False,        # One at a time: the cover as tall as the screen
+           "bold_text": False,         # artists, albums and labels in bold (thin fonts)
            "titles": "inline", "song_layout": "standard"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam"}   # settings page look, streaming links
 blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
@@ -222,7 +226,8 @@ def load_persisted_state():
         display["titles"] = state["titles"]
     if state.get("font") in FONTS:
         display["font"] = state["font"]
-    for flag in ("progress", "dark_only", "panel", "flow_colors"):
+    for flag in ("progress", "dark_only", "panel", "flow_colors", "flow_reflections", "single_big",
+                 "bold_text"):
         if isinstance(state.get(flag), bool):
             display[flag] = state[flag]
     if state.get("service") in SERVICES:
@@ -1415,6 +1420,9 @@ def current():
     data["dark_only"] = display["dark_only"]
     data["panel"] = display["panel"]
     data["flow_colors"] = display["flow_colors"]
+    data["flow_reflections"] = display["flow_reflections"]
+    data["single_big"] = display["single_big"]
+    data["bold_text"] = display["bold_text"]
     data["font"] = FONTS[display["font"]][1]
     data["titles"] = display["titles"]
     data["song_layout"] = display["song_layout"]
@@ -1461,7 +1469,10 @@ def settings_display():
                      song_layout=f.get("song_layout", display["song_layout"]),
                      confirm=f.get("confirm") == "on", progress=f.get("progress") == "on",
                      dark_only=f.get("dark_only") == "on", panel=f.get("panel") == "on",
-                     flow_colors=f.get("flow_colors") == "on")
+                     flow_colors=f.get("flow_colors") == "on",
+                     flow_reflections=f.get("flow_reflections") == "on",
+                     single_big=f.get("single_big") == "on",
+                     bold_text=f.get("bold_text") == "on")
     return saved("Display settings saved." if ok else "Unknown display setting.", ok, "display")
 
 
