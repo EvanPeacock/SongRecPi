@@ -116,7 +116,7 @@
     <div class="card now">
         <div class="art" id="nowArt" {% if track.album_art and view == "song" %}style="background-image:url('{{ track.album_art }}')"{% endif %}></div>
         <div class="meta">
-            <div class="title" id="nowTitle">{{ track.title if view == "song" else ("Muted" if muted else "Listening…") }}</div>
+            <div class="title" id="nowTitle">{{ track.title if view == "song" else ("Muted" if muted else ("No Mic Found" if not mic else "Listening…")) }}</div>
             <div class="artist" id="nowArtist">{{ track.artist if view == "song" else "" }}</div>
         </div>
     </div>
@@ -515,7 +515,7 @@
         function refresh() {
             fetch('/current', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (d) {
                 var song = d.view === 'song';
-                document.getElementById('nowTitle').textContent = song ? d.title : (d.muted ? 'Muted' : 'Listening…');
+                document.getElementById('nowTitle').textContent = song ? d.title : (d.muted ? 'Muted' : d.mic === false ? 'No Mic Found' : 'Listening…');
                 document.getElementById('nowArtist').textContent = song ? d.artist : '';
                 document.getElementById('nowArt').style.backgroundImage =
                     song && d.album_art ? 'url("' + d.album_art.replace(/["\\\n]/g, '\\$&') + '")' : '';

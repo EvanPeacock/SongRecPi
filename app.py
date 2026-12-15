@@ -114,6 +114,10 @@ HISTORY_REPEAT_SECS = 30 * 60   # same song again within this window isn't logge
 
 BACKOFF_MIN = 3
 BACKOFF_MAX = 60
+# A microphone is an ALSA capture device: /dev/snd/pcmC<card>D<device>c. Without one songrec
+# just quits, so the app waits for one (checking this often, seconds) and says so on screen.
+SND_DIR = os.environ.get("SND_DIR", "/dev/snd")
+MIC_POLL = 2.0
 STABLE_RUN_SECS = 60   # a run longer than this resets the backoff
 # With a songrec that has --every-match (SongRecPi's patched build), the song playing is
 # reported on every match, not just when it changes, so skips within a song move the progress
@@ -155,6 +159,7 @@ track_lock = threading.Lock()
 stop_event = threading.Event()
 wake_event = threading.Event()   # set to wake the worker (unmute / shutdown)
 proc_ref: Optional[subprocess.Popen] = None   # reference to songrec subprocess
+mic = {"present": True}          # is a microphone plugged in (see mic_present)
 history: List[Dict[str, Any]] = []
 muted = False
 display = {"layout": "rows", "range": "latest", "label": "center",   # idle screen (settings page)
@@ -598,6 +603,27 @@ def run_songrec_once():
     log.warning("songrec exited (code=%s)", rc)
 
 
+def mic_present() -> bool:
+    """Is there an audio input (an ALSA capture device)? True where it can't tell (not Linux)."""
+    try:
+        return any(n.startswith("pcmC") and n.endswith("c") for n in os.listdir(SND_DIR))
+    except OSError:
+        return True
+
+
+def mic_worker():
+    """Keeps mic["present"] current; if the mic goes while songrec runs, stops songrec (it
+    would sit on a device that's gone) so songrec_worker waits for one instead."""
+    while not stop_event.wait(MIC_POLL):
+        present = mic_present()
+        if present != mic["present"]:
+            log.info("Microphone %s.", "plugged in" if present else "not found: waiting for one")
+            mic["present"] = present
+            wake_event.set()
+        if not present:
+            terminate_songrec()
+
+
 def songrec_worker():
     backoff = BACKOFF_MIN
     if stop_event.wait(2):  # allow audio stack to settle
@@ -610,6 +636,15 @@ def songrec_worker():
                 wake_event.wait()
                 wake_event.clear()
             backoff = BACKOFF_MIN
+            continue
+        if not mic_present():
+            mic["present"] = False
+            while not mic_present() and not muted and not stop_event.is_set():
+                wake_event.wait(MIC_POLL)
+                wake_event.clear()
+            mic["present"] = mic_present()
+            backoff = BACKOFF_MIN
+            stop_event.wait(1)   # let the new device settle
             continue
         started = time.monotonic()
         try:
@@ -985,6 +1020,7 @@ def current():
     data["muted"] = muted
     data["setup"] = wifi.read_state()
     data["online"] = wifi.online()
+    data["mic"] = mic["present"]
     data["colors"] = display["colors"]
     data["dark_only"] = display["dark_only"]
     data["panel"] = display["panel"]
@@ -1162,7 +1198,7 @@ def index():
         blocked_list = list(blocked)
     return render_template(
         "settings.html",
-        track=track, view=kiosk_view(now), muted=muted, hist=history_days(HISTORY_PAGE, now),
+        track=track, view=kiosk_view(now), muted=muted, mic=mic["present"], hist=history_days(HISTORY_PAGE, now),
         stats=history_stats(request.args.get("stats", "month"), now), blocked=blocked_list,
         saved=wifi.saved_networks(), visible=wifi.visible_networks(), display=display,
         urls=settings_urls(), auth_user=auth.get("username", ""),
@@ -1504,6 +1540,7 @@ signal.signal(signal.SIGINT, shutdown_signal)
 def start_background_threads():
     t1 = threading.Thread(target=songrec_worker, name="songrec-worker", daemon=True)
     t1.start()
+    threading.Thread(target=mic_worker, name="mic-worker", daemon=True).start()
     return [t1]
 
 # --------------------------------------------------------------------------------------

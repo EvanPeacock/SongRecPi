@@ -211,6 +211,25 @@ class SameSongTests(Base):
             self.assertEqual(app.songrec_extra_args(), ["--every-match"])
 
 
+class MicTests(Base):
+    def test_capture_device_is_a_mic(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(app, "SND_DIR", d):
+                open(os.path.join(d, "pcmC0D0p"), "w").close()    # playback only (HDMI)
+                self.assertFalse(app.mic_present())
+                open(os.path.join(d, "pcmC2D0c"), "w").close()    # a USB mic
+                self.assertTrue(app.mic_present())
+        with mock.patch.object(app, "SND_DIR", "/nonexistent"):
+            self.assertTrue(app.mic_present())                    # can't tell: assume yes
+
+    def test_current_reports_it(self):
+        c = app.app.test_client()
+        app.mic["present"] = False
+        self.assertFalse(c.get("/current").get_json()["mic"])
+        app.mic["present"] = True
+
+
 class HistoryTests(Base):
     def test_repeat_not_logged_twice(self):
         app.accept_track(app.parse_track(shazam_line("A", "X")), now=1000)

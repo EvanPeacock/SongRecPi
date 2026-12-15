@@ -185,7 +185,8 @@ body.view-listening #idle, body.view-checking #idle, body.view-quiet #idle, body
 body.view-listening #idle, body.view-checking #idle { animation:breathe 4s ease-in-out infinite; }
 body.view-quiet #idle { color:rgba(255,255,255,0.35); }      /* still after QUIET_AFTER */
 body.view-muted #idle { color:rgb(235,87,87); }
-body.offline:not(.view-muted):not(.view-checking) #idle { color:rgb(255,180,80); animation:none; }
+body.offline:not(.view-muted):not(.view-checking) #idle,
+body.no-mic:not(.view-muted):not(.view-checking) #idle { color:rgb(255,180,80); animation:none; }
 body.label-bottom:not(.view-checking) #idle {
     align-items:flex-end;
     padding:0 14px 8px;
@@ -506,15 +507,18 @@ function applyView() {
     const bottom = hasRecent || labelStyle === 'bottom';
     const off = isOffline();
     document.body.className = 'view-' + view + (qrOpen ? ' qr-open' : '') + (off ? ' offline' : '') +
+        (noMic ? ' no-mic' : '') +
         (joeOn ? ' joe' : '') + (panelOff ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
         ' song-' + songLayout;
-    const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : off ? 'offline' : 'listening';
+    const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : noMic ? 'nomic' :
+                 off ? 'offline' : 'listening';
     if (kind !== labelKind) {
         labelKind = kind;
         document.getElementById('idle').innerHTML =
             kind === 'checking' ? '<span>Connecting to Wi-Fi…</span>' :
             kind === 'muted' ? '<span>' + MIC_OFF + 'Muted</span>' :
+            kind === 'nomic' ? '<span>' + MIC_OFF + 'No Mic Found</span>' :
             kind === 'offline' ? '<span>' + WIFI_OFF + 'No Internet</span>' : '<span>Listening…</span>';
     }
 }
@@ -522,7 +526,7 @@ function applyView() {
 // No internet for a couple of minutes (songrec needs it to look songs up): the label
 // says so in amber, and the settings screen points at Wi-Fi Setup.
 const NET_LOST_MS = 120000;
-let offlineSince = 0;
+let offlineSince = 0, noMic = false;   // noMic: no audio input plugged in (from /current)
 function trackOnline(online) {
     if (online === false) offlineSince = offlineSince || Date.now();
     else offlineSince = 0;
@@ -590,6 +594,7 @@ function render(data) {
     }
     if (!settling) view = data.view || 'listening';
     trackOnline(data.online);
+    noMic = data.mic === false;
     applyView();
     if (view === 'setup') renderSetup(data.setup);
     if (!updateResultShown && view !== 'loading') showUpdateResult();
