@@ -235,6 +235,11 @@ if [ "$ACTION" = uninstall ]; then
     fi
     as_root rm -f /etc/systemd/system/songrec.service /etc/systemd/system/wifi-portal.service \
         /etc/systemd/system/songrecpi-update.service
+    if [ -f "$STATE/tmp-mount-added" ]; then   # /tmp back on the card from the next boot
+        as_root systemctl disable --quiet tmp.mount || true
+        as_root rm -f /etc/systemd/system/tmp.mount
+        echo "  /tmp goes back to the SD card after a reboot"
+    fi
     as_root systemctl daemon-reload
     as_root rm -rf "$APP_DIR" /run/songrecpi "$STATE"
     as_root rm -f /etc/songrecpi.conf /etc/tmpfiles.d/songrecpi.conf /etc/sudoers.d/songrecpi \
@@ -460,14 +465,40 @@ fi
 
 # ── 7. Storage management ─────────────────────────────────────────────────────
 step 7/10 "Storage management"
-# Cap systemd journal to 50MB total and 10MB per file
-if put_file /etc/systemd/journald.conf.d/size.conf 644 root <<EOF
-[Journal]
+# Less writing to the SD card (it wears, and a power cut can catch a write half done). The
+# kiosk keeps Chromium's profile and its log in memory (kiosk.sh). Here: the system log in
+# memory only, at most 20 MB (it starts fresh at each boot: `journalctl -b` still shows this
+# boot's), and /tmp in memory where the OS doesn't do that already. History, covers and
+# settings stay on the card. KEEP_LOGS=1 in /etc/default/songrecpi keeps the log on the card
+# (50 MB at most), to read after a crash or a power cut.
+KEEP_LOGS=${KEEP_LOGS:-$(. /etc/default/songrecpi 2>/dev/null; echo "${KEEP_LOGS:-0}")}
+if [ "$KEEP_LOGS" = 1 ]; then
+    JOURNAL_CONF="[Journal]
 SystemMaxUse=50M
 SystemMaxFileSize=10M
+RuntimeMaxUse=20M"
+    JOURNAL_MSG="capped the journal at 50 MB (kept on the card)"
+else
+    JOURNAL_CONF="[Journal]
+Storage=volatile
 RuntimeMaxUse=20M
-EOF
-then echo "  capped the journal at 50 MB"; as_root systemctl restart systemd-journald; fi
+RuntimeMaxFileSize=5M"
+    JOURNAL_MSG="the system log is kept in memory now (20 MB at most), off the SD card"
+fi
+if echo "$JOURNAL_CONF" | put_file /etc/systemd/journald.conf.d/size.conf 644 root; then
+    echo "  $JOURNAL_MSG"; as_root systemctl restart systemd-journald
+fi
+# /tmp: Trixie keeps it in memory already; on older systems, systemd's tmp.mount does it
+# (from the next boot; uninstall puts it back).
+if [ "$(findmnt -n -o FSTYPE /tmp 2>/dev/null)" != tmpfs ] && [ -f /usr/share/systemd/tmp.mount ] &&
+   [ ! -e /etc/systemd/system/tmp.mount ]; then
+    as_root cp /usr/share/systemd/tmp.mount /etc/systemd/system/tmp.mount
+    as_root systemctl daemon-reload
+    as_root systemctl enable --quiet tmp.mount
+    as_root mkdir -p "$STATE"
+    if [ "$DRY_RUN" = 0 ]; then echo yes | sudo tee "$STATE/tmp-mount-added" >/dev/null; fi
+    echo "  /tmp goes in memory from the next boot"
+fi
 
 # Weekly cleanup of the apt cache and temp files
 put_file /etc/cron.weekly/songrecpi 755 root <<'EOF' && echo "  wrote /etc/cron.weekly/songrecpi" || true

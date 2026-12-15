@@ -154,6 +154,15 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 | `QUIET_AFTER` | `300` | Seconds of "Listening…" before the label dims and stops pulsing; `0` disables |
 | `DATA_DIR` | `~/.local/state/songrecpi` | Where settings, history, blocked songs, saved covers and the login are kept |
 
+### Sparing the SD card
+
+SD cards wear out with writing, and a power cut in the middle of a write can damage one. So the
+system log (`journalctl`), `/tmp`, Chromium's profile and cache and the kiosk's log are kept in
+memory, and start fresh at each boot. Your history, saved covers and settings stay on the card.
+To keep the system log on the card instead (to read it after a crash or a power cut), put
+`KEEP_LOGS=1` in `/etc/default/songrecpi` and run `bash update.sh`. `KIOSK_PROFILE_ON_DISK=1`
+there keeps Chromium's profile on the card.
+
 ## Troubleshooting
 
 **Song not updating / blank screen**
