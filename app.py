@@ -46,6 +46,7 @@ Environment Variables:
 
 import io
 import os
+import glob
 import hashlib
 import sys
 import json
@@ -77,6 +78,11 @@ POLL_INTERVAL = float(os.environ.get("POLL_INTERVAL", "1.0"))
 POLL_INTERVAL_MS = int(POLL_INTERVAL * 1000)
 IDLE_TIMEOUT = int(os.environ.get("IDLE_TIMEOUT", "90"))
 QUIET_AFTER = int(os.environ.get("QUIET_AFTER", "300"))
+# The kiosk asks for /current every second. If it stops for this long (Chromium froze, or its
+# page crashed to "Aw, Snap!"), Chromium is restarted (kiosk.sh starts it again). 0: never.
+KIOSK_WATCHDOG_SECS = int(os.environ.get("KIOSK_WATCHDOG_SECS", "90"))
+# Night > Screen off also switches the screen's backlight off (0: the panel just shows black).
+NIGHT_BACKLIGHT = os.environ.get("NIGHT_BACKLIGHT", "1") != "0"
 DATA_DIR = os.environ.get("DATA_DIR", os.path.expanduser("~/.local/state/songrecpi"))
 PORTAL_URL = "http://10.42.0.1/"
 HISTORY_MAX = 5000      # a few years of listening; the stats are made from it
@@ -91,6 +97,10 @@ IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "coverflow": 1, "off": 1}
 COVERFLOW_LATEST = 12   # Cover Flow on "latest": enough covers for a good loop
 COVERFLOW_MAX = 40      # ...and at most this many on longer ranges (the Pi animates them all)
 IDLE_LABELS = ("center", "bottom")   # "Listening..." when Recently Heard is off
+# Night: between two times (the Pi's clock) the screen dims or goes dark; a tap brings it back
+# for a minute.
+NIGHT_MODES = {"off": "Off", "dim": "Dim the screen", "blank": "Screen off"}
+NIGHT_TIMES = tuple("%02d:%02d" % (m // 60, m % 60) for m in range(0, 24 * 60, 15))
 IDLE_RANGES = {"latest": 0, "hour": 3600, "day": 86400, "week": 7 * 86400,
                "month": 30 * 86400, "all": -1}
 LATEST_COUNT = 3
@@ -102,8 +112,9 @@ SONG_LAYOUTS = ("standard", "big")
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
 DISPLAY_FLAGS = ("confirm", "progress", "dark_only", "panel", "flow_colors", "flow_reflections",
                  "single_big", "bold_text")   # the yes/no display settings
-# Fonts for the Pi's screen: all already on Raspberry Pi OS (desktop), so nothing to download.
-# The rest of each stack is for a phone previewing them on the settings page.
+# Fonts for the Pi's screen. The first seven are on Raspberry Pi OS already (install.sh adds any
+# Lite lacks); the rest of each of their stacks is for a phone previewing them on the settings
+# page. The others come with SongRecPi (fonts/, served from /fonts), so a phone shows them too.
 FONTS = {
     "classic":   ("Classic", "Arial, 'Liberation Sans', Helvetica, sans-serif"),
     "modern":    ("Modern", "Piboto, Roboto, 'Helvetica Neue', 'Segoe UI', sans-serif"),
@@ -112,7 +123,16 @@ FONTS = {
     "condensed": ("Condensed", "'Piboto Condensed', 'Nimbus Sans Narrow', 'Arial Narrow', 'Roboto Condensed', sans-serif-condensed, sans-serif"),
     "serif":     ("Serif", "P052, 'URW Palladio L', Palatino, 'Palatino Linotype', 'Book Antiqua', Georgia, serif"),
     "mono":      ("Typewriter", "'DejaVu Sans Mono', 'Nimbus Mono PS', Menlo, Consolas, monospace"),
+    "inter":     ("Inter", "'Inter Variable', Inter, sans-serif"),
+    "manrope":   ("Manrope", "'Manrope Variable', Manrope, sans-serif"),
+    "outfit":    ("Outfit", "'Outfit Variable', Outfit, sans-serif"),
+    "grotesk":   ("Space Grotesk", "'Space Grotesk Variable', 'Space Grotesk', sans-serif"),
+    "fraunces":  ("Fraunces", "'Fraunces Variable', Fraunces, Georgia, serif"),
+    "bebas":     ("Bebas Neue", "'Bebas Neue', Impact, 'Arial Narrow', sans-serif"),
+    "legible":   ("Hyperlegible", "'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible', sans-serif"),
 }
+FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+FONT_FILE_RE = re.compile(r"[a-z0-9-]+\.(woff2|css)")
 SERVICES = {"shazam": "Shazam", "spotify": "Spotify", "apple": "Apple Music",
             "youtube": "YouTube Music", "deezer": "Deezer", "all": "All of them"}
 DEFAULT_ACCENT = "#1db954"
@@ -180,7 +200,8 @@ display = {"layout": "rows", "range": "latest", "label": "center",   # idle scre
            "flow_reflections": True,   # Cover Flow: the covers' reflections
            "single_big": False,        # One at a time: the cover as tall as the screen
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
-           "titles": "inline", "song_layout": "standard"}
+           "titles": "inline", "song_layout": "standard",
+           "night": "off", "night_start": "23:00", "night_end": "07:00"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam"}   # settings page look, streaming links
 blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
 pending_token = 0                   # confirm mode: bumped by every match
@@ -195,13 +216,24 @@ def _load_json(name: str, default):
         return default
 
 
+_save_lock = threading.Lock()   # two threads saving one file would share its .tmp file
+# Bumped whenever what Recently Heard shows is saved (a play, a block, a cover or version
+# picked in History), so the kiosk knows to fetch it again.
+REV_FILES = ("history.json", "covers.json", "versions.json")
+data_rev = 0
+
+
 def _save_json(name: str, data):
+    global data_rev
+    if name in REV_FILES:
+        data_rev += 1
     try:
         path = os.path.join(DATA_DIR, name)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        os.replace(path + ".tmp", path)
+        with _save_lock:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            os.replace(path + ".tmp", path)
     except OSError:
         log.exception("Could not save %s", name)
 
@@ -226,6 +258,11 @@ def load_persisted_state():
         display["titles"] = state["titles"]
     if state.get("font") in FONTS:
         display["font"] = state["font"]
+    if state.get("night") in NIGHT_MODES:
+        display["night"] = state["night"]
+    for k in ("night_start", "night_end"):
+        if state.get(k) in NIGHT_TIMES:
+            display[k] = state[k]
     for flag in ("progress", "dark_only", "panel", "flow_colors", "flow_reflections", "single_big",
                  "bold_text"):
         if isinstance(state.get(flag), bool):
@@ -684,34 +721,47 @@ def art_worker():
     art_wake.wait(ART_START_DELAY)
     while not stop_event.is_set():
         art_wake.clear()
-        urls = wanted_art()
-        for u in urls:
-            if stop_event.is_set():
-                return
-            if art_name(u) in art_cached or time.time() - art_failed.get(u, 0) < ART_RETRY_SECS:
-                continue
-            if not cache_art(u) and wifi.online() is False:
-                break   # no internet: try again later
-            stop_event.wait(0.2)
-        with track_lock:
-            have_history = bool(history)
-        if have_history:   # never empty the cache because History didn't load
-            keep = {art_name(u) for u in urls}
-            for name in [n for n in art_cached if not n.startswith("c") and n not in keep]:
-                try:
-                    os.remove(os.path.join(ART_DIR, name))
-                except OSError:
-                    pass
-                art_cached.discard(name)
-            with track_lock:
-                keep |= {o["file"] for o in overrides}
-                gone = [k for k in art_colors if k not in keep]
-                for k in gone:
-                    del art_colors[k]
-                snap = dict(art_colors) if gone else None
-            if snap is not None:
-                _save_json("art_colors.json", snap)
+        try:
+            save_wanted_art()
+        except Exception:   # keep the worker alive: covers are tried again next time round
+            log.exception("Saving covers failed")
         art_wake.wait(ART_RETRY_SECS)
+
+
+def save_wanted_art():
+    urls = wanted_art()
+    for u in urls:
+        if stop_event.is_set():
+            return
+        if art_name(u) in art_cached or time.time() - art_failed.get(u, 0) < ART_RETRY_SECS:
+            continue
+        if not cache_art(u) and wifi.online() is False:
+            break   # no internet: try again later
+        stop_event.wait(0.2)
+    now = time.time()
+    for u in [u for u, t in list(art_failed.items()) if now - t >= ART_RETRY_SECS]:
+        art_failed.pop(u, None)   # tried again above (or gone from History)
+    with track_lock:
+        have_history = bool(history)
+    if not have_history:   # never empty the cache because History didn't load
+        return
+    keep = {art_name(u) for u in urls}
+    # Shazam's covers only: their names are 24 characters (an own cover's is "c" + 24, and a
+    # Shazam name can start with "c" too). A copy: a cover set in History may be added meanwhile.
+    for name in [n for n in list(art_cached) if len(n) == 24 and n not in keep]:
+        try:
+            os.remove(os.path.join(ART_DIR, name))
+        except OSError:
+            pass
+        art_cached.discard(name)
+    with track_lock:
+        keep |= {o["file"] for o in overrides}
+        gone = [k for k in art_colors if k not in keep]
+        for k in gone:
+            del art_colors[k]
+        snap = dict(art_colors) if gone else None
+    if snap is not None:
+        _save_json("art_colors.json", snap)
 
 
 def cached_art(url: Any) -> str:
@@ -1076,7 +1126,8 @@ def unblock_song(index: int) -> bool:
 
 DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
                    "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES,
-                   "song_layout": SONG_LAYOUTS}
+                   "song_layout": SONG_LAYOUTS, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
+                   "night_end": NIGHT_TIMES}
 
 
 def set_display(**changes) -> bool:
@@ -1137,9 +1188,11 @@ def set_muted(value: bool):
 # --------------------------------------------------------------------------------------
 # Views, links and QR codes
 # --------------------------------------------------------------------------------------
-def kiosk_view(now: float) -> str:
-    """What the screen should show: setup | checking | muted | song | listening | quiet."""
-    setup = wifi.read_state()
+def kiosk_view(now: float, setup: Any = False) -> str:
+    """What the screen should show: setup | checking | muted | song | listening | quiet.
+    setup: wifi.read_state(), if the caller has read it already."""
+    if setup is False:
+        setup = wifi.read_state()
     if setup:
         return "setup" if setup.get("mode") == "setup" else "checking"
     if muted:
@@ -1160,6 +1213,19 @@ def kiosk_view(now: float) -> str:
     if QUIET_AFTER > 0 and now - quiet_start > QUIET_AFTER:
         return "quiet"
     return "listening"
+
+
+def night_now(now: float) -> str:
+    """The night setting ("dim" or "blank") if it's night now by the Pi's clock, else ""."""
+    if display["night"] == "off":
+        return ""
+    t = time.localtime(now)
+    minute = t.tm_hour * 60 + t.tm_min
+    start, end = (int(x[:2]) * 60 + int(x[3:]) for x in (display["night_start"], display["night_end"]))
+    if start == end:
+        return ""
+    inside = start <= minute < end if start < end else (minute >= start or minute < end)
+    return display["night"] if inside else ""
 
 
 def song_ends_at() -> float:
@@ -1400,6 +1466,8 @@ def api_art_color():
 @app.route("/current")
 def current():
     now = time.time()
+    if request.args.get("kiosk") and from_this_pi():
+        kiosk_seen["t"] = time.monotonic()   # the Pi's own screen is alive (kiosk_watchdog)
     with track_lock:
         data = dict(current_track)
     # The cover: a saved copy when there is one. art_id stays the same when the screen could
@@ -1411,9 +1479,9 @@ def current():
     if custom:
         data["joecolor"] = {}   # Apple's palette is for its cover: colors from this one instead
     data["now"] = int(now)
-    data["view"] = kiosk_view(now)
-    data["muted"] = muted
     data["setup"] = wifi.read_state()
+    data["view"] = kiosk_view(now, data["setup"])
+    data["muted"] = muted
     data["online"] = wifi.online()
     data["mic"] = mic["present"]
     data["colors"] = display["colors"]
@@ -1426,6 +1494,10 @@ def current():
     data["font"] = FONTS[display["font"]][1]
     data["titles"] = display["titles"]
     data["song_layout"] = display["song_layout"]
+    data["night"] = night_now(now)
+    if request.args.get("kiosk") and from_this_pi():
+        # The screen says it has been fully black a few seconds (Screen off, not woken by a tap).
+        set_backlight(not (request.args.get("dark") == "1" and data["night"] == "blank"))
     with track_lock:
         matched_at, dur = current_track["matched_at"], current_track["duration"]
         pos = current_track["offset"] + (now - matched_at)
@@ -1438,10 +1510,12 @@ def current():
     with track_lock:
         last = history[-1]["time"] if history else 0
         count = len(history)
-    # The kiosk refetches /api/recent when this changes (time ranges slide every minute).
+    # The kiosk refetches /api/recent when this changes: a new play, a setting, a cover or
+    # version picked in History, and every minute for a range that slides (Past hour...).
+    slides = IDLE_RANGES.get(display["range"], 0) > 0
     data["idle"] = {"layout": display["layout"], "range": display["range"], "label": display["label"],
-                    "rev": "%s|%s|%d|%d|%d" % (display["layout"], display["range"], count, last,
-                                               int(now // 60))}
+                    "rev": "%s|%s|%d|%d|%d|%d" % (display["layout"], display["range"], count, last,
+                                                  data_rev, int(now // 60) if slides else 0)}
     return jsonify(data)
 
 
@@ -1472,7 +1546,10 @@ def settings_display():
                      flow_colors=f.get("flow_colors") == "on",
                      flow_reflections=f.get("flow_reflections") == "on",
                      single_big=f.get("single_big") == "on",
-                     bold_text=f.get("bold_text") == "on")
+                     bold_text=f.get("bold_text") == "on",
+                     night=f.get("night", display["night"]),
+                     night_start=f.get("night_start", display["night_start"]),
+                     night_end=f.get("night_end", display["night_end"]))
     return saved("Display settings saved." if ok else "Unknown display setting.", ok, "display")
 
 
@@ -1609,6 +1686,7 @@ def index():
         track=track, view=kiosk_view(now), muted=muted, mic=mic["present"], hist=history_days(HISTORY_PAGE, now),
         stats=history_stats(request.args.get("stats", "month"), now), blocked=blocked_list,
         saved=wifi.saved_networks(), visible=wifi.visible_networks(), display=display,
+        night_modes=NIGHT_MODES, night_times=NIGHT_TIMES, pi_clock=time.strftime("%H:%M", time.localtime(now)),
         urls=settings_urls(), auth_user=auth.get("username", ""),
     )
 
@@ -1654,6 +1732,22 @@ def art_file(name):
         abort(404)
     return Response(data, mimetype=image_type(data[:12]) or "application/octet-stream",
                     headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@app.route("/fonts/<name>")
+def font_file(name):
+    """A font that comes with SongRecPi, or fonts.css (their @font-face rules)."""
+    if not FONT_FILE_RE.fullmatch(name):
+        abort(404)
+    try:
+        with open(os.path.join(FONT_DIR, name), "rb") as f:
+            data = f.read()
+    except OSError:
+        abort(404)
+    css = name.endswith(".css")
+    # A day: an update can bring new versions under the same names.
+    return Response(data, mimetype="text/css" if css else "font/woff2",
+                    headers={"Cache-Control": "no-cache" if css else "public, max-age=86400"})
 
 
 @app.route("/history/version", methods=["POST"])
@@ -1895,6 +1989,15 @@ def from_this_pi() -> bool:
     return request.remote_addr in ("127.0.0.1", "::1")
 
 
+@app.route("/api/backlight", methods=["POST"])
+def api_backlight():
+    """A tap woke the screen at night: the backlight on now, without waiting for the next poll."""
+    if not from_this_pi():
+        abort(403)
+    set_backlight(True)
+    return ("", 204)
+
+
 @app.route("/api/update")
 def api_update():
     """Update progress, and with ?check=1 whether GitHub has a newer version (screen only)."""
@@ -2001,6 +2104,7 @@ def connect():
 # --------------------------------------------------------------------------------------
 def shutdown_signal(signum, frame):
     log.info("Signal %s received, initiating shutdown...", signum)
+    set_backlight(True)   # never leave the screen dark without the app to wake it
     stop_event.set()
     wake_event.set()
     terminate_songrec()
@@ -2012,11 +2116,111 @@ signal.signal(signal.SIGINT, shutdown_signal)
 # --------------------------------------------------------------------------------------
 # Thread Starters
 # --------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------------------
+# Kiosk watchdog
+# --------------------------------------------------------------------------------------
+kiosk_seen = {"t": 0.0}   # time.monotonic() of the kiosk's last /current; 0: not seen yet
+# The Chromium that kiosk.sh starts (its main process: only that one has --app=).
+CHROMIUM_PATTERN = r"^[^ ]*chromium[^ ]* .*--app=(http://(localhost|127\.0\.0\.1)[:/]|file://)"
+
+
+def restart_kiosk():
+    """Ask the kiosk's Chromium to quit (kiosk.sh starts a new one); kill it if it won't."""
+    me = str(os.getuid())
+    def signal_it(sig: str) -> bool:
+        try:
+            return subprocess.run(["pkill", "-" + sig, "-u", me, "-f", CHROMIUM_PATTERN],
+                                  capture_output=True, timeout=10).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    if not signal_it("TERM"):
+        log.warning("Kiosk watchdog: no kiosk Chromium found to restart.")
+        return
+    for _ in range(10):
+        if stop_event.wait(1):
+            return
+        if not signal_it("0"):   # gone
+            return
+    log.warning("Kiosk watchdog: Chromium didn't quit; killing it.")
+    signal_it("KILL")
+
+
+def kiosk_watchdog():
+    """Restarts the kiosk's Chromium when its page stops asking for /current."""
+    while not stop_event.wait(10):
+        seen = kiosk_seen["t"]
+        if not seen or time.monotonic() - seen < KIOSK_WATCHDOG_SECS:
+            continue
+        log.warning("Kiosk watchdog: the screen hasn't asked for an update in %d s; restarting Chromium.",
+                    int(time.monotonic() - seen))
+        kiosk_seen["t"] = 0.0   # wait for the new page before watching again
+        restart_kiosk()
+
+
+# --------------------------------------------------------------------------------------
+# Backlight (Night > Screen off)
+# --------------------------------------------------------------------------------------
+# bl_power: 0 on, 4 off. install.sh's udev rule lets the app's user write it; a screen
+# without a backlight device (or without the rule) just shows black instead.
+BACKLIGHT_GLOB = "/sys/class/backlight/*/bl_power"
+backlight = {"off": False, "broken": False}
+backlight_lock = threading.Lock()
+
+
+def set_backlight(on: bool) -> None:
+    """Switch the screen's backlight; does nothing when it's already that way or can't be switched."""
+    with backlight_lock:
+        if on != backlight["off"] or (not on and (backlight["broken"] or not NIGHT_BACKLIGHT)):
+            return
+        wrote = False
+        for path in glob.glob(BACKLIGHT_GLOB):
+            try:
+                with open(path, "w") as f:
+                    f.write("0" if on else "4")
+                wrote = True
+            except OSError as e:
+                log.warning("Backlight: can't switch %s (%s); Screen off will show black instead.", path, e)
+                backlight["broken"] = True
+        if not on and not wrote:
+            backlight["broken"] = True   # nothing to switch: stop trying until the app restarts
+        backlight["off"] = not on and wrote
+    if wrote:
+        log.info("Backlight %s.", "on" if on else "off")
+
+
+def backlight_on_at_start() -> None:
+    """An earlier run may have left the backlight off (a crash at night): switch it back on."""
+    for path in glob.glob(BACKLIGHT_GLOB):
+        try:
+            with open(path) as f:
+                if f.read().strip() == "0":
+                    continue
+            with open(path, "w") as f:
+                f.write("0")
+        except OSError:
+            pass
+
+
+def backlight_check(now_mono: float, now: float) -> None:
+    """The backlight goes back on when the screen stops checking in or the night is over."""
+    if backlight["off"] and (now_mono - kiosk_seen["t"] > 15 or night_now(now) != "blank"):
+        set_backlight(True)
+
+
+def backlight_guard():
+    while not stop_event.wait(5):
+        backlight_check(time.monotonic(), time.time())
+
+
 def start_background_threads():
     t1 = threading.Thread(target=songrec_worker, name="songrec-worker", daemon=True)
     t1.start()
     threading.Thread(target=mic_worker, name="mic-worker", daemon=True).start()
     threading.Thread(target=art_worker, name="art-worker", daemon=True).start()
+    if KIOSK_WATCHDOG_SECS > 0:
+        threading.Thread(target=kiosk_watchdog, name="kiosk-watchdog", daemon=True).start()
+    backlight_on_at_start()
+    threading.Thread(target=backlight_guard, name="backlight-guard", daemon=True).start()
     return [t1]
 
 # --------------------------------------------------------------------------------------

@@ -40,7 +40,8 @@ class Base(unittest.TestCase):
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
         app.display.update(layout="rows", range="latest", label="center", confirm=False, font="classic", titles="inline", song_layout="standard",
                            progress=True, colors="art", dark_only=False, panel=True, flow_colors=False,
-                           flow_reflections=True, single_big=False, bold_text=False)
+                           flow_reflections=True, single_big=False, bold_text=False,
+                           night="off", night_start="23:00", night_end="07:00")
         app.muted = False
 
 
@@ -415,6 +416,35 @@ class HelperTests(unittest.TestCase):
                 self.assertEqual(wifi.online(), want, out)
 
 
+class NightTests(Base):
+    def at(self, hhmm):
+        t = time.localtime()
+        return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, int(hhmm[:2]), int(hhmm[3:]), 0, 0, 0, -1))
+
+    def test_schedule(self):
+        self.assertEqual(app.night_now(self.at("23:30")), "")   # off by default
+        self.assertTrue(app.set_display(night="blank", night_start="23:00", night_end="07:00"))
+        self.assertEqual(app.night_now(self.at("23:30")), "blank")
+        self.assertEqual(app.night_now(self.at("03:00")), "blank")
+        self.assertEqual(app.night_now(self.at("07:00")), "")
+        self.assertEqual(app.night_now(self.at("12:00")), "")
+        self.assertTrue(app.set_display(night="dim", night_start="13:00", night_end="14:00"))
+        self.assertEqual(app.night_now(self.at("13:15")), "dim")
+        self.assertEqual(app.night_now(self.at("14:15")), "")
+        self.assertFalse(app.set_display(night_start="25:00"))
+        self.assertFalse(app.set_display(night="sleep"))
+
+    def test_settings_and_current(self):
+        c = app.app.test_client()
+        r = c.post("/settings/display", headers={"X-Requested-With": "fetch"},
+                   data={"night": "dim", "night_start": "00:00", "night_end": "23:45"})
+        self.assertTrue(r.get_json()["ok"])
+        self.assertEqual(app.display["night"], "dim")
+        with mock.patch.object(app.time, "time", return_value=self.at("12:00")):
+            self.assertEqual(c.get("/current").get_json()["night"], "dim")
+        self.assertIn('name="night"', c.get("/").get_data(as_text=True))
+
+
 class RouteTests(Base):
     def setUp(self):
         super().setUp()
@@ -426,6 +456,22 @@ class RouteTests(Base):
         app.history.append({"title": "A", "artist": "X", "genre": "Rock", "time": int(time.time())})
         for url in ("/", "/history", "/stats?range=all", "/current", "/api/recent"):
             self.assertEqual(self.c.get(url).status_code, 200, url)
+
+    def test_bundled_fonts(self):
+        css = self.c.get("/fonts/fonts.css")
+        self.assertEqual((css.status_code, css.mimetype), (200, "text/css"))
+        text = css.get_data(as_text=True)
+        for f in __import__("re").findall(r"/fonts/([a-z0-9-]+\.woff2)", text):
+            r = self.c.get("/fonts/" + f)
+            self.assertEqual((r.status_code, r.mimetype), (200, "font/woff2"), f)
+            self.assertTrue(r.data.startswith(b"wOF2"), f)
+        for name, stack in app.FONTS.values():
+            first = stack.split(",")[0].strip()
+            if "Variable" in first or first == "'Bebas Neue'":
+                self.assertIn("font-family: %s;" % first, text, name)
+        self.assertEqual(len(app.FONTS) % 2, 0)   # two to a row on the settings page
+        self.assertEqual(self.c.get("/fonts/..%2Fapp.py").status_code, 404)
+        self.assertEqual(self.c.get("/fonts/x.py").status_code, 404)
 
     def test_wrong_host(self):
         self.assertEqual(self.c.get("/", headers={"Host": "evil.com"}).status_code, 421)
@@ -532,6 +578,44 @@ class ArtTests(Base):
         self.assertNotIn(app.art_name("https://a/old"), app.art_cached)
         self.assertIn("c" + "0" * 24, app.art_cached)
 
+    def test_prune_shazam_cover_named_c(self):
+        app.history.append({"title": "A", "artist": "X", "album_art": "https://a/keep", "time": 1})
+        old = app.art_name("https://a/old3")
+        self.assertTrue(old.startswith("c"))   # a Shazam cover's name can start with "c" too
+        app.write_art(old, JPEG)
+        with mock.patch.object(app, "fetch_image", return_value=JPEG):
+            app.save_wanted_art()
+        self.assertNotIn(old, app.art_cached)
+
+    def test_worker_survives_an_error(self):
+        app.stop_event.clear()
+        with mock.patch.object(app, "save_wanted_art", side_effect=RuntimeError("boom")) as save, \
+                mock.patch.object(app.art_wake, "wait", side_effect=[None, None, None]), \
+                mock.patch.object(app.stop_event, "is_set", side_effect=[False, False, True]):
+            app.art_worker()
+        self.assertEqual(save.call_count, 2)
+
+
+class RecentRevTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.c = app.app.test_client()
+
+    def rev(self, now):
+        with mock.patch.object(app.time, "time", return_value=now):
+            return self.c.get("/current").get_json()["idle"]["rev"]
+
+    def test_minute_tick_only_for_sliding_ranges(self):
+        self.assertEqual(self.rev(1000), self.rev(1100))   # latest: nothing slides
+        app.display["range"] = "hour"
+        self.assertNotEqual(self.rev(1000), self.rev(1100))
+
+    def test_picks_in_history_change_it(self):
+        app.accept_track(app.parse_track(shazam_line("Song", "X")), now=1000)
+        before = self.rev(2000)
+        app.set_override({"title": "Song", "artist": "X"}, None)
+        self.assertNotEqual(before, self.rev(2000))
+
 
 class FlowColorsTests(Base):
     def test_setting_and_recent_colors(self):
@@ -585,6 +669,115 @@ class FlowColorsTests(Base):
         r = c.post("/api/art-color", json={"key": key, "color": "#000000"},
                    environ_base={"REMOTE_ADDR": "192.168.1.9"})
         self.assertEqual(r.status_code, 403)
+
+
+class WatchdogTests(Base):
+    def test_kiosk_poll_counts_only_from_the_pi(self):
+        c = app.app.test_client()
+        app.kiosk_seen["t"] = 0.0
+        c.get("/current?kiosk=1", environ_base={"REMOTE_ADDR": "192.168.1.9"})
+        self.assertEqual(app.kiosk_seen["t"], 0.0)
+        c.get("/current")   # the settings page's own poll
+        self.assertEqual(app.kiosk_seen["t"], 0.0)
+        c.get("/current?kiosk=1")
+        self.assertGreater(app.kiosk_seen["t"], 0)
+
+    def test_restarts_a_stalled_kiosk_once(self):
+        app.stop_event.clear()
+        app.kiosk_seen["t"] = 100.0
+        with mock.patch.object(app.time, "monotonic", return_value=100.0 + app.KIOSK_WATCHDOG_SECS + 1), \
+                mock.patch.object(app, "restart_kiosk") as restart, \
+                mock.patch.object(app.stop_event, "wait", side_effect=[False, False, True]):
+            app.kiosk_watchdog()
+        self.assertEqual(restart.call_count, 1)   # then it waits for the new page
+        self.assertEqual(app.kiosk_seen["t"], 0.0)
+
+    def test_restart_signals_then_kills(self):
+        calls = []
+        def run(cmd, **kw):
+            calls.append(cmd[1])
+            return mock.Mock(returncode=0)   # found, and still there
+        app.stop_event.clear()
+        with mock.patch.object(app.subprocess, "run", side_effect=run), \
+                mock.patch.object(app.stop_event, "wait", return_value=False):
+            app.restart_kiosk()
+        self.assertEqual(calls[0], "-TERM")
+        self.assertEqual(calls[-1], "-KILL")
+
+
+class BacklightTests(Base):
+    at = NightTests.at
+
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp()
+        self.file = os.path.join(self.dir, "bl_power")
+        with open(self.file, "w") as f:
+            f.write("0\n")
+        app.backlight.update(off=False, broken=False)
+        app.kiosk_seen["t"] = 0.0
+        self.glob = mock.patch.object(app, "BACKLIGHT_GLOB", os.path.join(self.dir, "*"))
+        self.glob.start()
+        self.addCleanup(self.glob.stop)
+        app.set_display(night="blank", night_start="00:00", night_end="23:45")
+
+    def power(self):
+        with open(self.file) as f:
+            return f.read().strip()
+
+    def test_dark_screen_switches_it_off_and_a_tap_back_on(self):
+        c = app.app.test_client()
+        with mock.patch.object(app.time, "time", return_value=self.at("12:00")):
+            c.get("/current?kiosk=1")
+            self.assertEqual(self.power(), "0")          # not black long enough yet
+            c.get("/current?kiosk=1&dark=1", environ_base={"REMOTE_ADDR": "192.168.1.9"})
+            self.assertEqual(self.power(), "0")          # only the Pi's own screen counts
+            c.get("/current?kiosk=1&dark=1")
+            self.assertEqual(self.power(), "4")
+            self.assertEqual(c.post("/api/backlight", environ_base={"REMOTE_ADDR": "192.168.1.9"}).status_code, 403)
+            self.assertEqual(c.post("/api/backlight").status_code, 204)
+            self.assertEqual(self.power(), "0")
+            c.get("/current?kiosk=1&dark=1")
+            c.get("/current?kiosk=1")                    # woken: the next poll isn't dark
+            self.assertEqual(self.power(), "0")
+
+    def test_only_for_screen_off_at_night(self):
+        c = app.app.test_client()
+        with mock.patch.object(app.time, "time", return_value=self.at("23:50")):   # morning: not night
+            c.get("/current?kiosk=1&dark=1")
+        self.assertEqual(self.power(), "0")
+        app.set_display(night="dim")
+        with mock.patch.object(app.time, "time", return_value=self.at("12:00")):
+            c.get("/current?kiosk=1&dark=1")
+        self.assertEqual(self.power(), "0")
+
+    def test_guard_turns_it_back_on(self):
+        app.set_backlight(False)
+        self.assertEqual(self.power(), "4")
+        app.kiosk_seen["t"] = 1000.0
+        app.backlight_check(1005.0, self.at("12:00"))   # screen still checking in, still night
+        self.assertEqual(self.power(), "4")
+        app.backlight_check(1020.0, self.at("12:00"))   # screen quiet for 20 s
+        self.assertEqual(self.power(), "0")
+        app.set_backlight(False)
+        app.backlight_check(1001.0, self.at("23:50"))   # night over
+        self.assertEqual(self.power(), "0")
+
+    def test_start_and_missing_device(self):
+        with open(self.file, "w") as f:
+            f.write("4\n")
+        app.backlight_on_at_start()
+        self.assertEqual(self.power(), "0")
+        os.remove(self.file)
+        app.set_backlight(False)                        # nothing to switch: no error
+        self.assertFalse(app.backlight["off"])
+        self.assertTrue(app.backlight["broken"])
+        app.backlight["broken"] = False
+
+    def test_opt_out(self):
+        with mock.patch.object(app, "NIGHT_BACKLIGHT", False):
+            app.set_backlight(False)
+        self.assertEqual(self.power(), "0")
 
 
 if __name__ == "__main__":

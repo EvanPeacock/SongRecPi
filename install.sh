@@ -27,7 +27,7 @@
 #                        screen, via scripts/self-update.sh): copy files, render units,
 #                        migrate an old install, restart the app and kiosk. Skips
 #                        the LCD overlay and boot-behaviour changes.
-#   --uninstall          Remove what this script set up (history and songrec stay).
+#   --uninstall          Remove what this script set up (history, saved covers and songrec stay).
 #
 # DRY_RUN=1 prints the privileged / state-changing commands instead of running them.
 
@@ -223,7 +223,7 @@ kill_kiosk() {
 # ── uninstall ─────────────────────────────────────────────────────────────────
 if [ "$ACTION" = uninstall ]; then
     echo "This removes SongRecPi's services, files in $APP_DIR, its system settings and the"
-    echo "boot splash. Kept: your history ($RUN_HOME/.local/state/songrecpi), songrec itself,"
+    echo "boot splash. Kept: your history and saved covers ($RUN_HOME/.local/state/songrecpi), songrec,"
     echo "the LCD driver line in $BOOT_CONFIG, apt packages, and this clone ($REPO_DIR)."
     if [ -t 0 ] && ! ask_yn "Uninstall SongRecPi?" n; then echo "Nothing changed."; exit 0; fi
     as_root systemctl disable --now --quiet songrec wifi-portal 2>/dev/null || true
@@ -244,7 +244,7 @@ if [ "$ACTION" = uninstall ]; then
     as_root rm -rf "$APP_DIR" /run/songrecpi "$STATE"
     as_root rm -f /etc/songrecpi.conf /etc/tmpfiles.d/songrecpi.conf /etc/sudoers.d/songrecpi \
         /etc/NetworkManager/dnsmasq-shared.d/songrecpi-captive.conf /etc/systemd/journald.conf.d/size.conf \
-        /etc/cron.weekly/songrecpi /etc/X11/songrecpi-fb0.conf /etc/X11/songrecpi-fb1.conf /etc/X11/songrecpi-fb2.conf
+        /etc/cron.weekly/songrecpi /etc/udev/rules.d/90-songrecpi-backlight.rules /etc/X11/songrecpi-fb0.conf /etc/X11/songrecpi-fb1.conf /etc/X11/songrecpi-fb2.conf
     run rm -f "$RUN_HOME/.config/autostart/songrecpi-kiosk.desktop"
     if grep -qsF "# >>> songrecpi kiosk >>>" "$RUN_HOME/.bash_profile"; then
         run sed -i "/# >>> songrecpi kiosk >>>/,/# <<< songrecpi kiosk <<</d" "$RUN_HOME/.bash_profile"
@@ -404,6 +404,12 @@ done
 for f in splash/boot.html splash/logo.png; do
     put_file "$APP_DIR/$f" 644 root < "$REPO_DIR/$f" && echo "  updated $f" || true
 done
+# The fonts that come with SongRecPi (the Display tab's Font list), with their licenses.
+for src in "$REPO_DIR"/fonts/*.woff2 "$REPO_DIR"/fonts/fonts.css "$REPO_DIR"/fonts/licenses/*.txt; do
+    [ -f "$src" ] || continue
+    f=${src#"$REPO_DIR"/}
+    put_file "$APP_DIR/$f" 644 root < "$src" && echo "  updated $f" || true
+done
 for src in "$REPO_DIR"/templates/*.html; do
     t=templates/$(basename "$src")
     put_file "$APP_DIR/$t" 644 root < "$src" && echo "  updated $t" || true
@@ -452,6 +458,19 @@ elif put_file /etc/sudoers.d/songrecpi 440 root < "$SUDOERS_TMP"; then
     echo "  allowed $RUN_USER to run nmcli, start updates and Wi-Fi setup, and reboot via sudo (/etc/sudoers.d/songrecpi)"
 fi
 rm -f "$SUDOERS_TMP"
+
+# Night > Screen off switches the backlight off: let the app's user write the screen's
+# bl_power. Screens without a backlight device are left alone.
+UDEV_RULE=/etc/udev/rules.d/90-songrecpi-backlight.rules
+if put_file "$UDEV_RULE" 644 root <<EOF
+# SongRecPi (install.sh): the app switches the backlight for Night > Screen off
+SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp $RUN_GROUP /sys/class/backlight/%k/bl_power", RUN+="/bin/chmod g+w /sys/class/backlight/%k/bl_power"
+EOF
+then
+    echo "  allowed $RUN_USER to switch the screen's backlight ($UDEV_RULE)"
+    as_root udevadm control --reload-rules || true
+    as_root udevadm trigger --subsystem-match=backlight --action=add || true
+fi
 
 # ── 6. Captive portal DNS ─────────────────────────────────────────────────────
 step 6/10 "Captive portal DNS"

@@ -13,6 +13,7 @@ document.documentElement.style.setProperty('--zoom', PAGE_ZOOM);
 <meta charset="UTF-8" />
 <title>SongRec Pi</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<link rel="stylesheet" href="/fonts/fonts.css">
 
 <style>
 :root { --zoom:1; --vw:calc(1vw / var(--zoom)); --vh:calc(1vh / var(--zoom)); }
@@ -345,6 +346,18 @@ body.view-loading, body.view-listening, body.view-quiet, body.view-checking, bod
     transition:opacity 0.15s ease;
 }
 #holdRing.on { opacity:1; }
+/* Night (Display tab): a black veil over everything, see-through when dimmed. A tap lifts it
+   for a minute. Not over the settings screen or Wi-Fi setup. */
+#nightShade {
+    position:fixed; inset:0;
+    background:#000;
+    opacity:0;
+    pointer-events:none;
+    transition:opacity 2s ease;
+    z-index:20;
+}
+body.night-dim #nightShade { opacity:0.7; }
+body.night-blank #nightShade { opacity:1; }
 /* Settings screen: settings QR on the left, Check for Updates on the right */
 body.qr-open #settingsQr {
     position:fixed;
@@ -376,6 +389,16 @@ body.qr-open #settingsQr {
 #settingsQr .cap { font-size:0.95rem; font-weight:600; }
 #settingsQr .sub { font-size:0.75rem; color:#888; }
 #settingsQr .close-hint { position:fixed; left:0; right:0; bottom:8px; font-size:0.7rem; color:#666; }
+/* Close: top right, big enough for a fingertip on the resistive panel. */
+#qrClose {
+    position:fixed; top:8px; right:8px; z-index:11;
+    display:flex; align-items:center; gap:6px;
+    min-width:96px; min-height:48px; padding:0 16px; box-sizing:border-box; justify-content:center;
+    border:1px solid #444; border-radius:24px; background:#1c1c1c; color:#eee;
+    font:600 0.95rem var(--font, Arial, sans-serif);
+}
+#qrClose svg { width:16px; height:16px; }
+#qrClose:active { background:#333; }
 /* The whole right column absorbs taps (they don't close the screen); the button is big
    because resistive touch panels are imprecise. */
 #updateBox { align-self:stretch; justify-content:center; }
@@ -472,6 +495,7 @@ html, body, body * {
   </div>
   <div id="idle"><span>Listening&hellip;</span></div>
   <div id="holdRing"></div>
+  <div id="nightShade"></div>
   <div id="settingsQr">
       <div class="col">
           <img id="settingsQrImg" alt="">
@@ -486,7 +510,8 @@ html, body, body * {
           </div>
           <div id="updateMsg"></div>
       </div>
-      <div class="close-hint">Tap the left side to close</div>
+      <button id="qrClose" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/></svg>Close</button>
+      <div class="close-hint">Or tap the left side</div>
   </div>
   <div id="setup">
       <h1>Wi-Fi setup</h1>
@@ -514,6 +539,14 @@ let lastId = "";
 let lastArtURL = "";
 let colorToken = 0;
 let view = 'loading';    // blank until the first /current answer
+let night = '', nightWakeUntil = 0;   // "dim" / "blank" overnight (from /current); a tap wakes it
+const NIGHT_WAKE_MS = 60000;
+let darkSince = 0;              // when the veil went fully black (Screen off)
+function backlightOff() {      // black for 3 s, after the fade: the app may switch the backlight off
+    if (night !== 'blank' || !nightShown()) { darkSince = 0; return false; }
+    if (!darkSince) darkSince = Date.now();
+    return Date.now() - darkSince > 3000;
+}
 let qrOpen = false;
 let lastTap = 0;
 let expectMuted = null;
@@ -531,7 +564,7 @@ async function fetchTrack() {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT);
     try {
-        const res = await fetch('/current?ts=' + Date.now(), {signal: ctrl.signal, cache: 'no-store'});
+        const res = await fetch('/current?kiosk=1' + (backlightOff() ? '&dark=1' : '') + '&ts=' + Date.now(), {signal: ctrl.signal, cache: 'no-store'});
         if (res.ok) render(await res.json());
     } catch(e) {
         console.warn('fetch /current failed:', e);
@@ -549,13 +582,14 @@ function applyView() {
     if (view === 'setup' || view === 'checking' || view === 'loading') qrOpen = false;
     const bottom = hasRecent || labelStyle === 'bottom';
     const off = isOffline();
-    document.body.className = 'view-' + view + (qrOpen ? ' qr-open' : '') + (off ? ' offline' : '') +
+    const cls = 'view-' + view + (qrOpen ? ' qr-open' : '') + (off ? ' offline' : '') +
         (noMic ? ' no-mic' : '') +
         (joeOn ? ' joe' : '') + (panelOff ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
         (flowColors.on ? ' flow-colors' : '') + (reflOn ? '' : ' no-refl') + (singleBig ? ' single-big' : '') +
-        (boldText ? ' bold-text' : '') +
+        (boldText ? ' bold-text' : '') + (nightShown() ? ' night-' + night : '') +
         ' song-' + songLayout;
+    if (document.body.className !== cls) document.body.className = cls;   // every poll: only when it changes
     const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : noMic ? 'nomic' :
                  off ? 'offline' : 'listening';
     if (kind !== labelKind) {
@@ -588,7 +622,13 @@ function applyFont(stack) {
     fontStack = stack;
     document.documentElement.style.setProperty('--font', stack);
     const refit = () => { resetLayoutAllowances(); fitPanel(); };
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit); else refit();
+    if (!document.fonts) return refit();
+    // A font that comes with SongRecPi (fonts.css) only loads once it's asked for: load the
+    // weights the screen uses before measuring, then refit (once more when everything is in).
+    const first = stack.split(',')[0].trim();
+    Promise.all(['400', '600', '700'].map(w => document.fonts.load(w + ' 16px ' + first).catch(() => null)))
+        .then(refit, refit);
+    document.fonts.ready.then(refit);
     if (recent.items && recent.items.length) drawRecent(false);
 }
 
@@ -634,6 +674,7 @@ function render(data) {
         if (recent.items && recent.items.length) drawRecent(false);
     }
     reflOn = data.flow_reflections !== false;
+    if ((data.night || '') !== night) { night = data.night || ''; nightWakeUntil = 0; }
     singleBig = !!data.single_big;
     if (!!data.bold_text !== boldText) {
         boldText = !!data.bold_text;
@@ -839,14 +880,22 @@ function swapTrack(data, newId) {
 const RANGE_LABELS = {latest: '', hour: 'Past hour', day: 'Past day', week: 'Past week',
                       month: 'Past month', all: 'All time'};
 
+let recentText = '', recentLoading = false;   // the last /api/recent answer, as sent
 async function loadRecent(rev) {
+    if (recentLoading) return;   // the poll asks every second; one fetch at a time
+    recentLoading = true;
     try {
         const res = await fetch('/api/recent', {cache: 'no-store'});
         if (!res.ok) return;
-        const next = await res.json();
+        const text = await res.text();
+        recentRev = rev;
+        // Nothing changed (the minute tick of a sliding range, say): keep the page as it is
+        // rather than rebuild it, which redraws every cover (and restarts Cover Flow's turn).
+        if (text === recentText) return;
+        recentText = text;
+        const next = JSON.parse(text);
         const sameLayout = next.layout === recent.layout && next.range === recent.range;
         recent = next;
-        recentRev = rev;
         hasRecent = recent.items.length > 0;
         if (!sameLayout) recentPage = 0;
         recentPage = Math.min(recentPage, pageCount() - 1);
@@ -857,6 +906,8 @@ async function loadRecent(rev) {
             ? setInterval(nextRecentPage, (recent.layout === 'coverflow' ? FLOW_SECS : PAGE_SECS) * 1000) : 0;
     } catch (e) {
         console.warn('recent failed:', e);
+    } finally {
+        recentLoading = false;
     }
 }
 
@@ -866,6 +917,7 @@ function pageCount() {
 
 function nextRecentPage() {
     if (!['listening', 'quiet', 'muted'].includes(view) || qrOpen) return;   // not on screen
+    if (night === 'blank' && nightShown()) return;                          // dark overnight
     recentPage = (recentPage + 1) % pageCount();
     if (recent.layout === 'coverflow') return advanceFlow();
     drawRecent(true);
@@ -1107,9 +1159,10 @@ function shownItems() {
 // edge for the first and last), changing to the next one's across the gap between them. The
 // change is eased over extra stops, so it looks soft rather than banded. Placed from where the
 // rows or cards really are, measured once per page.
-// px the change reaches into each song's row or card, past the gap: little for rows, whose text
-// fills nearly the row's height; more for columns, where there's room beside the covers.
-const BLEND_INTO = {rows: 8, columns: 24};
+// px the change reaches into each song's row or card, past the gap. Wide, so the change is
+// gradual; the easing keeps the edges of each row or card (where its text ends) close to its own
+// color, so the text stays readable.
+const BLEND_INTO = {rows: 30, columns: 70};
 function blendBackground(cs, els) {
     const across = recent.layout === 'columns';
     const box = document.getElementById('flowBg').getBoundingClientRect();
@@ -1127,10 +1180,13 @@ function blendBackground(cs, els) {
     const stops = [cs[0].base + ' 0%'];
     for (let i = 0; i + 1 < cs.length; i++) {
         const into = BLEND_INTO[recent.layout] || 8;
-        let from = spans[i][1] - into, to = spans[i + 1][0] + into;
-        if (to <= from) to = from + 1;
-        for (let k = 0; k <= 6; k++) {
-            const t = k / 6;
+        const mid = (spans[i][1] + spans[i + 1][0]) / 2;   // the middle of the gap
+        // Even on both sides, and never past either song's middle.
+        const half = Math.max(1, Math.min((spans[i + 1][0] - spans[i][1]) / 2 + into,
+                                          (spans[i][1] - spans[i][0]) / 2, (spans[i + 1][1] - spans[i + 1][0]) / 2));
+        const from = mid - half, to = mid + half;
+        for (let k = 0; k <= 10; k++) {
+            const t = k / 10;
             stops.push(mixHex(cs[i].base, cs[i + 1].base, ease(t)) + ' ' + pct(from + (to - from) * t));
         }
     }
@@ -1245,6 +1301,11 @@ const HOLD_SHOW_MS = 250;      // the ring appears once it's clearly a hold, not
 let holdTimer = 0, holdStart = 0, holdFrame = 0, holdX = 0, holdY = 0, suppressClick = false;
 const ring = document.getElementById('holdRing');
 
+function nightShown() {   // the veil is on: night, not woken by a tap, nothing that must show
+    return !!night && Date.now() > nightWakeUntil && !qrOpen &&
+        !['setup', 'checking', 'loading'].includes(view);
+}
+
 function holdable() {
     return !qrOpen && !['setup', 'checking', 'loading'].includes(view);
 }
@@ -1257,6 +1318,16 @@ function endHold() {
 }
 
 document.addEventListener('pointerdown', (e) => {
+    if (night && !qrOpen) {
+        const asleep = nightShown();
+        nightWakeUntil = Date.now() + NIGHT_WAKE_MS;   // every touch keeps it awake a minute more
+        if (asleep) {          // the first tap only wakes the screen
+            suppressClick = true;
+            if (night === 'blank') fetch('/api/backlight', {method: 'POST'}).catch(() => {});
+            applyView();
+            return;
+        }
+    }
     if (!holdable()) return;
     holdStart = Date.now();
     holdX = e.clientX; holdY = e.clientY;
@@ -1290,6 +1361,7 @@ document.addEventListener('click', (e) => {
     if (view === 'setup' && e.target.closest('#setupCancel')) { cancelSetup(); return; }
     if (view === 'setup' || view === 'checking' || view === 'loading') return;
     if (qrOpen) {
+        if (e.target.closest('#qrClose')) { closeSettingsQr(); return; }
         if (e.target.closest('#updateBtn')) updateTap();
         else if (e.target.closest('#setupBtn')) deviceTap('setup');
         else if (e.target.closest('#rebootBtn')) deviceTap('reboot');
