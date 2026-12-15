@@ -100,7 +100,7 @@ TITLE_MODES = ("inline", "newline", "subtitle", "hidden")
 # The song screen: cover and text in a box in the middle, or the cover as tall as the screen.
 SONG_LAYOUTS = ("standard", "big")
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
-DISPLAY_FLAGS = ("confirm", "progress", "dark_only", "panel")   # the yes/no display settings
+DISPLAY_FLAGS = ("confirm", "progress", "dark_only", "panel", "flow_colors")   # the yes/no display settings
 # Fonts for the Pi's screen: all already on Raspberry Pi OS (desktop), so nothing to download.
 # The rest of each stack is for a phone previewing them on the settings page.
 FONTS = {
@@ -175,6 +175,7 @@ display = {"layout": "rows", "range": "latest", "label": "center",   # idle scre
            "confirm": False, "colors": "shazam", "font": "classic", "progress": True,
            "dark_only": False,   # Shazam colors: a light background swaps with the text color
            "panel": True,        # album art colors: the dark see-through box behind the text
+           "flow_colors": False,  # Recently Heard in the songs' colors (Shazam's or the art's)
            "titles": "inline", "song_layout": "standard"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam"}   # settings page look, streaming links
 blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
@@ -221,7 +222,7 @@ def load_persisted_state():
         display["titles"] = state["titles"]
     if state.get("font") in FONTS:
         display["font"] = state["font"]
-    for flag in ("progress", "dark_only", "panel"):
+    for flag in ("progress", "dark_only", "panel", "flow_colors"):
         if isinstance(state.get(flag), bool):
             display[flag] = state[flag]
     if state.get("service") in SERVICES:
@@ -579,6 +580,12 @@ art_failed: Dict[str, float] = {}       # link -> when it last failed
 art_wake = threading.Event()            # a new song: save its cover now
 overrides: List[Dict[str, str]] = []    # {"title", "artist", "file"}: covers set in History
 preferred: List[Dict[str, Any]] = []    # versions picked in History, one per song
+# Each cover's own color ('#rrggbb'), by its file name: the kiosk works it out once from the
+# picture and sends it here, so it's never worked out again. (Shazam's colors are saved with
+# each song in History already.)
+art_colors: Dict[str, str] = {}
+ART_COLOR_RE = re.compile(r"#[0-9a-f]{6}")
+MAX_ART_COLORS = 5000
 
 
 def load_art_state():
@@ -592,6 +599,10 @@ def load_art_state():
         if isinstance(o, list) else []
     p = _load_json("versions.json", [])
     preferred = [x for x in p if isinstance(x, dict) and x.get("title")] if isinstance(p, list) else []
+    c = _load_json("art_colors.json", {})
+    if isinstance(c, dict):
+        art_colors.update({k: v for k, v in c.items()
+                           if ART_NAME_RE.fullmatch(str(k)) and ART_COLOR_RE.fullmatch(str(v))})
 
 
 def image_type(head: bytes) -> str:
@@ -687,6 +698,14 @@ def art_worker():
                 except OSError:
                     pass
                 art_cached.discard(name)
+            with track_lock:
+                keep |= {o["file"] for o in overrides}
+                gone = [k for k in art_colors if k not in keep]
+                for k in gone:
+                    del art_colors[k]
+                snap = dict(art_colors) if gone else None
+            if snap is not None:
+                _save_json("art_colors.json", snap)
         art_wake.wait(ART_RETRY_SECS)
 
 
@@ -704,6 +723,37 @@ def shown_art(item: Dict[str, Any]) -> str:
     """The cover to show for a song: the one set in History, else Shazam's (saved or linked)."""
     o = art_override(item)
     return "/art/" + o["file"] if o else cached_art(item.get("album_art"))
+
+
+def art_key(item: Dict[str, Any]) -> str:
+    """The name a song's shown cover goes by in art_colors (and ART_DIR)."""
+    o = art_override(item)
+    if o:
+        return o["file"]
+    url = https_or_empty(item.get("album_art"))
+    return art_name(url) if url else ""
+
+
+def add_art_colors(item: Dict[str, Any]):
+    """Adds the shown cover's name and, once the kiosk has worked it out, its color."""
+    key = art_key(item)
+    item["art_key"] = key
+    item["art_color"] = art_colors.get(key, "")
+
+
+def set_art_color(key: str, color: str) -> bool:
+    if not ART_NAME_RE.fullmatch(key or "") or not ART_COLOR_RE.fullmatch(color or ""):
+        return False
+    with track_lock:
+        if art_colors.get(key) == color:
+            return True
+        art_colors.pop(key, None)
+        art_colors[key] = color
+        while len(art_colors) > MAX_ART_COLORS:
+            del art_colors[next(iter(art_colors))]
+        snap = dict(art_colors)
+    _save_json("art_colors.json", snap)
+    return True
 
 
 def set_override(song: Dict[str, Any], name: Optional[str]):
@@ -1055,10 +1105,13 @@ def recent_items(now: float) -> List[Dict[str, Any]]:
             if key in seen:
                 continue
             seen.add(key)
-            items.append({k: h.get(k, "") for k in ("title", "artist", "album", "album_art", "time")})
+            items.append({k: h.get(k, "") for k in ("title", "artist", "album", "album_art", "time", "joecolor")})
             if len(items) >= limit:
                 break
     for item in items:
+        if art_override(item):
+            item["joecolor"] = {}   # Apple's palette is for Shazam's cover, not this one
+        add_art_colors(item)
         item["album_art"] = shown_art(item)
     return items
 
@@ -1329,6 +1382,16 @@ def api_kiosk_frames():
     return jsonify(kiosk_frames)
 
 
+@app.route("/api/art-color", methods=["POST"])
+def api_art_color():
+    """The kiosk sends a cover's color after working it out, to keep with the cover."""
+    if not from_this_pi():
+        abort(403)
+    d = request.get_json(silent=True) or {}
+    ok = set_art_color(str(d.get("key", "")), str(d.get("color", "")).lower())
+    return ("", 204) if ok else ("", 400)
+
+
 @app.route("/current")
 def current():
     now = time.time()
@@ -1338,6 +1401,7 @@ def current():
     # switch from Apple's link to the saved copy, so the kiosk doesn't redraw the song for it.
     custom = art_override(data)
     data["art_id"] = "custom:" + custom["file"] if custom else data.get("album_art", "")
+    add_art_colors(data)
     data["album_art"] = shown_art(data)
     if custom:
         data["joecolor"] = {}   # Apple's palette is for its cover: colors from this one instead
@@ -1350,6 +1414,7 @@ def current():
     data["colors"] = display["colors"]
     data["dark_only"] = display["dark_only"]
     data["panel"] = display["panel"]
+    data["flow_colors"] = display["flow_colors"]
     data["font"] = FONTS[display["font"]][1]
     data["titles"] = display["titles"]
     data["song_layout"] = display["song_layout"]
@@ -1395,7 +1460,8 @@ def settings_display():
                      font=f.get("font", display["font"]), titles=f.get("titles", display["titles"]),
                      song_layout=f.get("song_layout", display["song_layout"]),
                      confirm=f.get("confirm") == "on", progress=f.get("progress") == "on",
-                     dark_only=f.get("dark_only") == "on", panel=f.get("panel") == "on")
+                     dark_only=f.get("dark_only") == "on", panel=f.get("panel") == "on",
+                     flow_colors=f.get("flow_colors") == "on")
     return saved("Display settings saved." if ok else "Unknown display setting.", ok, "display")
 
 

@@ -173,8 +173,8 @@ body.joe #progress { background:color-mix(in srgb, var(--joe-s) 25%, transparent
 body:not(.view-song) #panel { opacity:0; visibility:hidden; }
 
 /* The status label: "Listening...", "Connecting to Wi-Fi..." or a red "Muted". Big in the
-   center, or small at the bottom (with Recently Heard, or if picked on the settings page);
-   with the rows layout it sits bottom-right, across from the RECENTLY HEARD footer. */
+   center, or small at the bottom if picked on the settings page; with Recently Heard it sits
+   top right, across from the RECENTLY HEARD header. */
 #idle {
     position:fixed;
     inset:0;
@@ -201,15 +201,16 @@ body.label-bottom:not(.view-checking) #idle {
     padding:0 14px 8px;
     font-size:0.9rem;
 }
-body.has-recent.layout-rows:not(.view-checking) #idle { justify-content:flex-end; }
-/* Cover Flow: the same pair moves to the top row (header left, status right), leaving the
-   rest of the screen to the covers. */
-body.has-recent.layout-coverflow.label-bottom:not(.view-checking) #idle {
+/* With Recently Heard (every layout, as in Cover Flow) the header and status share the top
+   row: header left, status right, leaving the rest of the screen to the songs. */
+body.has-recent.label-bottom:not(.view-checking) #idle {
     justify-content:flex-end; align-items:flex-start; padding:8px 14px 0; line-height:1.4;
 }
 #recent {
     position:fixed;
-    inset:0 0 30px 0;
+    inset:0;
+    padding:36px 0 8px;
+    box-sizing:border-box;
     display:flex;
     flex-direction:column;
     justify-content:center;
@@ -242,7 +243,7 @@ body.has-recent.view-muted #recent { opacity:1; visibility:visible; }
 .rh-t, .rh-a, .rh-al { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rh-a  { color:rgba(255,255,255,0.85); }
 .rh-al { color:rgba(255,255,255,0.55); }
-/* A: rows, with the label as a footer on the left ("Listening..." on the right) */
+/* A: rows */
 .rows { align-self:stretch; display:flex; flex-direction:column; gap:10px; padding:0 14px; }
 .rows .r { display:flex; gap:14px; align-items:center; min-width:0; }
 .rows .rh-art { width:82px; height:82px; border-radius:8px; }
@@ -250,8 +251,6 @@ body.has-recent.view-muted #recent { opacity:1; visibility:visible; }
 .rows .rh-t  { font-size:1.4rem; font-weight:600; }
 .rows .rh-a  { font-size:1.05rem; margin-top:3px; }
 .rows .rh-al { font-size:0.9rem; margin-top:2px; }
-#recentFoot { position:fixed; left:14px; bottom:8px; line-height:1.4; }
-body:not(.layout-rows) #recentFoot { display:none; }
 /* B: one song at a time, at the song screen's sizes */
 .single { display:flex; gap:18px; align-items:center; padding:0 18px; max-width:100%; box-sizing:border-box; }
 .single .rh-art { width:170px; height:170px; border-radius:12px; }
@@ -293,6 +292,24 @@ body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding-top
 .cf-info.out { opacity:0; }
 .cf-info .rh-t { font-size:1.35rem; font-weight:600; }
 .cf-info .rh-a { font-size:1rem; margin-top:3px; }
+/* Recently Heard in the songs' colors: two full-screen layers behind the songs take turns,
+   the new one fading in over the old (opacity only, so the GPU does the fade). Each song's
+   text takes its own colors (--sp, --ss); Cover Flow's title the front cover's. */
+#flowBg { position:fixed; inset:0; pointer-events:none; opacity:0; transition:opacity 1.5s ease; }
+#flowBg i { position:absolute; inset:0; opacity:0; transition:opacity .8s ease; will-change:opacity; }
+#flowBg i.on { opacity:1; }
+#flowBg i.top { z-index:1; }
+body.flow-colors.has-recent.view-listening #flowBg,
+body.flow-colors.has-recent.view-quiet #flowBg { opacity:1; }
+body.flow-colors:not(.view-muted) #recentPage .rh-t { color:var(--sp, var(--flow-p, #fff)); }
+body.flow-colors:not(.view-muted) #recentPage .rh-a { color:var(--ss, var(--flow-s, rgba(255,255,255,0.85))); }
+body.flow-colors:not(.view-muted) #recentPage .rh-al { color:var(--ss, var(--flow-s, rgba(255,255,255,0.85))); opacity:0.75; }
+body.flow-colors:not(.view-muted) .cf-label { color:var(--flow-s, #fff); opacity:0.75; }
+body.flow-colors:not(.view-muted) .rh-dots i { background:currentColor; opacity:0.35; }
+body.flow-colors:not(.view-muted) .rh-dots i.on { opacity:1; }
+body.flow-colors.has-recent.view-listening:not(.offline):not(.no-mic) #idle,
+body.flow-colors.has-recent.view-quiet:not(.offline):not(.no-mic) #idle { color:var(--flow-st, var(--flow-s, #fff)); }
+body.flow-colors.has-recent.view-quiet:not(.offline):not(.no-mic) #idle span { opacity:0.6; }   /* still dimmer */
 
 /* Only the song view is colored; listening, connecting and muted are plain black */
 body.view-loading, body.view-listening, body.view-quiet, body.view-checking, body.view-muted { background:#000 !important; }
@@ -434,9 +451,9 @@ html, body, body * {
       </div>
   </div>
   <div id="progress"><span></span></div>
+  <div id="flowBg"><i></i><i></i></div>
   <div id="recent">
       <div id="recentPage"></div>
-      <div id="recentFoot" class="rh-label"></div>
   </div>
   <div id="idle"><span>Listening&hellip;</span></div>
   <div id="holdRing"></div>
@@ -521,6 +538,7 @@ function applyView() {
         (noMic ? ' no-mic' : '') +
         (joeOn ? ' joe' : '') + (panelOff ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
+        (flowColors.on ? ' flow-colors' : '') +
         ' song-' + songLayout;
     const kind = view === 'checking' ? 'checking' : view === 'muted' ? 'muted' : noMic ? 'nomic' :
                  off ? 'offline' : 'listening';
@@ -599,6 +617,14 @@ function render(data) {
         if (recent.items && recent.items.length) drawRecent(false);
     }
     const settling = Date.now() - lastTap < TAP_SETTLE && data.muted !== expectMuted;
+    const flowKey = !!data.flow_colors + '|' + data.colors + '|' + data.dark_only;
+    if (flowKey !== flowColors.key) {
+        flowColors.key = flowKey;
+        flowColors.on = !!data.flow_colors;
+        flowColors.mode = data.colors;
+        flowColors.darkOnly = !!data.dark_only;
+        applyFlowColors();
+    }
     if (data.idle) {
         labelStyle = data.idle.label || 'center';
         if (data.idle.rev !== recentRev) loadRecent(data.idle.rev);
@@ -689,7 +715,8 @@ function applyColors(data, art) {
         setBackground('linear-gradient(135deg,' + shade(bg, -18) + ',' + bg + ')');
     } else {
         root.removeProperty('--bar');
-        if (art) extractAndApplyDominantColor(art);
+        if (data.art_color) { colorToken++; setBackground(hexColors(data.art_color).bg); }   // worked out before
+        else if (art) extractAndApplyDominantColor(art, data.art_key);
         else { colorToken++; setBackground(''); }
     }
     applyView();
@@ -857,13 +884,18 @@ function labelEl() {
     return label;
 }
 
+// Every layout puts the header where Cover Flow does: top left, the status top right.
+function topLabel() {
+    const label = labelEl();
+    label.classList.add('cf-label');
+    return label;
+}
+
 function drawRecent(fade) {
     const page = document.getElementById('recentPage');
     const draw = () => {
         const items = recent.items.slice(recentPage * recent.per_page, (recentPage + 1) * recent.per_page);
         page.textContent = '';
-        const foot = document.getElementById('recentFoot');
-        foot.textContent = '';
         if (recent.layout === 'rows') {
             const rows = el('div', 'rows');
             for (const item of items) {
@@ -872,12 +904,12 @@ function drawRecent(fade) {
                 r.appendChild(metaEls(item, el('div', 'm')));
                 rows.appendChild(r);
             }
+            page.appendChild(topLabel());
             page.appendChild(rows);
-            foot.append(...labelEl().childNodes);
         } else if (recent.layout === 'coverflow') {
             buildFlow(page);
         } else if (recent.layout === 'single') {
-            page.appendChild(labelEl());
+            page.appendChild(topLabel());
             const row = el('div', 'single');
             if (items[0]) {
                 row.appendChild(artEl(items[0]));
@@ -885,7 +917,7 @@ function drawRecent(fade) {
             }
             page.appendChild(row);
         } else {
-            page.appendChild(labelEl());
+            page.appendChild(topLabel());
             const cols = el('div', 'columns');
             for (const item of items) {
                 const c = el('div', 'c');
@@ -894,6 +926,7 @@ function drawRecent(fade) {
             }
             page.appendChild(cols);
         }
+        if (recent.layout !== 'coverflow') applyFlowColors();   // Cover Flow's build does its own
         preloadNextPage();
         page.classList.remove('fading');
     };
@@ -959,8 +992,7 @@ function setFlowInfo() {
 }
 
 function buildFlow(page) {
-    const label = labelEl();
-    label.classList.add('cf-label');
+    const label = topLabel();
     label.querySelectorAll('.rh-dots').forEach(d => d.remove());   // a page count means little here
     if (label.childNodes.length > 1) label.lastChild.remove();
     page.appendChild(label);
@@ -980,6 +1012,104 @@ function buildFlow(page) {
     page.lastChild.id = 'cfInfo';
     placeFlow();
     setFlowInfo();
+    applyFlowColors();
+}
+
+// Recently Heard in the songs' colors (Display tab), from the same source as the song screen:
+// Apple's palette from Shazam (or the cover's own color when a song has none), or the cover's
+// color. A cover's color is worked out once and sent to the Pi, which keeps it with the cover.
+// The background changes once per page (once per glide in Cover Flow), never frame by frame:
+// one song's colors fill the screen; with several on screen they blend from one song to the
+// next, each song's text in its own colors.
+const flowColors = {on: false, mode: 'shazam', darkOnly: false, key: '', token: 0, swap: 0, shown: '', layer: 0,
+                    cache: new Map()};
+const PLAIN_COLORS = {base: '#000000', bg: '#000', p: '#ffffff', s: 'rgba(255,255,255,0.85)'};
+function joeFlowColors(joe) {
+    let bg = joe.b, title = joe.p || '#ffffff', artist = joe.s || title;
+    if (flowColors.darkOnly && luminance(bg) > DARK_ONLY_LUM && luminance(title) < luminance(bg)) {
+        [bg, title, artist] = [title, bg, mixHex(bg, title, 0.2)];
+    }
+    return {base: bg, bg: 'linear-gradient(135deg,' + shade(bg, -18) + ',' + bg + ')', p: title, s: artist};
+}
+function hexColors(hex) {
+    const light = luminance(hex) > 0.35;               // dark text on a light cover's color
+    return {base: hex, bg: 'linear-gradient(135deg,' + shade(hex, -40) + ',' + hex + ')',
+            p: light ? '#111111' : '#ffffff', s: light ? 'rgba(0,0,0,0.7)' : 'rgba(255,255,255,0.85)'};
+}
+function rgbHex(rgb) {
+    return '#' + ((1 << 24) | (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]).toString(16).slice(1);
+}
+function saveArtColor(key, hex) {
+    if (!key) return;
+    fetch('/api/art-color', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                             body: JSON.stringify({key: key, color: hex})}).catch(() => {});
+}
+function artFlowColors(item) {
+    if (item.art_color) return Promise.resolve(hexColors(item.art_color));
+    const url = item.album_art;
+    if (!url) return Promise.resolve(null);
+    if (flowColors.cache.has(url)) return flowColors.cache.get(url);
+    if (flowColors.cache.size > 300) flowColors.cache.clear();
+    const got = new Promise(resolve => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.referrerPolicy = 'no-referrer';
+        img.onload = () => {
+            let rgb = null;
+            try { rgb = sampleCoverColor(img); } catch (e) { /* a cover the page may not read */ }
+            if (!rgb) return resolve(null);
+            const hex = rgbHex(rgb);
+            saveArtColor(item.art_key, hex);
+            resolve(hexColors(hex));
+        };
+        img.onerror = () => resolve(null);
+        img.src = url;
+    });
+    flowColors.cache.set(url, got);
+    return got;
+}
+function itemColors(item) {
+    const joe = item.joecolor && item.joecolor.b ? item.joecolor : null;
+    return (flowColors.mode === 'shazam' && joe ? Promise.resolve(joeFlowColors(joe)) : artFlowColors(item))
+        .then(c => c || PLAIN_COLORS);
+}
+function shownItems() {
+    if (!recent.items || !recent.items.length) return [];
+    if (recent.layout === 'coverflow') return [recent.items[flowFront % recent.items.length]];
+    return recent.items.slice(recentPage * recent.per_page, (recentPage + 1) * recent.per_page);
+}
+function applyFlowColors() {
+    if (!flowColors.on) return;
+    const items = shownItems();
+    if (!items.length) return;
+    const token = ++flowColors.token;
+    Promise.all(items.map(itemColors)).then(cs => {
+        if (token !== flowColors.token) return;
+        // Each song's text in its own colors (Cover Flow's one title uses the page's).
+        document.querySelectorAll('#recentPage .rows .r, #recentPage .columns .c, #recentPage .single')
+            .forEach((e, i) => {
+                const c = cs[Math.min(i, cs.length - 1)];
+                e.style.setProperty('--sp', c.p);
+                e.style.setProperty('--ss', c.s);
+            });
+        const root = document.documentElement.style;
+        root.setProperty('--flow-p', cs[0].p);
+        root.setProperty('--flow-s', cs[0].s);           // the header, top left, over the first song
+        // The status, top right: over the last column, else the first song.
+        root.setProperty('--flow-st', (recent.layout === 'columns' ? cs[cs.length - 1] : cs[0]).s);
+        const bg = cs.length === 1 ? cs[0].bg
+            : 'linear-gradient(' + (recent.layout === 'columns' ? '90deg' : '180deg') + ',' +
+              cs.map((c, i) => c.base + ' ' + Math.round((i + 0.5) / cs.length * 100) + '%').join(',') + ')';
+        if (bg === flowColors.shown) return;
+        flowColors.shown = bg;
+        const layers = document.querySelectorAll('#flowBg i');
+        const next = layers[flowColors.layer = 1 - flowColors.layer], prev = layers[1 - flowColors.layer];
+        next.style.background = bg;
+        prev.classList.remove('top');
+        next.classList.add('top', 'on');                  // fades in over the old one...
+        const swap = ++flowColors.swap;
+        setTimeout(() => { if (swap === flowColors.swap) prev.classList.remove('on'); }, 900);   // ...then that goes
+    });
 }
 
 // How smoothly a glide drew, for /api/kiosk/frames: frames, rate, the slowest frame, and how
@@ -1017,7 +1147,7 @@ function advanceFlow() {
     flowAnim = requestAnimationFrame(step);
     const info = document.getElementById('cfInfo');
     info.classList.add('out');                  // the old title fades as the covers move...
-    setTimeout(() => { setFlowInfo(); info.classList.remove('out'); }, FLOW_GLIDE_MS - 400);   // ...the new one as they settle
+    setTimeout(() => { setFlowInfo(); applyFlowColors(); info.classList.remove('out'); }, FLOW_GLIDE_MS - 400);   // ...the new one as they settle
 }
 
 function preloadNextPage() {
@@ -1025,6 +1155,7 @@ function preloadNextPage() {
     const start = ((recentPage + 1) % pageCount()) * recent.per_page;
     for (const item of recent.items.slice(start, start + recent.per_page)) {
         if (item.album_art) new Image().src = item.album_art;
+        if (flowColors.on) itemColors(item);   // its colors ready before its page shows
     }
 }
 
@@ -1345,7 +1476,34 @@ function getArtSize() {
     return parseInt(val,10) || 180;
 }
 
-function extractAndApplyDominantColor(url) {
+// The cover's average color (a little desaturated), leaving out near-black and near-white.
+function sampleCoverColor(img) {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const size = 64;
+    canvas.width = size;
+    canvas.height = size;
+    ctx.drawImage(img, 0, 0, size, size);
+    const data = ctx.getImageData(0,0,size,size).data;
+    let r=0,g=0,b=0,count=0;
+    for (let i=0;i<data.length;i+=4) {
+        const R=data[i], G=data[i+1], B=data[i+2], A=data[i+3];
+        if (A < 64) continue;
+        const brightness = 0.299*R + 0.587*G + 0.114*B;
+        if (brightness < 15 || brightness > 245) continue;
+        r+=R; g+=G; b+=B; count++;
+    }
+    if (!count) return null;
+    r = Math.round(r/count); g = Math.round(g/count); b = Math.round(b/count);
+    const factor = 0.85;
+    const avg = (r+g+b)/3;
+    r = Math.round(r*factor + avg*(1-factor));
+    g = Math.round(g*factor + avg*(1-factor));
+    b = Math.round(b*factor + avg*(1-factor));
+    return [r, g, b];
+}
+
+function extractAndApplyDominantColor(url, key) {
     const token = ++colorToken;
     const img = new Image();
     img.crossOrigin = "anonymous";
@@ -1353,31 +1511,11 @@ function extractAndApplyDominantColor(url) {
     img.onload = () => {
         if (token !== colorToken) return;   // a newer track (or no art) superseded this load
         try {
-            const canvas = document.createElement('canvas');
-            const ctx = canvas.getContext('2d');
-            const size = 64;
-            canvas.width = size;
-            canvas.height = size;
-            ctx.drawImage(img, 0, 0, size, size);
-            const data = ctx.getImageData(0,0,size,size).data;
-            let r=0,g=0,b=0,count=0;
-            for (let i=0;i<data.length;i+=4) {
-                const R=data[i], G=data[i+1], B=data[i+2], A=data[i+3];
-                if (A < 64) continue;
-                const brightness = 0.299*R + 0.587*G + 0.114*B;
-                if (brightness < 15 || brightness > 245) continue;
-                r+=R; g+=G; b+=B; count++;
-            }
-            if (!count) return;
-            r = Math.round(r/count); g = Math.round(g/count); b = Math.round(b/count);
-            const factor = 0.85;
-            const avg = (r+g+b)/3;
-            r = Math.round(r*factor + avg*(1-factor));
-            g = Math.round(g*factor + avg*(1-factor));
-            b = Math.round(b*factor + avg*(1-factor));
-            const darker = 'rgb(' + Math.max(0,r-40) + ',' + Math.max(0,g-40) + ',' + Math.max(0,b-40) + ')';
-            const main   = 'rgb(' + r + ',' + g + ',' + b + ')';
-            setBackground('linear-gradient(135deg,' + darker + ',' + main + ')');
+            const rgb = sampleCoverColor(img);
+            if (!rgb) return;
+            const hex = rgbHex(rgb);
+            saveArtColor(key, hex);   // kept on the Pi with the cover, so it's not worked out again
+            setBackground(hexColors(hex).bg);
         } catch(err) {
             console.warn("Color extraction failed:", err);
         }
