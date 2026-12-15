@@ -926,6 +926,11 @@ function flowOffset(i, pos) {
 function placeFlow() {
     flowCovers.forEach((c, i) => {
         const o = flowOffset(i, flowPos), a = Math.abs(o), side = Math.sign(o);
+        if (a > 4) {
+            if (!c._culled) { c.style.display = 'none'; c._culled = true; }
+            return;
+        }
+        if (c._culled) { c.style.display = ''; c._culled = false; }
         const near = Math.min(1, a);                       // 0 in front .. 1 at the first side spot
         const x = a <= 1 ? FLOW_FIRST * a : FLOW_FIRST + (a - 1) * FLOW_STEP;
         // The turn eases in and out over the whole step to the first side spot. (Finishing it
@@ -936,7 +941,6 @@ function placeFlow() {
                             'px) rotateY(' + (-side * turn).toFixed(1) + 'deg)';
         c.style.zIndex = 1000 - Math.round(a * 100);
         c.style.opacity = Math.max(0, Math.min(1, (4 - a) / 0.8)).toFixed(2);   // fades out past 3 away
-        c.style.visibility = a > 4 ? 'hidden' : '';     // and isn't drawn at all once it's gone
     });
 }
 
