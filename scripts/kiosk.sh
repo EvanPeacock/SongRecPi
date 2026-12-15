@@ -33,15 +33,6 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xset >/dev/null; then
     xset s noblank
     xset -dpms
 fi
-# Lite on a KMS screen: a compositor with vsync, so frames go out between refreshes, not mid-
-# way (no tearing). Without --unredir-if-possible: unredirecting the full-screen window would
-# bring the tearing back. The xrender backend: the Pi's GPU has no GLSL 3.30, which picom's
-# glx and egl backends need (glx can't even get a context under this X).
-if [ "$LITE" = 1 ] && [ -e /dev/dri/card0 -o -e /dev/dri/card1 ] && command -v picom >/dev/null; then
-    pkill -u "$USER" -x picom 2>/dev/null
-    picom --config /dev/null --backend xrender --vsync >/tmp/picom.log 2>&1 &
-    echo "picom started (vsync)"
-fi
 if [ "$LITE" = 0 ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v unclutter >/dev/null; then
     if ! pgrep -u "$USER" -x unclutter >/dev/null; then
         unclutter -idle 0.1 -root &
@@ -53,6 +44,13 @@ SIZE_ARGS=()
 size=""
 if [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xrandr >/dev/null; then
     size=$(xrandr --current 2>/dev/null | sed -n 's/.* current \([0-9]*\) x \([0-9]*\),.*/\1,\2/p')
+elif [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    # Under cage: the connected screen's mode, from the kernel.
+    for c in /sys/class/drm/card*-*; do
+        [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+        size=$(head -1 "$c/modes" 2>/dev/null | sed -n 's/^\([0-9]*\)x\([0-9]*\).*/\1,\2/p')
+        [ -n "$size" ] && break
+    done
 fi
 # The kiosk page is laid out for a 320-pixel-high screen (the 3.5" panel). On a taller
 # one (the 4.3" DSI panel is 800x480) Chromium zooms the whole page by height/320, so it
@@ -67,7 +65,11 @@ if [ -z "$SCALE" ]; then
         SCALE=1
     fi
 fi
-if [ "$LITE" = 1 ]; then
+WAYLAND_ARGS=()
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    WAYLAND_ARGS=(--ozone-platform=wayland)
+fi
+if [ "$LITE" = 1 ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then   # (cage makes the window full screen)
     # Chromium reads --window-size in page pixels once --force-device-scale-factor is set, so
     # the screen's size is divided by the scale (800x480 at 1.5 is 533x320); the full size
     # would make a 1200x720 window, with the page centered off the bottom-right of the screen.
@@ -107,7 +109,7 @@ while true; do
     [ -f "$HOME/.config/songrecpi/chromium-flags" ] && mapfile -t EXTRA_FLAGS < <(grep -v '^[[:space:]]*\(#\|$\)' "$HOME/.config/songrecpi/chromium-flags")
     "$CHROMIUM" \
         --kiosk --app="$START" \
-        "${SIZE_ARGS[@]}" \
+        "${SIZE_ARGS[@]}" "${WAYLAND_ARGS[@]}" \
         "--force-device-scale-factor=$SCALE" \
         --disable-renderer-accessibility --password-store=basic \
         --noerrdialogs --disable-infobars --no-first-run \

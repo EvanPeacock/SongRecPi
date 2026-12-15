@@ -277,10 +277,10 @@ for f in "URW Gothic:fonts-urw-base35" "Liberation Sans:fonts-liberation" "Quick
 done
 if [ "$MODE" = lite ]; then
     PKGS+=(xserver-xorg xserver-xorg-video-fbdev xinit x11-xserver-utils)
-    # Bare X draws without waiting for the screen's refresh, so motion tears; this X's
-    # modesetting driver has no TearFree. A compositor with vsync fixes it (KMS screens only:
-    # the SPI panel's copy loop can't use it).
-    if [ "$DISPLAY_KIND" = dsi ] && has_candidate picom; then PKGS+=(picom); fi
+    # On a KMS screen the kiosk runs under cage (Wayland) rather than bare X: no tearing, and
+    # Chromium's frames go to the screen without a copy through the CPU (kiosk-x.sh). X stays
+    # as the fallback, and for the SPI panel, whose copy loop needs a framebuffer.
+    if [ "$DISPLAY_KIND" = dsi ] && has_candidate cage; then PKGS+=(cage); fi
 else
     PKGS+=(unclutter)
 fi
