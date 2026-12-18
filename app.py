@@ -192,7 +192,7 @@ proc_ref: Optional[subprocess.Popen] = None   # reference to songrec subprocess
 mic = {"present": True}          # is a microphone plugged in (see mic_present)
 history: List[Dict[str, Any]] = []
 muted = False
-display = {"layout": "rows", "range": "latest", "label": "center",   # idle screen (settings page)
+display = {"layout": "rows", "range": "all", "label": "center",   # idle screen (settings page)
            "confirm": False, "colors": "shazam", "font": "classic", "progress": True,
            "dark_only": False,   # Shazam colors: a light background swaps with the text color
            "panel": True,        # album art colors: the dark see-through box behind the text
@@ -200,7 +200,7 @@ display = {"layout": "rows", "range": "latest", "label": "center",   # idle scre
            "flow_reflections": True,   # Cover Flow: the covers' reflections
            "single_big": False,        # One at a time: the cover as tall as the screen
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
-           "titles": "inline", "song_layout": "standard",
+           "titles": "inline", "song_layout": "big",
            "night": "off", "night_start": "23:00", "night_end": "07:00"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam",   # settings page look, streaming links,
         "auto_update": True}                            # nightly updates (update_worker)
