@@ -192,7 +192,7 @@ proc_ref: Optional[subprocess.Popen] = None   # reference to songrec subprocess
 mic = {"present": True}          # is a microphone plugged in (see mic_present)
 history: List[Dict[str, Any]] = []
 muted = False
-display = {"layout": "rows", "range": "all", "label": "center",   # idle screen (settings page)
+display = {"layout": "rows", "range": "week", "label": "center",   # idle screen (settings page)
            "confirm": False, "colors": "shazam", "font": "classic", "progress": True,
            "dark_only": False,   # Shazam colors: a light background swaps with the text color
            "panel": True,        # album art colors: the dark see-through box behind the text
