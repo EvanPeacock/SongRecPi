@@ -202,7 +202,8 @@ display = {"layout": "rows", "range": "latest", "label": "center",   # idle scre
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
            "titles": "inline", "song_layout": "standard",
            "night": "off", "night_start": "23:00", "night_end": "07:00"}
-site = {"accent": DEFAULT_ACCENT, "service": "shazam"}   # settings page look, streaming links
+site = {"accent": DEFAULT_ACCENT, "service": "shazam",   # settings page look, streaming links,
+        "auto_update": True}                            # nightly updates (update_worker)
 blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
 pending_token = 0                   # confirm mode: bumped by every match
 listen_started = time.time()     # when listening (re)started: app start or unmute
@@ -269,6 +270,8 @@ def load_persisted_state():
             display[flag] = state[flag]
     if state.get("service") in SERVICES:
         site["service"] = state["service"]
+    if isinstance(state.get("auto_update"), bool):
+        site["auto_update"] = state["auto_update"]
     site["accent"] = normalize_hex(state.get("accent", "")) or DEFAULT_ACCENT
     load_art_state()
     global blocked
@@ -1107,7 +1110,8 @@ def songrec_worker():
 
 
 def save_state():
-    _save_json("state.json", dict(display, muted=muted, accent=site["accent"], service=site["service"]))
+    _save_json("state.json", dict(display, muted=muted, accent=site["accent"], service=site["service"],
+                                  auto_update=site["auto_update"]))
 
 
 def normalize_hex(value: str) -> str:
@@ -1385,6 +1389,59 @@ def update_start() -> Optional[str]:
         return ("Couldn't start the update. Run update.sh on the Pi once to allow it. (%s)"
                 % (proc.stderr.strip() or proc.returncode))
     return None
+
+
+# Automatic updates: every night at AUTO_UPDATE_HOUR (local time) the app checks GitHub and,
+# if there's a newer version, installs it as Install Update on the screen does. A song on the
+# screen puts it off (15 minutes at a time, up to 2 hours). Turned off on the Site tab.
+AUTO_UPDATE_HOUR = int(os.environ.get("AUTO_UPDATE_HOUR", "3"))
+AUTO_UPDATE_RETRY = 15 * 60
+AUTO_UPDATE_MAX_WAIT = 2 * 3600
+auto_update_last: Dict[str, Any] = {}    # {"time", "result"}: the last nightly check
+
+
+def next_auto_update(now: datetime.datetime) -> datetime.datetime:
+    t = now.replace(hour=AUTO_UPDATE_HOUR, minute=0, second=0, microsecond=0)
+    return t if t > now else t + datetime.timedelta(days=1)
+
+
+def auto_update_once() -> str:
+    """One nightly check: installs a newer version if there is one. Returns what happened."""
+    if not site["auto_update"]:
+        return "Off"
+    if wifi.in_setup():
+        return "Skipped: in Wi-Fi setup"
+    status = update_status() or {}
+    if status.get("state") == "running":
+        return "Skipped: an update is already running"
+    check = update_check()
+    if check.get("error"):
+        return check["error"]
+    if not check.get("behind"):
+        return "Up to date"
+    if check.get("dirty"):
+        return "Not updated: this copy has local changes"
+    error = update_start()
+    return error or "Updating to %s (%s)" % (check["latest"]["commit"], check["latest"]["subject"])
+
+
+def update_worker():
+    while not stop_event.is_set():
+        target = next_auto_update(datetime.datetime.now())
+        while datetime.datetime.now() < target:          # in steps, so a clock change is caught
+            left = (target - datetime.datetime.now()).total_seconds()
+            if stop_event.wait(max(1, min(3600, left))):
+                return
+        if not site["auto_update"]:
+            continue
+        waited = 0
+        while kiosk_view(time.time()) == "song" and waited < AUTO_UPDATE_MAX_WAIT:
+            if stop_event.wait(AUTO_UPDATE_RETRY):    # don't restart the screen mid-song
+                return
+            waited += AUTO_UPDATE_RETRY
+        result = auto_update_once()
+        auto_update_last.update(time=int(time.time()), result=result)
+        log.info("Nightly update check: %s", result)
 
 
 def _load_path_json(path: str) -> Any:
@@ -1994,6 +2051,14 @@ def settings_service():
                  else "Showing links for all services.", True, "site")
 
 
+@app.route("/settings/updates", methods=["POST"])
+def settings_updates():
+    site["auto_update"] = request.form.get("auto_update") == "on"
+    save_state()
+    return saved("Updates install automatically each night." if site["auto_update"]
+                 else "Automatic updates off. Check for Updates on the Pi's screen.", True, "site")
+
+
 @app.route("/lyrics/<key>")
 def lyrics(key):
     path = lyrics_path(key)
@@ -2139,6 +2204,8 @@ def logout():
 def site_vars():
     return {"accent": site["accent"], "accent_text": accent_text(site["accent"]),
             "services": SERVICES, "service": site["service"], "fonts": FONTS,
+            "auto_update": site["auto_update"], "auto_update_hour": AUTO_UPDATE_HOUR,
+            "auto_update_last": auto_update_last,
             "login_on": bool(auth), "logged_in_as": session.get("user") if auth else None}
 
 
@@ -2387,6 +2454,7 @@ def start_background_threads():
     t1 = threading.Thread(target=songrec_worker, name="songrec-worker", daemon=True)
     t1.start()
     threading.Thread(target=mic_worker, name="mic-worker", daemon=True).start()
+    threading.Thread(target=update_worker, name="update-worker", daemon=True).start()
     threading.Thread(target=art_worker, name="art-worker", daemon=True).start()
     if KIOSK_WATCHDOG_SECS > 0:
         threading.Thread(target=kiosk_watchdog, name="kiosk-watchdog", daemon=True).start()

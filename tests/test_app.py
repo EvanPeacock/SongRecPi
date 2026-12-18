@@ -255,6 +255,42 @@ class MicTests(Base):
         app.mic["present"] = True
 
 
+class AutoUpdateTests(Base):
+    def test_next_is_tonight_or_tomorrow(self):
+        import datetime as dt
+        h = app.AUTO_UPDATE_HOUR
+        self.assertEqual(app.next_auto_update(dt.datetime(2026, 12, 18, h - 1, 59)), dt.datetime(2026, 12, 18, h, 0))
+        self.assertEqual(app.next_auto_update(dt.datetime(2026, 12, 18, h, 0)), dt.datetime(2026, 12, 19, h, 0))
+        self.assertEqual(app.next_auto_update(dt.datetime(2026, 12, 18, 22, 0)), dt.datetime(2026, 12, 19, h, 0))
+
+    def test_installs_only_when_behind(self):
+        newer = {"behind": 2, "dirty": False, "latest": {"commit": "abc1234", "subject": "New"}}
+        with mock.patch.object(app, "update_check", return_value=newer), \
+                mock.patch.object(app, "update_status", return_value=None), \
+                mock.patch.object(app.wifi, "in_setup", return_value=False), \
+                mock.patch.object(app, "update_start", return_value=None) as start:
+            app.site["auto_update"] = True
+            self.assertIn("abc1234", app.auto_update_once())
+            start.assert_called_once()
+            start.reset_mock()
+            app.update_check.return_value = dict(newer, behind=0)
+            self.assertEqual(app.auto_update_once(), "Up to date")
+            app.site["auto_update"] = False
+            app.update_check.return_value = newer
+            self.assertEqual(app.auto_update_once(), "Off")
+            start.assert_not_called()
+        app.site["auto_update"] = True
+
+    def test_switch_saves(self):
+        app.app.secret_key = "test"
+        c = app.app.test_client()
+        with mock.patch.object(app, "save_state"):
+            c.post("/settings/updates", data={}, headers={"X-Requested-With": "fetch"})
+            self.assertFalse(app.site["auto_update"])
+            c.post("/settings/updates", data={"auto_update": "on"}, headers={"X-Requested-With": "fetch"})
+            self.assertTrue(app.site["auto_update"])
+
+
 class HistoryTests(Base):
     def test_repeat_not_logged_twice(self):
         app.accept_track(app.parse_track(shazam_line("A", "X")), now=1000)

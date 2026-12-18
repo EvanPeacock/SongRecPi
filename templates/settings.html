@@ -450,6 +450,16 @@
             </select>
         </form>
 
+        <form method="POST" action="/settings/updates" id="updatesForm">
+            <div class="panel-head"><h3>Updates</h3></div>
+            <label class="choice">
+                <input type="checkbox" name="auto_update" {% if auto_update %}checked{% endif %}>
+                <span><b>Install updates automatically</b>Every night around {{ auto_update_hour }}:00 the Pi checks
+                    for a newer version of SongRecPi and installs it (later if a song is playing). Off: use
+                    Check for Updates on the Pi's screen.{% if auto_update_last %} Last check: {{ auto_update_last.result }}.{% endif %}</span>
+            </label>
+        </form>
+
         <form method="POST" action="/settings/login" autocomplete="off">
             <div class="panel-head"><h3>Login</h3></div>
             {% if login_on %}
@@ -571,7 +581,7 @@
         document.addEventListener('submit', function (e) {
             var f = e.target, action = f.getAttribute('action');
             if (e.defaultPrevented) return;    // e.g. Block's confirm said no
-            if (['/settings/display', '/settings/service', '/settings/site', '/history/block', '/history/unblock',
+            if (['/settings/display', '/settings/service', '/settings/updates', '/settings/site', '/history/block', '/history/unblock',
                  '/history/version'].indexOf(action) < 0) return;
             e.preventDefault();
             saveInBackground(f, e.submitter).then(function (d) {
@@ -619,6 +629,7 @@
             if (form.requestSubmit) form.requestSubmit(); else form.submit();
         }
         document.getElementById('serviceForm').addEventListener('change', function () { submitForm(this); });
+        document.getElementById('updatesForm').addEventListener('change', function () { submitForm(this); });
 
         // History: 30-second previews (one at a time) and lyrics (loaded when first opened).
         var player = new Audio(), playing = null;

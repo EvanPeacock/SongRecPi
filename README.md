@@ -94,6 +94,8 @@ Run `bash install.sh` again with no options for a menu: **Update**, **Change set
 
 ## Updating
 
+**Automatic updates** are on by default: every night around 3:00 (local time) the Pi checks GitHub and, if there's a newer version, installs it the same way (if a song is on the screen it waits, up to two hours). Turn them off under **Updates** on the Site tab; `AUTO_UPDATE_HOUR` changes the hour.
+
 On the Pi's screen: hold anywhere for a second, then tap **Check for Updates**. If GitHub has a newer version the button becomes **Install Update**; tap it twice. The Pi pulls the code and redeploys exactly as `update.sh` does, then the screen restarts on the new version and shows how the update went (the full output is in `/run/songrecpi/update.log`). The button only works on the Pi's own screen, not from the settings page on your phone.
 
 Or from the clone on the Pi:

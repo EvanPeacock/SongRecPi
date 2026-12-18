@@ -1068,6 +1068,15 @@ function setFlowInfo() {
     info.appendChild(el('div', 'rh-a', item.artist || ''));
 }
 
+// Apple's art URLs end in their size ("/400x400cc.jpg"): ask for what a cover is drawn at, in
+// real pixels (176 px x the page zoom; 264 on the 4.3" screen), rounded up to 50, not the full
+// 400. Less to download and, above all, to decode as covers come into view mid-glide.
+function sizedArt(url, cssPx) {
+    const px = Math.ceil(cssPx * PAGE_ZOOM * (window.devicePixelRatio || 1) / 50) * 50;
+    return url.replace(/\/(\d+)x(\d+)([a-z]*)\.(jpg|jpeg|png|webp)$/i,
+                       (m, w, h, opts, ext) => +w > px ? '/' + px + 'x' + px + opts + '.' + ext : m);
+}
+
 function buildFlow(page) {
     const label = topLabel();
     label.querySelectorAll('.rh-dots').forEach(d => d.remove());   // a page count means little here
@@ -1075,7 +1084,7 @@ function buildFlow(page) {
     page.appendChild(label);
     const stage = el('div', 'cf-stage');
     flowCovers = flowItems().map(item => {
-        const c = artEl(item);
+        const c = artEl(item.album_art ? Object.assign({}, item, {album_art: sizedArt(item.album_art, 176)}) : item);
         c.className = 'cf-cover';
         c.appendChild(el('div', 'cf-refl'));
         stage.appendChild(c);
