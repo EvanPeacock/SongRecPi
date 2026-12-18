@@ -52,7 +52,7 @@ Raspberry Pi OS **Bullseye** or **Trixie**, 32- or 64-bit, **desktop or Lite**:
 
 ## Factory reset (before giving a Pi away)
 
-On the Pi, `bash ~/SongRecPi/scripts/factory-reset.sh` erases what's personal and shuts down: SongRecPi's history, blocked songs, settings and login; Chromium's profile, caches and shell histories; the system journal; `~/.ssh/authorized_keys`; and every saved Wi-Fi network except the setup hotspot. SongRecPi stays installed, so the next boot goes straight to [WiFi Setup](#wifi-setup-for-gifting--new-installs) for the new owner. The home folders, hostname and the `pi` password are left as they are (change the password with `passwd` first if you like). Over SSH, run it in the background, because removing the Wi-Fi drops the connection:
+On the Pi, `bash ~/SongRecPi/scripts/factory-reset.sh` erases what's personal and reboots: SongRecPi's history, blocked songs, settings and login; Chromium's profile, caches and shell histories; the system journal; `~/.ssh/authorized_keys`; and every saved Wi-Fi network except the setup hotspot. SongRecPi stays installed, so it comes back up in [WiFi Setup](#wifi-setup-for-gifting--new-installs), ready for the new owner (`--shutdown` powers off instead). The home folders, hostname and the `pi` password are left as they are (change the password with `passwd` first if you like). Over SSH, run it in the background, because removing the Wi-Fi drops the connection:
 
 ```bash
 nohup bash ~/SongRecPi/scripts/factory-reset.sh --yes > /tmp/factory-reset.log 2>&1 &

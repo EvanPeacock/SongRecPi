@@ -10,24 +10,25 @@
 #   - ~/.ssh/authorized_keys (the keys that could log in without a password)
 #   - every saved Wi-Fi network except the setup hotspot, in NetworkManager and in
 #     wpa_supplicant.conf
-# then shuts down. On its next boot, with no known network, the Pi starts its setup hotspot
-# and the screen shows how to connect it to the new owner's Wi-Fi (README: WiFi Setup).
+# then reboots. Coming back up with no known network, the Pi starts its setup hotspot and the
+# screen shows how to connect it to the new owner's Wi-Fi (README: WiFi Setup). --shutdown
+# powers off instead (to box it up right away).
 #
 # Not touched: the home folders (Desktop, Documents, ...), the hostname, and the pi account's
 # password. Change that first with `passwd` if you like.
 #
-# Run it on the Pi:  bash ~/SongRecPi/scripts/factory-reset.sh [--yes] [--no-shutdown]
+# Run it on the Pi:  bash ~/SongRecPi/scripts/factory-reset.sh [--yes] [--shutdown]
 # Over SSH the Wi-Fi step drops the connection: the script finishes on its own, so run it with
 #   nohup bash ~/SongRecPi/scripts/factory-reset.sh --yes > /tmp/factory-reset.log 2>&1 &
 
 set -u
 
 YES=0
-SHUTDOWN=1
+SHUTDOWN=0
 for arg in "$@"; do
     case "$arg" in
         --yes) YES=1 ;;
-        --no-shutdown) SHUTDOWN=0 ;;
+        --shutdown) SHUTDOWN=1 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -41,7 +42,7 @@ fi
 
 if [ "$YES" = 0 ]; then
     echo "This erases SongRecPi's history, blocked songs, settings and login, the browser profile,"
-    echo "SSH keys and every saved Wi-Fi network (except the setup hotspot), then shuts down."
+    echo "SSH keys and every saved Wi-Fi network (except the setup hotspot), then reboots."
     read -r -p "Type RESET to continue: " answer
     [ "$answer" = RESET ] || { echo "Cancelled."; exit 1; }
 fi
@@ -87,4 +88,7 @@ echo "Factory reset done at $(date)"
 if [ "$SHUTDOWN" = 1 ]; then
     echo "Shutting down. Next boot: the setup hotspot for the new owner's Wi-Fi."
     sudo shutdown -h now
+else
+    echo "Rebooting into the setup hotspot for the new owner's Wi-Fi."
+    sudo reboot
 fi
