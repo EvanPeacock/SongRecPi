@@ -50,6 +50,14 @@ Raspberry Pi OS **Bullseye** or **Trixie**, 32- or 64-bit, **desktop or Lite**:
 
 > Lite + SPI LCD: if `fbcp` mirrors HDMI to the panel, Xorg uses the default framebuffer; otherwise `kiosk-x.sh` points Xorg's fbdev driver at the panel (`/dev/fbN` named `fb_*`). Check the screen on the first Lite boot.
 
+## Factory reset (before giving a Pi away)
+
+On the Pi, `bash ~/SongRecPi/scripts/factory-reset.sh` erases what's personal and shuts down: SongRecPi's history, blocked songs, settings and login; Chromium's profile, caches and shell histories; the system journal; `~/.ssh/authorized_keys`; and every saved Wi-Fi network except the setup hotspot. SongRecPi stays installed, so the next boot goes straight to [WiFi Setup](#wifi-setup-for-gifting--new-installs) for the new owner. The home folders, hostname and the `pi` password are left as they are (change the password with `passwd` first if you like). Over SSH, run it in the background, because removing the Wi-Fi drops the connection:
+
+```bash
+nohup bash ~/SongRecPi/scripts/factory-reset.sh --yes > /tmp/factory-reset.log 2>&1 &
+```
+
 ## WiFi Setup (for gifting / new installs)
 
 If the Pi boots without a known WiFi network in range, it broadcasts a setup hotspot and **the screen shows two QR codes**. While it waits for a network the screen says "Connecting to Wi-Fi…": about 15 seconds when no WiFi is saved (e.g. a freshly gifted Pi), or up to 60 seconds when one is saved but doesn't connect.
