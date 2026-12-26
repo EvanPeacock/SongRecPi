@@ -7,6 +7,8 @@
 //          the shell's top and bottom walls into the sides of those posts.
 // Render one:  openscad -D 'part="front"' -o front.stl songrecpi-case.scad
 //              (or "lid"; "both" side by side; "exploded" to see how they go together)
+// USB-C close to the outside: add -D 'port_wall="bottom"' (or "left"), the wall the board's
+//              USB-C port faces. See "USB-C" below.
 //
 // MEASURE BEFORE PRINTING: the defaults are from the published specs, not calipers. The ones
 // to check are marked (*). Screws: 4x M2.5 x 8 (lid), 4x M2.5 x 5 (board), self-tapping into
@@ -26,6 +28,7 @@ b_w = 85;                      // (*) board size
 b_h = 56;
 b_holes = [[3.5, 3.5], [61.5, 3.5], [3.5, 52.5], [61.5, 52.5]];  // (*) hole centers from a corner
 b_off = [0, 0];                // shift the board from centered, if a port needs to reach a wall
+                               // (port_wall below does this for you)
 b_parts = 16;                  // (*) tallest part on the board (Ethernet jack / USB-A) above it
 standoff = 4;                  // board's gap above the lid
 
@@ -34,6 +37,17 @@ ports_bottom = true;           // long edge, bottom when standing
 ports_left = true;             // short edge, left as you face the screen
 ports_right = false;
 port_margin = 1.0;             // extra room around the board edge's height band
+
+// ── USB-C: bring the board's edge to a wall ─────────────────────────────────────────────
+// Centered, the board's edges sit 6 mm (bottom) and 10.6 mm (left) inside the walls, so a USB-C
+// plug has to reach that far in. port_wall moves the board against the wall its USB-C faces
+// (*: check which), leaving port_gap between the board and the wall's inside. On the left
+// wall the two corner posts on that side get thinner (post_thin) so the board fits past them.
+// The other ports on that edge come out with it; the opposite edge has no ports.
+port_wall = "none";            // "none" (centered, as before), "bottom" or "left"
+port_gap = 0.5;                // board edge to the wall's inside
+port_chamfer = 1.5;            // 45° bevel around that wall's opening on the outside (0: none)
+post_thin = 5;                 // the left posts' size along the left wall, with port_wall="left"
 
 // ── Walls ────────────────────────────────────────────────────────────────────────────────
 wall = 2.0;
@@ -59,7 +73,16 @@ behind = max(scr_back, 1) + 2 + b_parts + 1.6 + standoff;
 depth = front_t + scr_t + behind;            // front face to the lid's inside
 board_z = depth - standoff - 1.6;            // board's top face, from the front face
 p0 = wall + post_fit;                        // a post's inner corner, from the outside edge
-post_xy = [[p0, p0], [out_w - p0 - post, p0], [p0, out_h - p0 - post], [out_w - p0 - post, out_h - p0 - post]];
+// Each post: [x, y, size along y]. With port_wall="left" the left ones are thinner along y, the
+// bottom one pushed to the wall and the top one to its far side, so the board passes between.
+ty = port_wall == "left" ? post_thin : post;
+post_xy = [[p0, p0, ty], [out_w - p0 - post, p0, post], [p0, out_h - p0 - ty, ty],
+           [out_w - p0 - post, out_h - p0 - post, post]];
+// The board's corner, from the outside corner.
+bx = port_wall == "left" ? wall + port_gap : (out_w - b_w) / 2 + b_off[0];
+by = port_wall == "bottom" ? wall + port_gap : (out_h - b_h) / 2 + b_off[1];
+assert(port_wall != "left" || (p0 + ty < by && by + b_h < out_h - p0 - ty),
+       "port_wall=left: the board hits the left posts; lower post_thin");
 post_h = depth - front_t - scr_t;            // from the lid's inside to the screen's back
 
 module rounded(w, h, t, r = corner_r) {
@@ -82,32 +105,43 @@ module front() {
         // Port openings: the band from the board's underside to the top of its parts.
         z0 = board_z - b_parts - port_margin;
         z1 = board_z + 1.6 + port_margin;
-        bx = (out_w - b_w) / 2 + b_off[0];
-        by = (out_h - b_h) / 2 + b_off[1];
-        if (ports_bottom) translate([bx, -1, z0]) cube([b_w, wall + 2, z1 - z0 + 1]);
+        // (The bottom one stops short of the corner screws, if the board sits that far over.)
+        bx0 = max(bx, p0 + post + 0.5);
+        bx1 = min(bx + b_w, out_w - p0 - post - 0.5);
+        if (ports_bottom) translate([bx0, -1, z0]) cube([bx1 - bx0, wall + 2, z1 - z0 + 1]);
         if (ports_left) translate([-1, by, z0]) cube([wall + 2, b_h, z1 - z0 + 1]);
         if (ports_right) translate([out_w - wall - 1, by, z0]) cube([wall + 2, b_h, z1 - z0 + 1]);
+        // The bevel: the opening on port_wall widens toward the outside, so the plug's body
+        // can sit right against the wall.
+        c = port_chamfer;
+        if (c > 0 && port_wall == "bottom" && ports_bottom) hull() {
+            translate([bx0, wall - 0.01, z0]) cube([bx1 - bx0, 0.01, z1 - z0 + 1]);
+            translate([bx0 - c, -0.01, z0 - c]) cube([bx1 - bx0 + 2 * c, 0.01, z1 - z0 + 1 + 2 * c]);
+        }
+        if (c > 0 && port_wall == "left" && ports_left) hull() {
+            translate([wall - 0.01, by, z0]) cube([0.01, b_h, z1 - z0 + 1]);
+            translate([-0.01, by - c, z0 - c]) cube([0.01, b_h + 2 * c, z1 - z0 + 1 + 2 * c]);
+        }
     }
 }
 
 module lid() {
-    bx = (out_w - b_w) / 2 + b_off[0];
-    by = (out_h - b_h) / 2 + b_off[1];
     difference() {
         union() {
             rounded(out_w, out_h, lid_t);
             for (h = b_holes) translate([bx + h[0], by + h[1], 0]) cylinder(d = 6, h = lid_t + standoff);
-            for (p = post_xy) translate([p[0], p[1], 0]) cube([post, post, lid_t + post_h]);
+            for (p = post_xy) translate([p[0], p[1], 0]) cube([post, p[2], lid_t + post_h]);
         }
         // Pilot holes in the posts' outer sides, for the screws through the walls.
         for (p = post_xy) {
-            outer = p[1] < out_h / 2 ? p[1] : p[1] + post;
+            outer = p[1] < out_h / 2 ? p[1] : p[1] + p[2];
             translate([p[0] + post / 2, outer, lid_t + screw_z]) rotate([p[1] < out_h / 2 ? -90 : 90, 0, 0])
-                translate([0, 0, -1]) cylinder(d = boss_hole, h = post - 1);
+                translate([0, 0, -1]) cylinder(d = boss_hole, h = p[2] - 1);
         }
         for (h = b_holes) translate([bx + h[0], by + h[1], 0.6]) cylinder(d = boss_hole, h = lid_t + standoff);
-        if (vent) for (i = [0 : 6]) translate([out_w / 2 - 20, out_h / 2 - 19.25 + i * 6, -1])
-            rounded(40, 2.5, lid_t + 2, 1.2);                          // between the standoffs
+        // Between the standoffs, under the board's middle (wherever the board sits).
+        if (vent) for (i = [0 : 6]) translate([bx + b_w / 2 - 20, by + b_h / 2 - 19.25 + i * 6, -1])
+            rounded(40, 2.5, lid_t + 2, 1.2);
     }
 }
 
