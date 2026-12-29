@@ -795,6 +795,7 @@ function render(data) {
         fitPanel();
     }
     if (data.long_text) longText = data.long_text;      // part of trackId: the song is drawn again
+    visHeard = !!data.updated && data.now - data.updated < VIS_HEARD_SECS;
     visual = (!calmMotion.matches && data.visual) || 'off';
     reflOn = data.flow_reflections !== false;
     if ((data.night || '') !== night) { night = data.night || ''; nightWakeUntil = 0; }
@@ -984,6 +985,8 @@ function swapTrack(data, newId) {
 // /api/levels sends the levels some 20 times a second while the song screen shows; every frame
 // moves what's drawn part of the way there, quickly up and slowly down.
 let visSource = null, visKind = '', visTarget = [], visNow = [], visFrame = 0, visLast = 0, visColor = '#fff';
+let visHeard = false;            // songrec matched the song within the last VIS_HEARD_SECS
+const VIS_HEARD_SECS = 60;
 function runVisual() {
     const kind = visual !== 'off' && view === 'song' && !qrOpen && !document.hidden && !(night === 'blank' && nightShown()) ? visual : '';
     if (kind && view === 'song') {                    // the song's colors may have changed
@@ -1001,9 +1004,10 @@ function runVisual() {
     if (!kind) return;
     visSource = new EventSource('/api/levels');
     visSource.onmessage = (e) => {
-        const levels = JSON.parse(e.data);
+        const [playing, ...levels] = JSON.parse(e.data);
+        const share = visHeard ? 0.01 : playing / 10000;        // songrec hears the song, or the level says so
         if (levels.length !== (visKind === 'bars' ? {{ vis_bars }} : visKind === 'wave' ? {{ vis_points }} : 1)) return;   // from before a switch
-        visTarget = levels.map((v) => v / 100);
+        visTarget = levels.map((v) => v * share);
         if (!visFrame) { visLast = performance.now(); visFrame = requestAnimationFrame(drawVisual); }
     };
     visSource.onerror = () => { visTarget = visTarget.map(() => 0); };         // it connects again by itself

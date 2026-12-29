@@ -184,29 +184,44 @@ def band_edges() -> List[int]:
 
 
 class Meter:
-    """Levels for the screen, 0..100, that fit themselves to the room: each band is measured
-    between its own quiet (so a steady hum is nothing) and loud lately."""
+    """Levels for the screen, 0..100, that fit themselves to the sound: each band shows how far it
+    is above its own average of the last few seconds, on a scale up to its peak of the last few,
+    so quiet tracks and loud ones move alike.
+
+    What comes out starts with how likely it is that anything is playing (from the overall level,
+    against the quietest it has been); the screen fades with it, unless songrec has just heard the
+    song: a quiet track can be hard to tell from a cheap mic's noise. For that, one block a second
+    is measured even when no screen is watching."""
 
     def __init__(self):
         self.tail = array.array("h", bytes(METER_SIZE * 2))
         self.window = [0.5 - 0.5 * math.cos(2 * math.pi * i / METER_SIZE) for i in range(METER_SIZE)]
         self.edges = band_edges()
-        self.quiet: List[float] = []
-        self.loud: List[float] = []
+        self.usual: List[float] = []         # each band's average lately, in dB
+        self.loud: List[float] = []          # ...and its peak
+        self.level = self.quiet = 0.0        # all bands together: now, and at its quietest
+        self.idle = 0
         self.wave_peak = 0.0
 
     def measure(self, mode: str, samples: array.array) -> Optional[List[int]]:
         self.tail = (self.tail + samples)[-METER_SIZE:]
+        if not mode:
+            self.idle += 1
+            if self.idle % 20 == 0:
+                self.follow(self.spectrum(), 1.0)
+            return None
+        dbs = self.spectrum()
+        playing = self.follow(dbs, BLOCK / RATE)
         if mode == "wave":
-            return self.wave()
-        if mode == "bars":
-            return self.bands()
+            return [playing] + self.wave()
+        bands = [self.scaled(i, d) for i, d in enumerate(dbs)]
         if mode == "glow":
-            low = self.bands()[:BASS_BANDS]
-            return [round(sum(low) / len(low))]
-        return None
+            low = sum(bands[:BASS_BANDS]) / BASS_BANDS
+            return [playing, round(100 * max(0.0, min(1.0, (low - 0.2) / 0.5)))]
+        return [playing] + [round(100 * v) for v in bands]
 
-    def bands(self) -> List[int]:
+    def spectrum(self) -> List[float]:
+        """The strength of each band, in dB."""
         x = [s * w for s, w in zip(self.tail, self.window)]
         half = METER_SIZE // 2
         z = quick_fft(list(map(complex, x[::2], x[1::2])))       # two real halves in one FFT
@@ -214,21 +229,24 @@ class Meter:
         for k in range(self.edges[0], self.edges[-1]):
             a, b = z[k], z[half - k].conjugate()
             power[k] = abs((a + b) - 1j * _turns[METER_SIZE][k] * (a - b)) ** 2
-        dbs = [10 * math.log10(sum(power[a:b]) + 1e4) for a, b in zip(self.edges, self.edges[1:])]
-        if not self.quiet:
-            self.quiet, self.loud = [d - 6 for d in dbs], [d + 12 for d in dbs]
-        out = []
-        top = max(self.loud)
-        for i, d in enumerate(dbs):
-            q, l = self.quiet[i], self.loud[i]
-            self.quiet[i] = q = q + (d - q) * 0.08 if d < q else q + 0.01           # up by 0.2 dB a second
-            self.loud[i] = l = l + (d - l) * 0.5 if d > l else max(q + 20, l - 0.1)
-            # Music has far less treble than bass, so each band has its own scale; one much weaker
-            # than the strongest only stays a little lower. Narrow bands flicker more by themselves.
-            low = q + 4 + 11 / math.sqrt(self.edges[i + 1] - self.edges[i])
-            high = max(low + 10, l + min(5.0, 0.15 * (top - l)))
-            out.append(max(0, min(100, round(100 * (d - low) / (high - low)))))
-        return out
+        return [10 * math.log10(sum(power[a:b]) + 1e4) for a, b in zip(self.edges, self.edges[1:])]
+
+    def follow(self, dbs: List[float], secs: float) -> int:
+        """Keep the averages up to date; returns whether something is playing (0..100)."""
+        now = sum(dbs) / len(dbs)
+        if not self.usual:
+            self.usual, self.loud = list(dbs), [d + 10 for d in dbs]
+            self.level, self.quiet = now, now - 3                  # it may have started mid-song
+        slow = 1 - math.exp(-secs / 3)
+        self.usual = [u + (d - u) * slow for u, d in zip(self.usual, dbs)]
+        self.loud = [max(d, u + 10 + (l - u - 10) * math.exp(-secs / 6)) for d, l, u in zip(dbs, self.loud, self.usual)]
+        self.level += (now - self.level) * (1 - math.exp(-secs / (1 if secs < 1 else 5)))
+        self.quiet = min(self.level, self.quiet + 0.02 * secs)     # a new steady noise is learned in time
+        return round(100 * max(0.0, min(1.0, (self.level - self.quiet - 1) / 1.5)))
+
+    def scaled(self, i: int, d: float) -> float:
+        span = self.loud[i] - self.usual[i]
+        return max(0.0, min(1.0, (d - self.usual[i] + 0.25 * span) / (1.25 * span)))
 
     def wave(self) -> List[int]:
         """-100..100, from where the line crosses zero upwards, so it doesn't jump about."""
@@ -241,7 +259,7 @@ class Meter:
         points = points[start:start + WAVE_POINTS]
         peak = max(max(points), -min(points))
         self.wave_peak = max(peak, self.wave_peak * 0.95)
-        scale = 100 / max(self.wave_peak, 150.0)                 # a quiet room stays a flat line
+        scale = 100 / max(self.wave_peak, 50.0)
         return [round(p * scale) for p in points]
 
 
@@ -285,7 +303,7 @@ def main(argv: List[str]) -> int:
                 data = out.tobytes()
             card.stdin.write(data)
             card.stdin.flush()
-            levels = meter.measure(mode[0], samples) if mode[0] else None
+            levels = meter.measure(mode[0], samples)
             if levels is not None:
                 print(json.dumps(levels, separators=(",", ":")), flush=True)
     except (BrokenPipeError, OSError):

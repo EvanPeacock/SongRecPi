@@ -515,33 +515,39 @@ class NoiseFilterTests(Base):
                     os.kill(int(pid), 0)
 
     def test_meter(self):
-        def last(mode, *parts):
+        def blocks(sound, times=1):
+            return [sound[i:i + 800] for i in range(0, len(sound) - 799, 800)] * times
+        def learned():                                       # a room it knows, with a steady hum
             meter = micfilter.Meter()
-            for part in parts:
-                for i in range(0, len(part) - 799, 800):
-                    got = meter.measure(mode, part[i:i + 800])
-            return got
-        quiet, tone = self.sound([], secs=2), self.sound([(1000, 4000)], secs=0.3)
-        bands = last("bars", quiet, tone)
-        self.assertEqual(len(bands), micfilter.BANDS)
-        lit = [i for i, v in enumerate(bands) if v > 60]
+            for b in blocks(room, 40):
+                self.assertIsNone(meter.measure("", b))      # nobody's watching
+            return meter
+        room = self.sound([(60, 900), (300, 300)], secs=4)
+        beat = self.sound([(60, 900), (300, 300), (1000, 4000)], secs=0.15) + room[:5600]       # half a second
         edges = [e * micfilter.RATE / micfilter.METER_SIZE for e in micfilter.band_edges()]
-        self.assertTrue(any(edges[i] <= 1010 and edges[i + 1] >= 990 for i in lit))
-        self.assertLessEqual(len(lit), 4)
-        self.assertLess(max(last("bars", self.sound([(60, 900), (300, 300)], secs=20))), 30)      # a steady hum
-        meter, seen = micfilter.Meter(), []                       # treble far below the bass still shows
-        beat = self.sound([(90, 9000), (3000, 60)], secs=0.1, noise=4) + self.sound([], secs=0.3, noise=4)
-        for i in range(0, len(beat) * 8, 800):
-            seen.append(meter.measure("bars", (beat * 8)[i:i + 800]))
-        treble = next(i for i, e in enumerate(edges) if e > 3000) - 1
-        self.assertGreater(max(b[treble] for b in seen[-16:]), 60)
-        self.assertGreater(last("glow", quiet, self.sound([(90, 4000)], secs=0.3))[0], 25)
-        self.assertLess(last("glow", quiet, tone)[0], 15)
-        wave = last("wave", quiet, self.sound([(200, 4000)], secs=0.5))
-        self.assertEqual(len(wave), micfilter.WAVE_POINTS)
-        self.assertGreater(max(wave), 80)
-        self.assertLess(max(last("wave", quiet)), 30)
-        self.assertIsNone(micfilter.Meter().measure("", quiet[:800]))
+        band = next(i for i, e in enumerate(edges) if e > 1000) - 1
+        for mode in ("bars", "glow", "wave"):
+            meter = learned()
+            self.assertLess(max(meter.measure(mode, b)[0] for b in blocks(room)), 20, mode)      # nothing's playing
+        def swing(sound):
+            meter = learned()
+            got = [meter.measure("bars", b) for b in blocks(sound, 12)][-20:]
+            self.assertEqual(len(got[0]), micfilter.BANDS + 1)
+            return min(r[band + 1] for r in got), max(r[band + 1] for r in got), got[-1][0]
+        low, high, playing = swing(beat)
+        self.assertLess(low, 25)
+        self.assertGreater(high, 70)
+        self.assertGreater(playing, 50)
+        quieter = self.sound([(60, 900), (300, 300), (1000, 150)], secs=0.15) + room[:5600]      # 28 dB down
+        self.assertGreater(swing(quieter)[1], 70)
+        fresh = micfilter.Meter()                                                                # started mid-song
+        self.assertGreater(max(max(fresh.measure("bars", b)[1:]) for b in blocks(beat, 4)), 60)
+        meter, bass = learned(), self.sound([(90, 9000)], secs=0.15) + room[:5600]
+        self.assertGreater(max(meter.measure("glow", b)[1] for b in blocks(bass, 8)), 50)
+        meter = learned()
+        got = [meter.measure("wave", b) for b in blocks(self.sound([(200, 4000)], secs=2))]
+        self.assertEqual(len(got[-1]), micfilter.WAVE_POINTS + 1)
+        self.assertGreater(max(got[-1][1:]), 80)
 
     def test_levels_come_out_when_asked_for(self):
         import subprocess
@@ -555,7 +561,7 @@ class NoiseFilterTests(Base):
             try:
                 p.stdin.write("bars\n")
                 p.stdin.flush()
-                self.assertEqual(len(json.loads(p.stdout.readline())), micfilter.BANDS)
+                self.assertEqual(len(json.loads(p.stdout.readline())), micfilter.BANDS + 1)
             finally:
                 p.terminate()
                 p.communicate(timeout=3)
