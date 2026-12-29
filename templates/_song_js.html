@@ -1,0 +1,50 @@
+{# How a song is drawn, shared by the Pi's screen (kiosk.html) and the settings page: splitting
+   titles at their parentheses, and the colors for a song. #}
+// "Stylo (feat. Mos Def)" -> ["Stylo", "feat. Mos Def"]. Only brackets at the end come off
+// (several are joined: "Dreams (Live) [2004 Remaster]" -> "Live · 2004 Remaster"); a title
+// that starts with one, "(I Can't Get No) Satisfaction", keeps it.
+const TRAILING_PAREN = /\s*[(\[]([^()\[\]]+)[)\]]\s*$/;
+function splitTitle(title) {
+    let main = title || '', extras = [], m;
+    while ((m = main.match(TRAILING_PAREN)) && m.index > 0) {
+        extras.unshift(m[1].trim());
+        main = main.slice(0, m.index);
+    }
+    return [main, extras.join(' · ')];
+}
+
+function shade(hex, by) {
+    const n = parseInt(hex.slice(1), 16);
+    const c = (v) => Math.max(0, Math.min(255, v + by));
+    return 'rgb(' + c(n >> 16) + ',' + c((n >> 8) & 255) + ',' + c(n & 255) + ')';
+}
+// Relative luminance (0 black .. 1 white) of '#rrggbb', and a mix of two colors (t: share of b).
+function luminance(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+}
+function mixHex(a, b, t) {
+    const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
+    const m = (sh) => Math.round(((x >> sh) & 255) * (1 - t) + ((y >> sh) & 255) * t);
+    return '#' + ((1 << 24) | (m(16) << 16) | (m(8) << 8) | m(0)).toString(16).slice(1);
+}
+// "Dark backgrounds only": a background brighter than this swaps with the title color.
+const DARK_ONLY_LUM = 0.4;
+
+// Apple's palette from Shazam: background, title and artist.
+function joeColors(joe, darkOnly) {
+    let bg = joe.b, title = joe.p || '#ffffff', artist = joe.s || title;
+    if (darkOnly && luminance(bg) > DARK_ONLY_LUM && luminance(title) < luminance(bg)) {
+        // The title color becomes the background, the old background the title, and the artist a
+        // slightly softer version of it (Apple's other text colors are dark here).
+        [bg, title, artist] = [title, bg, mixHex(bg, title, 0.2)];
+    }
+    return {base: bg, bg: 'linear-gradient(135deg,' + shade(bg, -18) + ',' + bg + ')', p: title, s: artist};
+}
+// From the cover's own color.
+function hexColors(hex) {
+    const light = luminance(hex) > 0.35;               // dark text on a light cover's color
+    return {base: hex, bg: 'linear-gradient(135deg,' + shade(hex, -40) + ',' + hex + ')',
+            p: light ? '#111111' : '#ffffff', s: light ? 'rgba(0,0,0,0.7)' : 'rgba(255,255,255,0.85)'};
+}

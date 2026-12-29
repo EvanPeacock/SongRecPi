@@ -1,0 +1,87 @@
+{% from "_icons.html" import icon %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>SongRecPi</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    {# Added to a phone's or tablet's Home Screen, it opens without the browser's bars. #}
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <style>
+        html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: -apple-system, system-ui, sans-serif; }
+        iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; }
+        body:not(.awake) { cursor: none; }
+        #bar { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; border-radius: 16px; background: rgba(24,24,24,0.94); opacity: 0; visibility: hidden; transition: opacity .25s, visibility .25s; }
+        .awake #bar { opacity: 1; visibility: visible; }
+        #bar a, #bar button { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 14px; border: 0; border-radius: 11px; background: none; color: #eee; font-family: inherit; font-size: 14px; font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer; }
+        #bar a:hover, #bar button:hover { background: #333; }
+        #bar :focus-visible { outline: 2px solid var(--accent, {{ accent }}); }
+        #bar button.muted { background: #e15759; color: #fff; }
+        .ico { width: 20px; height: 20px; }
+        [hidden] { display: none !important; }
+    </style>
+</head>
+<body>
+    <iframe id="screen" src="/kiosk?mirror=1" title="What the Pi's screen shows" tabindex="-1"></iframe>
+    <div id="bar">
+        <a href="/#display">{{ icon("back") }}Settings</a>
+        <button type="button" id="mute">{{ icon("mic") }}<span>Mute</span></button>
+        <button type="button" id="full" hidden>{{ icon("expand") }}<span>Full screen</span></button>
+    </div>
+    <script>
+        // The page is laid out as on the Pi (320 pixels high), then the frame is scaled up to the
+        // window: the same lines and proportions on any size. A window that's taller than wide
+        // gets the Pi's 5:3 shape across its middle.
+        var screenFrame = document.getElementById('screen');
+        function fit() {
+            var W = window.innerWidth, H = window.innerHeight, ratio = W / H, h = 320;
+            var w = Math.round(ratio < 1 ? h * 5 / 3 : Math.max(480, h * ratio));
+            var scale = Math.min(W / w, H / h);
+            screenFrame.style.width = w + 'px';
+            screenFrame.style.height = h + 'px';
+            screenFrame.style.transform = 'translate(' + (W - w * scale) / 2 + 'px,' + (H - h * scale) / 2 + 'px) scale(' + scale + ')';
+        }
+        window.addEventListener('resize', fit);
+        fit();
+
+        // A tap or a moving mouse brings up the buttons for a few seconds.
+        var timer = 0, mute = document.getElementById('mute'), full = document.getElementById('full'), muted = false;
+        function showMuted(m) {
+            muted = m;
+            mute.classList.toggle('muted', m);
+            mute.lastElementChild.textContent = m ? 'Unmute' : 'Mute';
+        }
+        function wake() {
+            if (!document.body.classList.contains('awake')) {
+                fetch('/current', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (d) { showMuted(d.muted); }).catch(function () {});
+            }
+            document.body.classList.add('awake');
+            clearTimeout(timer);
+            timer = setTimeout(sleep, 4000);
+        }
+        function sleep() { clearTimeout(timer); document.body.classList.remove('awake'); }
+        document.addEventListener('mousemove', wake);
+        document.addEventListener('focusin', wake);
+        document.addEventListener('click', function (e) {
+            screenFrame.contentWindow.postMessage('wake', location.origin);    // dimmed for the night: lit for a minute
+            if (e.target.closest('#bar') || !document.body.classList.contains('awake') || e.pointerType !== 'touch') wake();
+            else sleep();
+        });
+        mute.addEventListener('click', function () {
+            var m = !muted;
+            fetch('/api/mute', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({muted: m})})
+                .then(function (r) { if (r.ok) showMuted(m); }).catch(function () {});
+        });
+        var root = document.documentElement, go = root.requestFullscreen || root.webkitRequestFullscreen;
+        full.hidden = !go;                                                     // iPhones have none
+        full.addEventListener('click', function () {
+            if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+            else go.call(root);
+        });
+        document.addEventListener('fullscreenchange', function () {
+            full.lastElementChild.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+        });
+    </script>
+</body>
+</html>

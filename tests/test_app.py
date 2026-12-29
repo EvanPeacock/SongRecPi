@@ -447,6 +447,44 @@ class SiteTests(Base):
                 self.assertIn('data-tab="%s"' % page, html)
 
 
+class DisplayPageTests(Base):
+    PHONE = {"REMOTE_ADDR": "192.168.1.9"}
+
+    def test_other_devices_only_mirror(self):
+        c = app.app.test_client()
+        self.assertIn("MIRROR = false", c.get("/kiosk").get_data(as_text=True))
+        self.assertIn("MIRROR = true", c.get("/kiosk?mirror=1").get_data(as_text=True))
+        self.assertIn("MIRROR = true", c.get("/kiosk", environ_base=self.PHONE).get_data(as_text=True))
+        self.assertIn('src="/kiosk?mirror=1"', c.get("/display", environ_base=self.PHONE).get_data(as_text=True))
+        with mock.patch.dict(app.auth, {"username": "a", "hash": "x"}), mock.patch.object(app, "load_auth"):
+            r = c.get("/display", environ_base=self.PHONE)
+            self.assertEqual(r.status_code, 302)
+            self.assertIn("/login?next=/display", r.headers["Location"])
+
+    def test_who_has_the_mic(self):
+        c = app.app.test_client()
+        self.assertEqual(c.get("/current").get_json()["mic_busy"], "")
+        with mock.patch.object(app.mic_test, "read", return_value={}), mock.patch.object(app, "muted", False), \
+                mock.patch.object(app, "mic_card", lambda: (0, 0, "Mic")), \
+                mock.patch.object(app.mic_test, "held", return_value=True):
+            c.post("/api/device/mic", json={}, environ_base=self.PHONE)
+            self.assertEqual(c.get("/current").get_json()["mic_busy"], "site")
+            c.post("/api/device/mic", json={})
+            self.assertEqual(c.get("/current").get_json()["mic_busy"], "screen")
+
+    def test_updates_from_the_site(self):
+        c = app.app.test_client()
+        with mock.patch.object(app, "update_check", return_value={"behind": 0}), \
+                mock.patch.object(app, "update_start", return_value=None) as start:
+            self.assertEqual(c.get("/api/update?check=1", environ_base=self.PHONE).get_json()["check"], {"behind": 0})
+            self.assertEqual(c.post("/api/update/install", data={"x": "1"}, environ_base=self.PHONE).status_code, 403)
+            start.assert_not_called()
+            self.assertTrue(c.post("/api/update/install", json={}, environ_base=self.PHONE).get_json()["ok"])
+            with mock.patch.dict(app.auth, {"username": "a", "hash": "x"}), mock.patch.object(app, "load_auth"):
+                self.assertEqual(c.post("/api/update/install", json={}, environ_base=self.PHONE).status_code, 401)
+        start.assert_called_once()
+
+
 class AutoUpdateTests(Base):
     def test_next_is_tonight_or_tomorrow(self):
         import datetime as dt

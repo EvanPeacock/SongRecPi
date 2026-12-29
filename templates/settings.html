@@ -15,7 +15,7 @@
         .ico { width: 22px; height: 22px; flex-shrink: 0; display: block; }
         /* Now playing and mute: one slim row at the top; the arrow opens it */
         .now { position: sticky; top: 0; z-index: 20; background: #1a1a1a; border-bottom: 1px solid #2a2a2a; padding: env(safe-area-inset-top) 8px 0 14px; }
-        .now-in { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; gap: 0 10px; align-items: center; min-height: 58px; max-width: 1080px; margin: 0 auto; }
+        .now-in { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; gap: 0 10px; align-items: center; min-height: 58px; box-sizing: border-box; max-width: 1080px; margin: 0 auto; }
         .now .art { width: 40px; height: 40px; border-radius: 6px; }
         .now form { margin: 0; }
         .icon-btn, #muteBtn { width: 44px; height: 44px; padding: 0; margin: 0; background: none; color: #ddd; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; }
@@ -34,6 +34,28 @@
         .now.open #muteBtn:not(.muted) { background: #333; }
         .now.open #muteLabel { display: inline; }
         .now.open #nowToggle { position: absolute; top: 6px; right: 0; }
+        /* "Big art" on the Pi: the cover on the left, the song beside it */
+        .now.open.big .now-in { grid-template-columns: minmax(110px, 200px) minmax(0, 1fr); gap: 0 16px; justify-content: start; }
+        .now.open.big .art { width: 100%; height: auto; aspect-ratio: 1; margin: 0; }
+        .now.open.big .meta { justify-self: start; text-align: left; padding-right: 36px; }
+        .now.open.big form { grid-column: 1 / -1; justify-self: center; }
+        /* The song as the Pi's screen shows it: font, colors, parentheses, progress bar */
+        .now .meta { font-family: var(--song-font, inherit); cursor: pointer; }
+        .now.open .title { font-size: 1.3rem; line-height: 1.2; }
+        .now.open .artist { font-size: 1rem; margin-top: 4px; white-space: normal; }
+        .now.bold .artist, .now.bold .paren-subtitle { font-weight: 700; }
+        .now.colored { background: var(--song-bg); border-bottom-color: transparent; }
+        .now.colored .title, .now.colored .icon-btn, .now.colored #muteBtn:not(.muted) { color: var(--song-p); }
+        .now.colored .artist { color: var(--song-s); }
+        .now.colored.open #muteBtn:not(.muted) { background: color-mix(in srgb, var(--song-p) 18%, transparent); }
+        .paren-subtitle { font-size: 0.8em; font-weight: 400; opacity: 0.8; }
+        .now:not(.open) .paren-newline::before, .now:not(.open) .paren-subtitle::before { content: '\00B7'; margin: 0 0.4em; }
+        .now.open .paren-newline, .now.open .paren-subtitle { display: block; }
+        #nowProgress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--song-p, #fff) 20%, transparent); }
+        #nowProgress[hidden] { display: none; }
+        #nowProgress span { display: block; height: 100%; width: 0; background: var(--song-p, var(--accent)); }
+        #nowProgress span.moving { transition: width 1.05s linear; }
+        .link-btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; margin-bottom: 14px; border-radius: 10px; background: #262626; color: #eee; font-weight: 600; text-decoration: none; }
         /* The three layouts share one menu and one set of pages. html has nav-tabs, nav-list or
            nav-dash, wide or narrow, and "menu" while the menu shows (see show() below). */
         #shell { max-width: 600px; margin: 0 auto; padding: 14px 16px calc(28px + env(safe-area-inset-bottom)); }
@@ -258,6 +280,7 @@
             </form>
             <button type="button" class="icon-btn" id="nowToggle" aria-expanded="false" aria-label="Show or hide the song">{{ icon("down") }}</button>
         </div>
+        <div id="nowProgress" hidden><span></span></div>
     </header>
 
     <div id="notices">
@@ -296,6 +319,7 @@
         <h3>Pi</h3>
         <div class="group">
             {{ item("display", "screen", "Pi screen", "", True) }}
+            <a href="/display">{{ icon("expand") }}<span>Use as a display</span><small>Show the Pi's screen here</small></a>
             {{ item("mic", "mic", "Microphone", "") }}
             {{ item("wifi", "wifi", "Wi-Fi", active_net or "Not in use") }}
         </div>
@@ -361,6 +385,7 @@
 {%- endmacro %}
     <section class="panel" id="panel-display">
         {{ title("Pi screen") }}
+        <a class="link-btn" href="/display">{{ icon("expand") }}Show the Pi's screen on this device</a>
         <form method="POST" action="/settings/display" id="displayForm">
             <details class="sect" id="sect-recent" open>
             <summary>Recently Heard<small></small>{{ icon("down") }}</summary>
@@ -658,12 +683,15 @@
 
     <section class="panel" id="panel-updates">
         {{ title("Updates") }}
+        <div class="verdict" id="updateVerdict"><b>Version {{ version }}</b><span>Installing restarts SongRecPi; it takes a minute or two.</span></div>
+        <button type="button" id="updateCheck">Check for updates</button>
+        <button type="button" id="updateInstall" hidden>Install update</button>
         <form method="POST" action="/settings/updates" id="updatesForm">
             <label class="choice">
                 <input type="checkbox" name="auto_update" {% if auto_update %}checked{% endif %}>
                 <span><b>Install updates automatically</b>Every night around {{ auto_update_hour }}:00 the Pi checks
                     for a newer version of SongRecPi and installs it (later if a song is playing). Off: use
-                    Check for Updates on the Pi's screen.{% if auto_update_last %} Last check: {{ auto_update_last.result }}.{% endif %}</span>
+                    the button above, or Check for Updates on the Pi's screen.{% if auto_update_last %} Last check: {{ auto_update_last.result }}.{% endif %}</span>
             </label>
         </form>
 
@@ -700,6 +728,7 @@
     </div>
 
     <script>
+        {% include "_song_js.html" %}
         // Pages: the address's #part picks one, so Back works and a page can be bookmarked. #menu is
         // the menu itself. Which of them share the window depends on the layout.
         var PAGES = ['history', 'stats', 'display', 'mic', 'diag', 'wifi', 'updates', 'look', 'login'];
@@ -732,13 +761,36 @@
         // The song and mute bar: slim or open, remembered in this browser.
         (function () {
             var bar = document.getElementById('now'), btn = document.getElementById('nowToggle');
+            var inner = bar.querySelector('.now-in'), parts = ['.art', '.meta', 'form'].map(function (q) { return inner.querySelector(q); });
+            var running = [];
             function set(open) { bar.classList.toggle('open', open); btn.setAttribute('aria-expanded', open); }
+            // Opening and closing: the two layouts are different grids, which CSS can't blend. So
+            // measure both, then slide each part from where it was (mid-way too, if tapped again).
+            function animate(change) {
+                if (!inner.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { change(); return; }
+                function box(e) { return e.getBoundingClientRect(); }
+                var h0 = box(inner).height, before = parts.map(box), top0 = box(inner).top;
+                running.forEach(function (a) { a.cancel(); });
+                change();
+                var h1 = box(inner).height, top1 = box(inner).top, how = {duration: 280, easing: 'cubic-bezier(.3,.7,.2,1)'};
+                running = [inner.animate([{height: h0 + 'px', overflow: 'hidden'}, {height: h1 + 'px', overflow: 'hidden'}], how)];
+                parts.forEach(function (p, i) {
+                    var a = before[i], b = box(p);
+                    var size = p.classList.contains('art') && b.width ? a.width / b.width : 1;   // only the cover changes size
+                    running.push(p.animate([
+                        {transformOrigin: '0 0', transform: 'translate(' + (a.left - b.left) + 'px,' + ((a.top - top0) - (b.top - top1)) + 'px) scale(' + size + ')', opacity: size === 1 ? 0.2 : 1},
+                        {transformOrigin: '0 0', transform: 'none', opacity: 1}], how));
+                });
+            }
             try { set(localStorage.getItem('nowOpen') === '1'); } catch (e) { /* private window */ }
-            btn.addEventListener('click', function () {
+            function toggle() {
                 var open = !bar.classList.contains('open');
-                set(open);
+                animate(function () { set(open); });
                 try { localStorage.setItem('nowOpen', open ? '1' : '0'); } catch (e) { /* private window */ }
-            });
+            }
+            btn.addEventListener('click', toggle);
+            parts[0].addEventListener('click', toggle);
+            parts[1].addEventListener('click', toggle);
         })();
 
         // Microphone and Diagnostics: the same checks as in the Pi's hold menu.
@@ -860,6 +912,47 @@
             }).catch(function () { verdict('diagVerdict', 'bad', 'The test didn\'t finish', 'Tap Test again.'); })
               .then(function () { diagBusy = false; renderDiag(); });
         }
+        // Updates: check GitHub, install (the app restarts), then reload on the new version.
+        function updateInfo(status, text, hint) { verdict('updateVerdict', status, text, hint); }
+        el('updateCheck').addEventListener('click', function () {
+            var b = this;
+            b.disabled = true;
+            b.textContent = 'Checking…';
+            fetch('/api/update?check=1', {cache: 'no-store'}).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (d) {
+                var c = d.check || {};
+                el('updateInstall').hidden = !(c.behind > 0);
+                if (c.error) updateInfo('bad', c.error);
+                else if (c.behind > 0) updateInfo('warn', c.behind + (c.behind === 1 ? ' new change' : ' new changes'),
+                    'Latest: ' + c.latest.subject + (c.dirty ? ' (this copy has local edits, which may block it)' : ''));
+                else updateInfo('ok', 'Up to date', 'Version ' + c.current);
+            }).catch(function () { updateInfo('bad', 'Couldn\'t check for updates', 'Is the Pi still on the network?'); })
+              .then(function () { b.disabled = false; b.textContent = 'Check for updates'; });
+        });
+        el('updateInstall').addEventListener('click', function () {
+            if (!confirm('Install the update now? The Pi\'s screen and this site restart.')) return;
+            var started = Date.now(), first = null;
+            function buttons(off) { el('updateCheck').disabled = el('updateInstall').disabled = off; }
+            function failed(text) { buttons(false); updateInfo('bad', text, 'Check again, or restart the Pi.'); }
+            function watch() {
+                if (Date.now() - started > 600000) { failed('The update is taking too long'); return; }
+                fetch('/api/update', {cache: 'no-store'}).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (d) {
+                    var st = d.status;
+                    if (!st || st.time === first) return true;               // the last update's result: ours hasn't begun
+                    if (st.state === 'failed') { failed(st.message); return false; }
+                    if (st.state === 'done') { location.reload(); return false; }
+                    updateInfo('warn', st.message, 'Keep the Pi plugged in.');
+                    return true;
+                }).catch(function () { return true; })                       // the app restarts on the way
+                  .then(function (again) { if (again) setTimeout(watch, 2000); });
+            }
+            buttons(true);
+            updateInfo('warn', 'Starting the update…', 'Keep the Pi plugged in.');
+            fetch('/api/update', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (d) {
+                first = d.status ? d.status.time : null;
+                return post('/api/update/install');
+            }).then(function (d) { if (d.error) failed(d.error); else watch(); })
+              .catch(function () { failed('Couldn\'t start the update'); });
+        });
         el('diagAgain').addEventListener('click', runDiag);
         el('diagLog').addEventListener('click', function () { diagShowLog = !diagShowLog; renderDiag(); });
         show();
@@ -948,6 +1041,7 @@
                     el('val-look').textContent = sel.options[sel.selectedIndex].text;
                 }
                 if (action === '/settings/updates' && d.ok) el('val-updates').textContent = f.auto_update.checked ? 'Automatic' : 'Manual';
+                if (action === '/settings/display' && d.ok) refresh();
                 if (action === '/settings/layout' && d.ok) { NAVS = {narrow: d.nav_phone, wide: d.nav_desktop}; show(); }
                 if (action === '/settings/service' && d.ok) reloadHistory();     // the song links change
                 if (action === '/settings/site' && d.ok) {
@@ -1154,18 +1248,62 @@
             el('muteBtn').setAttribute('aria-label', m ? 'Unmute the mic' : 'Mute the mic');
             el('muteLabel').textContent = m ? 'Unmute mic' : 'Mute mic';
         }
+        // The song is drawn with the Pi screen's settings: font, parentheses, colors, progress bar.
+        var progress = null;         // {pos, duration, at}: moved on here between the app's answers
+        function songTitle(box, title, mode) {
+            var parts = mode === 'inline' ? [title, ''] : splitTitle(title);
+            box.textContent = parts[0];
+            if (parts[1] && mode !== 'hidden') {
+                var sub = document.createElement('span');
+                sub.className = 'paren-' + mode;
+                sub.textContent = parts[1];
+                box.appendChild(sub);
+            }
+        }
+        function songColors(d) {     // {bg, p, s}, or null for the bar's own
+            if (d.colors === 'shazam' && d.joecolor && d.joecolor.b) return joeColors(d.joecolor, d.dark_only);
+            if (!d.art_color) return null;
+            var c = hexColors(d.art_color);
+            if (d.panel === false) return c;
+            return {bg: 'linear-gradient(rgba(20,20,20,0.55),rgba(20,20,20,0.55)),' + c.bg, p: '#ffffff', s: 'rgba(255,255,255,0.85)'};
+        }
+        function moveProgress(jump) {
+            var bar = el('nowProgress'), fill = bar.firstElementChild;
+            if (bar.hidden) return;
+            var pct = progress ? Math.min(100, (progress.pos + (Date.now() - progress.at) / 1000) / progress.duration * 100) : 0;
+            fill.classList.toggle('moving', !jump);
+            fill.style.width = pct + '%';
+        }
+        setInterval(moveProgress, 1000);
+        var shownSong = '';
+        function drawSong(d, song) {
+            var bar = el('now'), style = bar.style, c = song ? songColors(d) : null;
+            bar.classList.toggle('colored', !!c);
+            bar.classList.toggle('big', d.song_layout === 'big');
+            bar.classList.toggle('bold', !!d.bold_text);
+            style.setProperty('--song-font', d.font || 'inherit');
+            [['--song-bg', 'bg'], ['--song-p', 'p'], ['--song-s', 's']].forEach(function (v) {
+                if (c) style.setProperty(v[0], c[v[1]]); else style.removeProperty(v[0]);
+            });
+            var key = song ? d.title + '|' + d.artist : '';
+            el('nowProgress').hidden = !(song && d.progress_on);
+            progress = d.progress ? {pos: d.progress.pos, duration: d.progress.duration, at: Date.now()} : null;
+            if (key !== shownSong) { shownSong = key; moveProgress(true); }
+        }
         function refresh() {
             fetch('/current', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (d) {
-                var song = d.view === 'song';
-                document.getElementById('nowTitle').textContent = song ? d.title : (d.muted ? 'Muted' : d.mic === false ? 'No Mic Found' : 'Listening…');
-                document.getElementById('nowArtist').textContent = song ? d.artist : '';
-                document.getElementById('nowArt').style.backgroundImage =
+                var song = d.view === 'song', title = el('nowTitle');
+                if (song) songTitle(title, d.title, d.titles);
+                else title.textContent = d.muted ? 'Muted' : d.mic === false ? 'No Mic Found' : d.mic_busy ? 'Mic Test is open' : 'Listening…';
+                el('nowArtist').textContent = song ? d.artist : '';
+                el('nowArt').style.backgroundImage =
                     song && d.album_art ? 'url("' + d.album_art.replace(/["\\\n]/g, '\\$&') + '")' : '';
+                drawSong(d, song);
                 setMuted(d.muted);
                 el('val-mic').textContent = d.muted ? 'Muted' : d.mic === false ? 'Not found' : 'Connected';
                 var bad = d.online === false ? 'No internet' : d.mic === false ? 'No mic found' : '';
-                el('status').className = bad ? 'bad' : d.muted ? 'off' : '';
-                el('status').lastElementChild.textContent = bad || (d.muted ? 'Muted: songs aren\'t recognized' : 'Listening for songs');
+                el('status').className = bad ? 'bad' : d.muted || d.mic_busy ? 'off' : '';
+                el('status').lastElementChild.textContent = bad || (d.muted ? 'Muted: songs aren\'t recognized' : d.mic_busy ? 'Mic Test open: songs aren\'t recognized' : 'Listening for songs');
             }).catch(function () {});
         }
         document.getElementById('muteForm').addEventListener('submit', function (e) {

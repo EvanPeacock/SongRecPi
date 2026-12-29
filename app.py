@@ -1549,12 +1549,20 @@ def date_filter(ts):
 
 @app.route("/kiosk")
 def kiosk():
+    # Opened from another device, or in the frame of /display: it only shows (no taps, no hold menu).
     return render_template(
         "kiosk.html",
+        mirror=not from_this_pi() or "mirror" in request.args,
         poll_ms=POLL_INTERVAL_MS,
         hotspot_info="%s / %s" % (CONF["HOTSPOT_SSID"], CONF["HOTSPOT_PASSWORD"]),
         portal_url=PORTAL_URL.replace("http://", "").rstrip("/"),
     )
+
+
+@app.route("/display")
+def display_page():
+    """The Pi's screen on any other device: the kiosk page in a frame, scaled to fit the window."""
+    return render_template("display.html")
 
 
 kiosk_frames: Dict[str, Any] = {}   # the kiosk's last Cover Flow glide, as it measured it
@@ -1604,6 +1612,7 @@ def current():
     data["muted"] = muted
     data["online"] = wifi.online()
     data["mic"] = mic["present"]
+    data["mic_busy"] = mic_test_from["by"] if mic_test.held() else ""   # songrec is paused for it
     data["colors"] = display["colors"]
     data["dark_only"] = display["dark_only"]
     data["panel"] = display["panel"]
@@ -1808,6 +1817,7 @@ def index():
         saved=wifi.saved_networks(), visible=wifi.visible_networks(), display=display,
         night_modes=NIGHT_MODES, night_times=NIGHT_TIMES, pi_clock=time.strftime("%H:%M", time.localtime(now)),
         urls=settings_urls(), auth_user=auth.get("username", ""),
+        version=_git("log", "-1", "--format=%h, %cs").stdout.strip() or "unknown",
     )
 
 
@@ -2084,7 +2094,7 @@ def settings_updates():
     site["auto_update"] = request.form.get("auto_update") == "on"
     save_state()
     return saved("Updates install automatically each night." if site["auto_update"]
-                 else "Automatic updates off. Check for Updates on the Pi's screen.", True, "updates")
+                 else "Automatic updates off. Use Check for updates.", True, "updates")
 
 
 @app.route("/lyrics/<key>")
@@ -2202,7 +2212,7 @@ def require_login():
         return None
     if request.endpoint in ("login", "captive_detect") or session.get("user") == auth["username"]:
         return None
-    if request.method == "GET" and request.endpoint in ("index", "history_fragment", "stats_fragment"):
+    if request.method == "GET" and request.endpoint in ("index", "history_fragment", "stats_fragment", "display_page"):
         return redirect(url_for("login", next=request.full_path.rstrip("?")))
     return Response("Log in first.\n", 401, mimetype="text/plain")
 
@@ -2277,8 +2287,8 @@ def api_backlight():
 
 @app.route("/api/update")
 def api_update():
-    """Update progress, and with ?check=1 whether GitHub has a newer version (screen only)."""
-    if not from_this_pi():
+    """Update progress, and with ?check=1 whether GitHub has a newer version."""
+    if wifi.in_setup() and not from_this_pi():
         abort(403)
     out = {"status": update_status()}
     if request.args.get("check") == "1":
@@ -2288,7 +2298,7 @@ def api_update():
 
 @app.route("/api/update/install", methods=["POST"])
 def api_update_install():
-    _screen_only()
+    _settings_only()
     error = update_start()
     return jsonify({"error": error}) if error else jsonify({"ok": True})
 
@@ -2328,6 +2338,9 @@ def api_device_diagnostics():
     return jsonify(diagnostics.report(mic["present"], wifi.online(), version))
 
 
+mic_test_from = {"by": "screen"}    # who has the Mic Test open: "screen" or "site"
+
+
 @app.route("/api/device/mic", methods=["POST"])
 def api_device_mic():
     """The Mic Test, several times a second while it's open: {"since": seq} or {"stop": true}."""
@@ -2347,6 +2360,7 @@ def api_device_mic():
                         "verdict": {"status": "bad", "text": problem[0], "hint": problem[1]}})
     since = body.get("since")
     out = mic_test.read(since if isinstance(since, int) else 0, "plughw:%d,%d" % card[:2], terminate_songrec)
+    mic_test_from["by"] = "screen" if from_this_pi() else "site"
     out["name"] = mic_name(card[0]) or card[2]
     return jsonify(out)
 
