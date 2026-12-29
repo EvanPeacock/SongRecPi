@@ -16,7 +16,7 @@ Features:
   entries (a remaster, a single), the version to show can be picked.
 - Fast shutdown: tracks subprocess; terminates on SIGINT/SIGTERM and exits.
 - /kiosk: the on-screen UI (Chromium kiosk):
-    * Centered translucent panel that grows with content but keeps >=5px margin to edges.
+    * The song screen in several layouts, its text sized to fit.
     * Multi-line wrapping with adaptive clamping & album art shrinking to fit vertically.
     * Dynamic background gradient from album art dominant color.
     * Flash animation on track change.
@@ -112,13 +112,18 @@ LATEST_COUNT = 3
 # A title's trailing "(feat. ...)" / "[Remastered]" on the Pi's screen: as is, on its own
 # line without the brackets, on its own line in smaller, subtitle-style text, or left out.
 TITLE_MODES = ("inline", "newline", "subtitle", "hidden")
-TEXT_SIZES = range(70, 201, 10)   # percent
+TEXT_SIZES = range(70, 301, 10)   # percent
 VISUALS = ("off", "bars", "mirror", "hills", "dots", "wave")   # sound visualization on the song screen
-LONG_TEXT = ("wrap", "loop", "bounce")   # song screen: long titles on more lines, or scrolling on one
-# The song screen: cover and text in a box in the middle, or the cover as tall as the screen.
-SONG_LAYOUTS = ("standard", "big")
+# Long titles: smaller until they fit (song screen only), on more lines, or scrolling on one
+LONG_TEXT = ("shrink", "wrap", "loop", "bounce")
+# The song screen's arrangements (layoutSong() in kiosk.html), and which side the cover is on.
+SONG_LAYOUTS = ("standard", "beside", "fade", "full", "first", "text")
+ART_SIDES = ("left", "right")
+# What it says about the song besides its title: a yes/no setting each, in this order.
+SONG_DETAILS = ("show_artist", "show_album", "show_year", "show_genre", "show_track", "show_length", "show_heard")
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
-DISPLAY_FLAGS = ("progress", "dark_only", "panel", "flow_colors", "flow_reflections",
+DISPLAY_FLAGS = SONG_DETAILS + (
+                 "progress", "dark_only", "flow_colors", "flow_reflections",
                  "single_big", "bold_text", "visual_bg", "visual_swap", "clear_art", "flow_albums", "flow_shuffle")   # the yes/no display settings
 # Fonts for the Pi's screen. The first seven are on Raspberry Pi OS already (install.sh adds any
 # Lite lacks); the rest of each of their stacks is for a phone previewing them on the settings
@@ -192,7 +197,7 @@ current_track: Dict[str, Any] = {
     "offset": 0.0,      # where in the song Shazam matched (seconds) ...
     "matched_at": 0.0,  # ... at this time
     "duration": 0.0,    # song length (0: unknown)
-    "adamid": "",
+    "adamid": "", "album": "", "year": "", "genre": "",
 }
 track_lock = threading.Lock()
 stop_event = threading.Event()
@@ -204,18 +209,20 @@ muted = False
 display = {"layout": "rows", "range": "week", "label": "center",   # idle screen (settings page)
            "colors": "shazam", "font": "classic", "progress": True,
            "dark_only": False,   # Shazam colors: a light background swaps with the text color
-           "panel": True,        # album art colors: the dark see-through box behind the text
            "flow_colors": False,  # Recently Heard in the songs' colors (Shazam's or the art's)
            "flow_reflections": True,   # Cover Flow: the covers' reflections
            "flow_albums": False,       # Cover Flow: one cover per album ("IGOR · 5 songs")
            "flow_shuffle": False,      # Cover Flow: in random order, not newest first
            "single_big": False,        # One at a time: the cover as tall as the screen
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
-           "titles": "inline", "song_layout": "big", "long_text": "wrap", "visual": "off",
+           "titles": "inline", "song_layout": "beside", "long_text": "shrink", "visual": "off",
+           "art_side": "left",
+           "show_artist": True, "show_album": True, "show_year": True, "show_genre": False,
+           "show_track": False, "show_length": False, "show_heard": False,
            "clear_art": False,         # song screen: the cover slightly see-through
            "visual_bg": False,         # the visualization as the whole background, in two colors
-           "visual_swap": False,       # ...with the text and background colors changing places
-           "text_size": 100,           # the song and artist on the song screen, in percent
+           "visual_swap": False,       # ...with its two colors changing places
+           "text_size": 100,           # the text on the song screen, in percent (at most, when it shrinks to fit)
            "rotate": 0,                # a key of ROTATIONS
            "night": "off", "night_start": "23:00", "night_end": "07:00"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam",   # settings page look, streaming links,
@@ -273,8 +280,16 @@ def load_persisted_state():
         display["label"] = state["label"]
     if state.get("colors") in COLOR_SOURCES:
         display["colors"] = state["colors"]
+    if state and "show_artist" not in state:
+        # Saved before the song screen's layouts: it goes on showing the title and artist only.
+        # The background visualization's colors changed places then, so everyone starts from there.
+        state.update(show_album=False, show_year=False, visual_swap=False)
+        if state.get("song_layout") == "big":
+            state["song_layout"] = "beside"
     if state.get("song_layout") in SONG_LAYOUTS:
         display["song_layout"] = state["song_layout"]
+    if state.get("art_side") in ART_SIDES:
+        display["art_side"] = state["art_side"]
     if state.get("titles") in TITLE_MODES:
         display["titles"] = state["titles"]
     if state.get("long_text") in LONG_TEXT:
@@ -297,8 +312,8 @@ def load_persisted_state():
     for k in ("night_start", "night_end"):
         if state.get(k) in NIGHT_TIMES:
             display[k] = state[k]
-    for flag in ("progress", "dark_only", "panel", "flow_colors", "flow_reflections", "single_big",
-                 "bold_text"):
+    for flag in SONG_DETAILS + ("progress", "dark_only", "flow_colors", "flow_reflections", "single_big",
+                                "bold_text"):
         if isinstance(state.get(flag), bool):
             display[flag] = state[flag]
     if state.get("service") in SERVICES:
@@ -643,6 +658,17 @@ def save_lyrics(t: Dict[str, Any]):
 
 # Song lengths (for the progress bar) from Apple's free lookup API, by Apple Music id.
 durations: Dict[str, float] = {}
+# The rest of its answer: {"track": 4, "tracks": 14, "album": ..., "year": ...}, what's known of it.
+apple_details: Dict[str, Dict[str, Any]] = {}
+
+
+def lookup_details(results: Any) -> Dict[str, Any]:
+    song = next((x for x in results if isinstance(x, dict) and x.get("trackTimeMillis")), {})
+    number, count = song.get("trackNumber"), song.get("trackCount")
+    year = str(song.get("releaseDate") or "")[:4]
+    found = {"album": str(song.get("collectionName") or ""), "year": year if year.isdigit() else "",
+             "track": number if isinstance(number, int) else 0, "tracks": count if isinstance(count, int) else 0}
+    return {k: v for k, v in found.items() if v}
 
 
 def lookup_duration(adamid: str):
@@ -653,12 +679,49 @@ def lookup_duration(adamid: str):
             results = json.loads(r.read().decode("utf-8")).get("results") or []
         ms = next((x.get("trackTimeMillis") for x in results if x.get("trackTimeMillis")), 0)
         secs = float(ms) / 1000 if ms else 0.0
+        apple_details[adamid] = lookup_details(results)
     except Exception as e:   # offline, rate-limited, unexpected answer: no progress bar
         log.info("Song length lookup failed (%s): %s", adamid, e)
     durations[adamid] = secs
     with track_lock:
         if current_track.get("adamid") == adamid:
             current_track["duration"] = secs
+
+
+heard_count = {"key": None, "n": 0}
+
+
+def times_heard(track: Dict[str, Any]) -> int:
+    """How often this song is in the history, this time included. Counted again only when something changed."""
+    with track_lock:
+        key = (track["title"], track["artist"], len(history), history[-1]["time"] if history else 0, data_rev)
+        if heard_count["key"] != key:
+            heard_count.update(key=key, n=sum(1 for h in history if same_song(h, track)))
+        return heard_count["n"]
+
+
+def song_details(track: Dict[str, Any]) -> Dict[str, Any]:
+    """What the song screen says under the title, as picked in the settings: the artist, the album
+    (with the year after it) and a line of the rest. Shazam's album and year, or Apple's if it had none."""
+    apple = apple_details.get(track.get("adamid") or "", {})
+    show = {k[5:]: display[k] for k in SONG_DETAILS}
+    album = (track.get("album") or apple.get("album", "")) if show["album"] else ""
+    year = (track.get("year") or apple.get("year", "")) if show["year"] else ""
+    secs, more = int(round(track.get("duration") or 0)), []
+    if year and not album:
+        more.append(year)
+    if show["genre"] and track.get("genre"):
+        more.append(track["genre"])
+    if show["track"] and apple.get("track"):
+        more.append("Track %d" % apple["track"] + (" of %d" % apple["tracks"] if apple.get("tracks") else ""))
+    if show["length"] and secs:
+        more.append("%d:%02d:%02d" % (secs // 3600, secs // 60 % 60, secs % 60) if secs >= 3600 else
+                    "%d:%02d" % (secs // 60, secs % 60))
+    if show["heard"]:
+        n = times_heard(track)
+        more.append("Heard %d times" % n if n > 1 else "First time heard")
+    return {"artist": track["artist"] if show["artist"] else "", "album": album,
+            "year": year if album else "", "more": more}
 
 
 def accept_track(t: Dict[str, Any], now: Optional[int] = None):
@@ -675,7 +738,7 @@ def accept_track(t: Dict[str, Any], now: Optional[int] = None):
         if current_track["updated"] > 0 and same_song(t, current_track) and not exact_song(t, current_track):
             # Another of Shazam's entries for the song on screen: keep showing the one it is.
             t = dict(t, **{k: current_track.get(k) for k in ("title", "artist", "album_art", "joecolor",
-                                                              "explicit", "adamid")})
+                                                              "explicit", "adamid", "album", "year", "genre")})
         changed = not same_song(t, current_track) or t["album_art"] != current_track["album_art"]
         if not same_song(t, current_track) or not current_track.get("duration"):
             current_track["duration"] = durations.get(t.get("adamid"), 0)
@@ -688,7 +751,8 @@ def accept_track(t: Dict[str, Any], now: Optional[int] = None):
                 offset, matched_at = current_track["offset"], current_track["matched_at"]
         current_track.update(title=t["title"], artist=t["artist"], album_art=t["album_art"], updated=now,
                              joecolor=t.get("joecolor") or {}, explicit=t.get("explicit", False),
-                             offset=offset, matched_at=matched_at, adamid=t.get("adamid", ""))
+                             offset=offset, matched_at=matched_at, adamid=t.get("adamid", ""),
+                             **{k: t.get(k) or "" for k in ("album", "year", "genre")})
         # A -> B -> A within BLIP_SECS: B was most likely a wrong match; drop it from history.
         if (len(history) >= 2 and same_song(t, history[-2]) and not same_song(t, history[-1])
                 and now - history[-1]["time"] < BLIP_SECS):
@@ -1048,7 +1112,8 @@ def choose_version(when: int, title: Optional[str], index: int) -> Optional[Dict
         if current_track["updated"] > 0 and same_song(current_track, v):
             current_track.update(title=v["title"], artist=v["artist"], album_art=v.get("album_art", ""),
                                  joecolor=v.get("joecolor") or {}, explicit=bool(v.get("explicit")),
-                                 adamid=v.get("adamid", ""))
+                                 adamid=v.get("adamid", ""),
+                                 **{k: v.get(k) or "" for k in ("album", "year", "genre")})
         snap_h, snap_p = list(history), list(preferred)
     _save_json("history.json", snap_h)
     _save_json("versions.json", snap_p)
@@ -1115,8 +1180,8 @@ def filter_state() -> Dict[str, Any]:
 
 def in_background() -> bool:
     """Is the visualization the song screen's background? Its two colors are set by "Reverse colors"
-    then, so "Dark backgrounds only" doesn't count."""
-    return display["visual_bg"] and display["visual"] != "off"
+    then, so "Dark backgrounds only" doesn't count. (With "Full screen" the cover is the background.)"""
+    return display["visual_bg"] and display["visual"] != "off" and display["song_layout"] != "full"
 
 
 def relay_needed() -> bool:
@@ -1518,7 +1583,7 @@ def unblock_song(index: int) -> bool:
 
 DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
                    "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES,
-                   "song_layout": SONG_LAYOUTS, "long_text": LONG_TEXT, "text_size": TEXT_SIZES,
+                   "song_layout": SONG_LAYOUTS, "art_side": ART_SIDES, "long_text": LONG_TEXT, "text_size": TEXT_SIZES,
                    "visual": VISUALS, "rotate": ROTATIONS, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
                    "night_end": NIGHT_TIMES}
 
@@ -2023,16 +2088,16 @@ def current():
     data["mic_busy"] = mic_test_from["by"] if mic_test.held() else ""   # songrec is paused for it
     data["colors"] = display["colors"]
     data["dark_only"] = display["dark_only"] and not in_background()
-    data["panel"] = display["panel"]
     data["flow_colors"] = display["flow_colors"]
     data["flow_reflections"] = display["flow_reflections"]
     data["single_big"] = display["single_big"]
     data["bold_text"] = display["bold_text"]
     data["font"] = FONTS[display["font"]][1]
     data["titles"] = display["titles"]
-    data["song_layout"] = display["song_layout"]
+    data["song_layout"], data["art_side"] = display["song_layout"], display["art_side"]
+    data["details"] = song_details(data)
     data["long_text"] = display["long_text"]
-    data["visual"], data["visual_bg"] = display["visual"], display["visual_bg"]
+    data["visual"], data["visual_bg"] = display["visual"], in_background()
     data["visual_swap"], data["clear_art"] = display["visual_swap"], display["clear_art"]
     data["text_size"] = display["text_size"]
     data["rotate"] = display["rotate"]
@@ -2093,6 +2158,8 @@ def settings_display():
                      label=f.get("label", display["label"]), colors=f.get("colors", display["colors"]),
                      font=f.get("font", display["font"]), titles=f.get("titles", display["titles"]),
                      song_layout=f.get("song_layout", display["song_layout"]),
+                     art_side=f.get("art_side", display["art_side"]),
+                     **{k: f.get(k) == "on" for k in SONG_DETAILS},
                      long_text=f.get("long_text", display["long_text"]),
                      visual=f.get("visual", display["visual"]), visual_bg=f.get("visual_bg") == "on",
                      visual_swap=f.get("visual_swap") == "on", clear_art=f.get("clear_art") == "on",
@@ -2100,7 +2167,7 @@ def settings_display():
                      progress=f.get("progress") == "on",
                      # (the form leaves it out while the visualization is the background)
                      dark_only=display["dark_only"] if f.get("visual_bg") == "on" and f.get("visual", "off") != "off"
-                     else f.get("dark_only") == "on", panel=f.get("panel") == "on",
+                     and f.get("song_layout") != "full" else f.get("dark_only") == "on",
                      flow_colors=f.get("flow_colors") == "on",
                      flow_reflections=f.get("flow_reflections") == "on",
                      flow_albums=f.get("flow_albums") == "on", flow_shuffle=f.get("flow_shuffle") == "on",

@@ -42,11 +42,51 @@ class Base(unittest.TestCase):
         app.art_colors.clear()
         app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
-        app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", long_text="wrap", text_size=100, visual="off", visual_bg=False, visual_swap=False, clear_art=False,
-                           progress=True, colors="art", dark_only=False, panel=True, flow_colors=False,
+        app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", art_side="left", long_text="wrap", text_size=100,
+                           show_artist=True, show_album=False, show_year=False, show_genre=False, show_track=False, show_length=False, show_heard=False,
+                           visual="off", visual_bg=False, visual_swap=False, clear_art=False,
+                           progress=True, colors="art", dark_only=False, flow_colors=False,
                            flow_reflections=True, flow_albums=False, flow_shuffle=False, rotate=0, single_big=False, bold_text=False,
                            night="off", night_start="23:00", night_end="07:00")
         app.muted = False
+
+
+class SongDetailsTests(Base):
+    LOOKUP = [{"wrapperType": "track", "trackTimeMillis": 177000, "trackNumber": 8, "trackCount": 14,
+               "collectionName": "DAMN.", "releaseDate": "2017-03-30T07:00:00Z"}]
+
+    def show(self, *names):
+        app.display.update({k: k[5:] in names for k in app.SONG_DETAILS})
+        return app.app.test_client().get("/current").get_json()["details"]
+
+    def test_details(self):
+        with mock.patch.object(app, "_save_json"), mock.patch.object(app, "lookup_duration"), \
+                mock.patch.dict(app.apple_details, {"9": app.lookup_details(self.LOOKUP)}):
+            app.accept_track({"title": "HUMBLE.", "artist": "Kendrick Lamar", "album": "", "year": "", "genre": "Hip-Hop",
+                              "album_art": "", "adamid": "9", "key": "1"})
+            app.current_track["duration"] = 177.0
+            self.assertEqual(self.show("artist"), {"artist": "Kendrick Lamar", "album": "", "year": "", "more": []})
+            self.assertEqual(self.show("album", "year"), {"artist": "", "album": "DAMN.", "year": "2017", "more": []})
+            self.assertEqual(self.show("year", "genre", "track", "length", "heard")["more"],
+                             ["2017", "Hip-Hop", "Track 8 of 14", "2:57", "First time heard"])
+            app.history.insert(0, {"title": "HUMBLE.", "artist": "Kendrick Lamar", "time": 5})
+            self.assertEqual(self.show("heard")["more"], ["Heard 2 times"])
+            app.apple_details.clear()
+            self.assertEqual(self.show("album", "track"), {"artist": "", "album": "", "year": "", "more": []})
+        for junk in ([], [None], [{"trackTimeMillis": 5, "trackNumber": "x", "releaseDate": None}]):
+            self.assertEqual(app.lookup_details(junk), {})
+
+    def test_settings_from_before_the_layouts(self):
+        old = {"song_layout": "big", "visual_swap": True, "long_text": "loop", "panel": False}
+        with mock.patch.object(app, "_load_json", side_effect=lambda name, d: dict(old) if name == "state.json" else d):
+            app.display.update(show_album=True, show_year=True)
+            app.load_persisted_state()
+            self.assertEqual([app.display[k] for k in ("song_layout", "visual_swap", "long_text", "show_artist", "show_album", "show_year")],
+                             ["beside", False, "loop", True, False, False])
+            old.update(song_layout="fade", visual_swap=True, show_artist=False, show_album=True)       # saved since
+            app.load_persisted_state()
+            self.assertEqual([app.display[k] for k in ("song_layout", "visual_swap", "show_artist", "show_album")],
+                             ["fade", True, False, True])
 
 
 class ParseTests(Base):
@@ -144,11 +184,11 @@ class DisplaySettingsTests(Base):
             self.assertTrue(app.set_display(titles="subtitle"))
             self.assertTrue(app.set_display(titles="hidden"))
             self.assertFalse(app.set_display(titles="sideways"))
-            self.assertTrue(app.set_display(song_layout="big"))
+            self.assertTrue(app.set_display(song_layout="fade", art_side="right"))
             self.assertFalse(app.set_display(song_layout="huge"))
             self.assertFalse(app.set_display(long_text="spin"))
             self.assertTrue(app.set_display(text_size=130))
-            for bad in (0, 135, 210, None):
+            for bad in (0, 135, 310, None):
                 self.assertFalse(app.set_display(text_size=bad))
             c = app.app.test_client()
             fetch = {"X-Requested-With": "fetch"}
@@ -768,7 +808,10 @@ class NoiseFilterTests(Base):
             self.assertTrue(app.display["dark_only"] and app.display["visual_swap"])       # kept for later
             app.app.test_client().post("/settings/display", data={"visual": "wave"})
             self.assertFalse(app.display["dark_only"] or app.display["visual_swap"])
-            app.set_display(visual="wave", visual_bg=True)
+            app.set_display(visual="wave", visual_bg=True, song_layout="full")      # the cover is the background there
+            self.assertFalse(c.get("/current").get_json()["visual_bg"])
+            app.set_display(song_layout="fade")
+            self.assertTrue(c.get("/current").get_json()["visual_bg"])
             restart.reset_mock()
             app.display["visual_bg"] = False
             app.load_persisted_state()

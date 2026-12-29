@@ -24,10 +24,9 @@ const PIXELS = PAGE_ZOOM * (window.devicePixelRatio || 1) * (+new URLSearchParam
 :root { --st:0px; --sr:0px; --sb:0px; --sl:0px; }
 :root { --zoom:1; --vw:calc(1vw / var(--zoom)); --vh:calc(1vh / var(--zoom)); }
 :root {
-    --panel-bg: rgba(20,20,20,0.55);
     --fallback-bg-1: #202020;
     --fallback-bg-2: #111111;
-    --art-size: 180px;
+    --u: 0.667px;      /* 1/480 of the screen's shorter side, set by layoutSong() */
 }
 
 html,body {
@@ -49,57 +48,27 @@ body {
     padding:calc(5px + var(--st)) calc(5px + var(--sr)) calc(5px + var(--sb)) calc(5px + var(--sl));
 }
 
-#panel {
-    display:flex;
-    flex-direction:row;
-    align-items:center;
-    gap:18px;
-    padding:16px 18px;
-    background:var(--panel-bg);
-    border-radius:14px;
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
-    box-sizing:border-box;
-    max-width:calc(100 * var(--vw) - 10px - var(--sl) - var(--sr));
-    max-height:calc(100 * var(--vh) - 10px - var(--st) - var(--sb));
-    overflow:visible;
-    position:relative;
-    transition:opacity 1.5s ease;
-}
-
+/* The song screen. layoutSong() puts the cover and the text where the layout has them and sizes the
+   text; its colors are set by applyColors(): --song-p for the title, --song-s for the rest. */
+#panel { position:absolute; inset:0; transition:opacity 1.5s ease; }
 #albumArt {
-    width: calc(min(var(--art-size), 40vmin, 260px));
-    aspect-ratio: 1 / 1;
+    position:absolute;
     background:#333 center/cover no-repeat;
-    border-radius:12px;
+    border-radius:calc(14 * var(--u));
     box-shadow:0 4px 14px rgba(0,0,0,0.5);
-    flex-shrink:0;
-    transition:box-shadow .4s ease, transform .4s ease, width .25s ease;
 }
-
-.track-info {
-    display:flex;
-    flex-direction:column;
-    justify-content:center;
-    min-width:0;
-}
-
-.track-title, .track-artist {
-    margin:0;
-    color:#fff;
-    word-break:break-word;
-    white-space:normal;
-    overflow:hidden;
-    display:-webkit-box;
-    -webkit-box-orient:vertical;
-}
-
-.track-title {
-    font-size:calc(2rem * var(--ts, 1));
-    font-weight:600;
-    line-height:1.18;
-}
-.track-title.clamp1 { -webkit-line-clamp:1; }
+.track-info { position:absolute; display:flex; flex-direction:column; }
+.track-info > div { flex:none; color:var(--song-s, #fff); text-wrap:balance; }
+.track-info > div:empty { display:none; }
+.track-info.anywhere { overflow-wrap:anywhere; }        /* a word wider than the screen, or cut short */
+.track-info.cut { overflow:hidden; }
+.track-info .lines { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:var(--lines, 6); overflow:hidden; text-wrap:wrap; }
+.track-info .mq { line-height:1.2; }                     /* or its edge cuts off a "g" */
+.track-info .track-title { color:var(--song-p, #fff); font-weight:600; line-height:1.1; }
+.track-artist { line-height:1.16; margin-top:0.3em; }
+.track-album { line-height:1.16; margin-top:0.2em; opacity:0.85; }
+.track-more { line-height:1.25; margin-top:0.35em; opacity:0.75; }
+.track-more span { white-space:nowrap; }
 /* "Parentheses in titles" (Display tab): the trailing "(feat. ...)" on a line of its own,
    in title style or smaller, like a subtitle. Sized in em, so it works in every layout. */
 .paren-newline, .paren-subtitle { display:block; overflow:hidden; text-overflow:ellipsis; }
@@ -111,125 +80,72 @@ body {
 .rows .paren-newline::before, .rows .paren-subtitle::before { content:'\00B7'; margin:0 0.4em; }
 /* "Bold text" (Display tab): artists, albums, labels and subtitles in the font's bold, and a
    little less faded, for thin fonts read from across the room. */
-body.bold-text .track-artist, body.bold-text .rh-a, body.bold-text .rh-al, body.bold-text .rh-label,
+body.bold-text .track-artist, body.bold-text .track-album, body.bold-text .track-more, body.bold-text .rh-a, body.bold-text .rh-al, body.bold-text .rh-label,
 body.bold-text #idle, body.bold-text .paren-subtitle { font-weight:700; }
 body.bold-text .rh-al { color:rgba(255,255,255,0.7); }
 body.bold-text .paren-subtitle { opacity:0.9; }
-.track-title.clamp2 { -webkit-line-clamp:2; }
-.track-title.clamp3 { -webkit-line-clamp:3; }
-.track-title.clamp4 { -webkit-line-clamp:4; }
-
-/* "Text size" (Display tab): --ts multiplies the title's and artist's sizes */
-/* "Long titles and artists" (Display tab) as a marquee: one line each, sliding if it's too long */
-.track-title.one-line, .track-artist.one-line { display:block; overflow:visible; --mq-fade:14px; }
+/* "Long titles" (Display tab) as a marquee: one line each, sliding if it's too long */
+.track-info { --mq-fade:14px; }
 #recentPage { --mq-fade:14px; }
 #recentPage .rh-t.one-line { display:block; overflow:visible; }
 {% include "_marquee.html" %}
-
-.track-artist {
-    font-size:calc(1.05rem * var(--ts, 1));
-    line-height:1.2;
-    margin-top:8px;
-}
-.track-artist.clamp1 { -webkit-line-clamp:1; }
 
 /* Where in the song we are (when Apple knows its length): a bar along the bottom of the
    screen. Updated once a second, sliding smoothly in between. Outside #panel: its
    backdrop-filter would make it the bar's containing block. */
 #progress {
     position:fixed;
-    left:calc(12px + var(--sl)); right:calc(12px + var(--sr)); bottom:calc(10px + var(--sb));
-    height:6px;
-    border-radius:3px;
-    background:rgba(255,255,255,0.18);
+    left:calc(18 * var(--u) + var(--sl)); right:calc(18 * var(--u) + var(--sr)); bottom:calc(15 * var(--u) + var(--sb));
+    height:calc(9 * var(--u));
+    border-radius:calc(4.5 * var(--u));
+    background:color-mix(in srgb, var(--song-s, #fff) 28%, transparent);
     overflow:hidden;
     opacity:0;
     transition:opacity .6s ease;
 }
 #progress.on { opacity:1; }
-body.has-progress { padding-bottom:calc(28px + var(--sb)); }   /* the panel stays clear of the bar */
 #progress span {
     display:block;
     height:100%;
     width:0;
-    background:var(--bar, rgba(255,255,255,0.85));
-    border-radius:3px;
+    background:var(--song-s, #fff);
+    border-radius:inherit;
 }
 #progress span.moving { transition:width 1.05s linear; }
 
-/* Song screen "Big art": the cover fills the screen's height (above the progress bar when it's
-   on), close to the left edge; the song fills what's left on the right. No box: it would cost
-   the cover its margin. */
-body.song-big { padding:calc(10px + var(--st)) calc(10px + var(--sr)) calc(10px + var(--sb)) calc(10px + var(--sl)); }
-body.song-big.has-progress { padding-bottom:calc(34px + var(--sb)); }   /* the cover's shadow stays clear of the bar */
-body.song-big #panel {
-    width:100%; height:100%; max-width:none; max-height:none;
-    padding:0; gap:16px; border-radius:0; justify-content:flex-start;
-    background:transparent; backdrop-filter:none; -webkit-backdrop-filter:none;
-}
 body.clear-art #albumArt { opacity:0.8; }
-body.song-big #albumArt { height:100%; width:auto; border-radius:10px; }
-body.song-big .track-info { flex:1; padding-right:4px; }
-/* Album art colors with the dark box on: here the box goes around the text only. */
-body.song-big:not(.joe):not(.no-panel) .track-info {
-    padding:12px 14px; border-radius:12px; background:var(--panel-bg);
-    backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px);
-}
-body.song-big .track-title { font-size:calc(1.6rem * var(--ts, 1)); }
-body.song-big .track-artist { font-size:calc(1rem * var(--ts, 1)); }
-/* Shazam colors: text straight on Apple's background color, no dark panel */
-body.no-panel #panel, body.joe #panel { background:transparent; backdrop-filter:none; -webkit-backdrop-filter:none; }
-body.joe .track-title { color:var(--joe-p); }
-body.joe .track-artist { color:var(--joe-s); }
-body.joe #progress { background:color-mix(in srgb, var(--joe-s) 25%, transparent); }
-.track-artist.clamp2 { -webkit-line-clamp:2; }
+/* "Fade": the cover melts into the background, toward the text and above the progress bar */
+body.song-fade #albumArt { border-radius:0; box-shadow:none; background-color:transparent; -webkit-mask-image:var(--fade-out); mask-image:var(--fade-out); -webkit-mask-composite:source-in; mask-composite:intersect; }
+/* "Full screen": the cover is the background, darker toward the text, which is white */
+body.song-full { --song-p:#fff !important; --song-s:#eee !important; }
+body.song-full #albumArt { border-radius:0; box-shadow:none; background-position:center 30%; opacity:1; }
+body.song-full #albumArt::after { content:''; position:absolute; inset:0; background:linear-gradient(rgba(0,0,0,.05) 5%, rgba(0,0,0,.6) 48%, rgba(0,0,0,.88)); }
+body.song-text #albumArt { display:none; }
 
 /* "Sound visualization" (Display tab), moving with what the mic hears. Drawn
-   behind the song along the bottom, above the progress bar (Big art: beside the cover). */
-#vis {
-    position:fixed; left:calc(12px + var(--sl)); bottom:calc(10px + var(--sb)); height:64px; width:calc(100 * var(--vw) - 24px - var(--sl) - var(--sr));
-    pointer-events:none; opacity:0; transition:opacity .6s ease;
-}
-body.has-progress #vis { bottom:calc(22px + var(--sb)); }
-body.song-big #vis { --cover:calc(100 * var(--vh) - var(--st) - var(--sb)); left:calc(var(--cover) + 6px + var(--sl)); width:calc(100 * var(--vw) - var(--cover) - 18px - var(--sl) - var(--sr)); }
-body.song-big.has-progress #vis { left:calc(var(--cover) - 18px + var(--sl)); width:calc(100 * var(--vw) - var(--cover) + 6px - var(--sl) - var(--sr)); bottom:calc(34px + var(--sb)); }
-body.vis-on.view-song #vis { opacity:.45; }
-/* Blurring what's behind the dark box again for every frame would be slow (it's a plain gradient) */
-body.vis-on #panel,
-body.vis-on .track-info { backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
+   behind the song, where layoutSong() puts it ("Full screen": over the cover). */
+#vis { position:absolute; pointer-events:none; opacity:0; transition:opacity .6s ease; }
+body.vis-on.view-song #vis { opacity:.25; }
 
-/* "Show in background": the screen is drawn twice, in opposite colors. Below, the song as always in
-   the text color (--vis-p) on the background; on top, #visOver: copies of the panel and the progress
-   bar in the background color (--vis-b) on the text color, cut off along the bars or the wave. So
-   whatever crosses the edge changes color right there. The copies keep their ids (for these styles;
-   getElementById finds the originals, which come first) and are made by copyToOver(). */
+/* "Show in background": the screen is drawn twice, in opposite colors. Below, the song on the
+   background; on top, #visOver: copies of the panel and the progress bar in the other colors
+   (--over-*), cut off along the bars or the wave. So whatever crosses the edge changes color right
+   there. The copies keep their ids (for these styles; getElementById finds the originals, which come
+   first) and are made by copyToOver(). */
 #visOver {
-    position:fixed; inset:0; box-sizing:border-box; pointer-events:none;
-    padding:calc(5px + var(--st)) calc(5px + var(--sr)) calc(5px + var(--sb)) calc(5px + var(--sl));
-    display:none; align-items:center; justify-content:center;
-    background:var(--vis-p, #fff); opacity:0; transition:opacity 1.5s ease, background-color .8s ease;
+    position:fixed; inset:0; pointer-events:none; display:none;
+    background:var(--over-bg, #fff); opacity:0; transition:opacity 1.5s ease, background-color .8s ease;
 }
-body.vis-bg #visOver { display:flex; }
+body.vis-bg #visOver { display:block; --song-p:var(--over-p, #202020); --song-s:var(--over-s, #202020); }
 body.vis-bg.view-song #visOver { opacity:1; }
 /* Layers of their own: a new edge then only cuts them, instead of painting text and cover again */
 #visOver #panel, #visOver #progress { will-change:transform; }
 body.vis-bg #vis { display:none; }
 /* Dots: #visHoles is the color around them (cutDots), under the copies, and the cover there is the only one */
-#visHoles { display:none; position:absolute; left:0; top:0; width:calc(100 * var(--vw)); height:calc(100 * var(--vh)); color:var(--vis-p, #fff); transition:color .8s ease; }
+#visHoles { display:none; position:absolute; left:0; top:0; width:calc(100 * var(--vw)); height:calc(100 * var(--vh)); color:var(--over-bg, #fff); transition:color .8s ease; }
 body.vis-dots #visHoles { display:block; }
 body.vis-dots #visOver { background:none; }
-body.vis-dots #visOver #panel { position:relative; }      /* above it */
 body.vis-dots > #panel #albumArt { visibility:hidden; }
-body.has-progress #visOver { padding-bottom:calc(28px + var(--sb)); }      /* as body's */
-body.song-big #visOver { padding:calc(10px + var(--st)) calc(10px + var(--sr)) calc(10px + var(--sb)) calc(10px + var(--sl)); }
-body.song-big.has-progress #visOver { padding-bottom:calc(34px + var(--sb)); }
-body.vis-bg #panel .track-title { color:var(--vis-p, #fff); }
-body.vis-bg #panel .track-artist { color:var(--vis-s, #fff); }
-body.vis-bg #visOver .track-title, body.vis-bg #visOver .track-artist { color:var(--vis-b, #202020); }
-body.vis-bg #progress { background:color-mix(in srgb, var(--vis-p, #fff) 25%, transparent); }
-body.vis-bg #progress span { background:var(--vis-p, #fff); }
-body.vis-bg #visOver #progress { background:color-mix(in srgb, var(--vis-b, #202020) 25%, transparent); }
-body.vis-bg #visOver #progress span { background:var(--vis-b, #202020); }
 
 /* A new song fades in: the panel fades out, the cover loads, the panel fades back in, and the
    old background (a copy in #bgFade, above the new one) fades away. */
@@ -237,7 +153,7 @@ body.vis-bg #visOver #progress span { background:var(--vis-b, #202020); }
 #panel.swap-in  { transition:opacity .45s ease !important; }
 #bgFade { position:fixed; inset:0; pointer-events:none; opacity:0; }
 
-/* Only the song view shows the panel; it stays laid out so fitPanel() can measure it. */
+/* Only the song view shows the panel; it stays laid out so layoutSong() can measure it. */
 body:not(.view-song) #panel { opacity:0; visibility:hidden; }
 
 /* The status label: "Listening...", "Connecting to Wi-Fi..." or a red "Muted". Big in the
@@ -587,18 +503,9 @@ html, body, body * {
     cursor: none !important;
 }
 
-/* Taller than wide (a phone held upright, or a screen that is or was turned that way): the cover on
-   top, the song under it, both centered; the songs heard stacked the same way. */
+/* Taller than wide (a phone held upright, or a screen that is or was turned that way): the songs
+   heard with the cover on top (layoutSong() does the song screen) */
 @media (orientation:portrait) {
-    #panel { flex-direction:column; text-align:center; }      /* no transition below: fitPanel() measures the cover as it shrinks it */
-    #albumArt { transition:none; width:min(calc(74 * var(--vw)), calc(100 * var(--vh) - 190px - var(--st) - var(--sb))); }
-    .track-info { max-width:100%; }
-    body.song-big #panel { justify-content:center; gap:22px; }
-    body.song-big #albumArt { height:auto; width:min(100%, calc(100 * var(--vh) - 180px - var(--st) - var(--sb))); }
-    body.song-big .track-info { flex:none; width:100%; padding-right:0; box-sizing:border-box; }
-    body.song-big #vis, body.song-big.has-progress #vis {
-        left:calc(12px + var(--sl)); width:calc(100 * var(--vw) - 24px - var(--sl) - var(--sr));
-    }
     body.layout-coverflow #recent { justify-content:center; }
     .cf-stage { zoom:1.3; }
     .cf-info { margin-top:16px; height:6rem; }      /* room for four lines, so the covers stay put with fewer */
@@ -635,9 +542,12 @@ html, body, body * {
   <canvas id="vis"></canvas>
   <div id="panel">
       <div id="albumArt"></div>
-      <div class="track-info">
-          <div id="trackTitle" class="track-title clamp4"></div>
-          <div id="trackArtist" class="track-artist clamp2"></div>
+      <div class="track-info" id="titleBox"></div>
+      <div class="track-info" id="infoBox">
+          <div id="trackTitle" class="track-title"></div>
+          <div id="trackArtist" class="track-artist"></div>
+          <div id="trackAlbum" class="track-album"></div>
+          <div id="trackMore" class="track-more"></div>
       </div>
   </div>
   <div id="progress"><span></span></div>
@@ -808,7 +718,7 @@ function applyView() {
     const cls = 'view-' + view + (qrOpen ? ' qr-open' : '') + (qrOpen && diagOpen ? ' diag-open' : '') +
         (qrOpen && micOpen ? ' mic-open' : '') + (off ? ' offline' : '') +
         (noMic ? ' no-mic' : '') + (micBusy ? ' mic-busy' : '') +
-        (joeOn ? ' joe' : '') + (panelOff || visBg ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
+        (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
         (flowColors.on ? ' flow-colors' : '') + (singleBig ? ' single-big' : '') +
         (boldText ? ' bold-text' : '') + (nightShown() ? ' night-' + night : '') +
@@ -854,7 +764,7 @@ function applyFont(stack) {
     if (!stack || stack === fontStack) return;
     fontStack = stack;
     document.documentElement.style.setProperty('--font', stack);
-    const refit = () => { resetLayoutAllowances(); fitPanel(); fitFlowInfo(); slideIdle(); };
+    const refit = () => { fitPanel(); fitFlowInfo(); slideIdle(); };
     if (!document.fonts) return refit();
     // A font that comes with SongRecPi (fonts.css) only loads once it's asked for: load the
     // weights the screen uses before measuring, then refit (once more when everything is in).
@@ -867,7 +777,7 @@ function applyFont(stack) {
 
 let insets = {t: 0, r: 0, b: 0, l: 0};
 let textScale = 1, visual = 'off', visBg = false, visSwap = false, clearArt = false;
-let titleMode = 'inline', songLayout = 'standard';
+let titleMode = 'inline', songLayout = 'beside', artSide = 'left';
 let reflOn = true, singleBig = false, boldText = false;   // Display tab, applied by applyView()
 function setTitle(elem, title) {
     elem.textContent = '';
@@ -885,10 +795,10 @@ function setTitle(elem, title) {
 
 function render(data) {
     applyFont(data.font);
-    if (data.song_layout && data.song_layout !== songLayout) {
+    if (data.song_layout && (data.song_layout !== songLayout || data.art_side !== artSide)) {
         songLayout = data.song_layout;
+        artSide = data.art_side;
         applyView();
-        resetLayoutAllowances();
         fitPanel();
     }
     if (data.titles && data.titles !== titleMode) {
@@ -897,8 +807,6 @@ function render(data) {
     }
     if (data.text_size && data.text_size / 100 !== textScale) {
         textScale = data.text_size / 100;
-        document.documentElement.style.setProperty('--ts', textScale);
-        resetLayoutAllowances();
         fitPanel();
     }
     if (data.long_text && data.long_text !== longText) {      // part of trackId: the song is drawn again
@@ -910,13 +818,12 @@ function render(data) {
     if ((visual !== 'off' && !!data.visual_bg) !== visBg) {
         visBg = !visBg;
         applyView();
-        resetLayoutAllowances();       // without the dark box there's more room
         fitPanel();
         if (visBg && visKind) cutOver();
         visTimes = [];
     }
     if (!!data.clear_art !== clearArt) { clearArt = !clearArt; applyView(); }
-    visSwap = visBg && !!data.visual_swap;       // part of trackId: the song is drawn again
+    visSwap = visBg && !!data.visual_swap;       // these two are part of trackId: the song is drawn again
     if ((data.flow_reflections !== false) !== reflOn) {
         reflOn = !reflOn;
         flowCovers.forEach(drawCover);
@@ -926,7 +833,6 @@ function render(data) {
     if (!!data.bold_text !== boldText) {
         boldText = !!data.bold_text;
         applyView();
-        resetLayoutAllowances();   // bold text measures wider: refit the song screen
         fitPanel();
         slideIdle();
     }
@@ -960,7 +866,6 @@ function setProgressOn(on) {
     if (on === progressOn) return;
     progressOn = on;
     applyView();
-    resetLayoutAllowances();
     fitPanel();
 }
 function renderProgress(data, songId) {
@@ -999,55 +904,56 @@ function drawProgress(data, songId) {
 }
 
 // Colors: from the album art (sampled here), or Apple's palette from Shazam ("joecolor").
-let joeOn = false;
-let panelOff = false;
 function applyColors(data, art) {
     const joe = data.colors === 'shazam' && data.joecolor && data.joecolor.b ? data.joecolor : null;
-    joeOn = !!joe;
-    panelOff = !joe && data.panel === false;   // album art colors without the dark box
-    const root = document.documentElement.style;
-    if (joe) {
-        colorToken++;                        // drop any in-flight sampling of the cover
-        let bg = joe.b, title = joe.p || '#ffffff', artist = joe.s || title;
-        if (visSwap || (data.dark_only && luminance(bg) > DARK_ONLY_LUM && luminance(title) < luminance(bg))) {
-            // The title color becomes the background; the old background the title, and the
-            // artist a slightly softer version of it (Apple's other text colors are dark here).
-            [bg, title, artist] = [title, bg, mixHex(bg, title, 0.2)];
-        }
-        root.setProperty('--joe-p', title);
-        root.setProperty('--joe-s', artist);
-        root.setProperty('--bar', title);
-        setVisualColors(title, artist, bg);
-        setBackground('linear-gradient(135deg,' + shade(bg, -18) + ',' + bg + ')');
-    } else {
-        root.removeProperty('--bar');
-        if (data.art_color) { colorToken++; setArtColors(data.art_color); }   // worked out before
-        else if (art) extractAndApplyDominantColor(art, data.art_key);
-        else {
-            colorToken++;
-            if (visSwap) setVisualColors('#202020', '#202020', '#ffffff'); else setVisualColors('#ffffff', '#ffffff', '#202020');
-            setBackground(visSwap ? '#ffffff' : '');
-        }
-    }
-    applyView();
+    if (joe || data.art_color || !art) colorToken++;      // drop any in-flight sampling of the cover
+    if (joe) setSongColors(joeColors(joe, data.dark_only));
+    else if (data.art_color) setArtColors(data.art_color);          // worked out before
+    else if (art) extractAndApplyDominantColor(art, data.art_key);
+    else setSongColors({base: '#202020', bg: '', p: '#ffffff', s: '#ffffff'});
 }
-
 function setArtColors(hex) {
     const c = hexColors(hex);
-    if (visSwap) {
-        setVisualColors(hex, mixHex(hex, c.p, 0.2), c.p);
-        setBackground(c.p);
-        return;
-    }
-    setVisualColors(c.p, c.s, hex);
-    setBackground(c.bg);
+    setSongColors({base: hex, bg: c.bg, p: c.p, s: mixHex(c.p, hex, 0.2)});
 }
-// The two colors of "Show in background" (and the artist's, a softer version of the text's)
-function setVisualColors(text, artist, background) {
+// The song's colors: a background, the title's and everything else's.
+function setSongColors(c) {
     const root = document.documentElement.style;
-    root.setProperty('--vis-p', text);
-    root.setProperty('--vis-s', artist);
-    root.setProperty('--vis-b', background);
+    const use = (name, side) => { root.setProperty('--' + name + '-p', side.p); root.setProperty('--' + name + '-s', side.s); };
+    if (!visBg) { use('song', c); setBackground(c.bg); return; }
+    // "Show in background" needs them on both of its colors. One side is as they come. On the other
+    // the title's color is the background; the title takes the color of the rest there if it has one
+    // (Shazam's second text color is often just another gray), and the rest the old background's.
+    const own = {bg: c.base, p: c.p, s: readable(c.s, c.base)};
+    const other = ownColor(c.s, c.p) ? {bg: c.p, p: readable(c.s, c.p), s: readable(c.base, c.p)}
+                                     : {bg: c.p, p: readable(c.base, c.p), s: readable(mixHex(c.base, c.p, 0.2), c.p)};
+    const [below, over] = visSwap ? [own, other] : [other, own];
+    use('song', below);
+    setBackground(below.bg);
+    use('over', over);
+    root.setProperty('--over-bg', over.bg);
+}
+// Is it a color of its own next to the other one, not a gray or a lighter or darker version of it?
+function ownColor(hex, other) {
+    const look = (c) => {
+        const n = parseInt(c.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+        return {rgb: [r, g, b], tint: Math.max(r, g, b) - Math.min(r, g, b), hue: Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b) * 180 / Math.PI};
+    };
+    const a = look(hex), b = look(other), apart = Math.abs(a.hue - b.hue) % 360;
+    const differs = Math.max(...a.rgb.map((v, i) => Math.abs(v - b.rgb[i]))) > 40;
+    return differs && a.tint >= 30 && (b.tint < 30 || Math.min(apart, 360 - apart) > 25);
+}
+// The color, only as much lighter or darker as it takes to read it on that background
+function readable(hex, on) {
+    const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), lum = luminance(on);
+    const light = contrast(1, lum), dark = contrast(0, lum), lighter = luminance(hex) > lum;
+    const far = (lighter ? light >= 3 : dark < 3) ? '#ffffff' : '#000000';       // the way it differs already, if that's enough
+    const enough = Math.min(4.5, far === '#ffffff' ? light : dark);
+    for (let t = 0; t < 1; t += 0.05) {
+        const c = mixHex(hex, far, t);
+        if (contrast(luminance(c), lum) >= enough && (luminance(c) > lum) === (far === '#ffffff')) return c;
+    }
+    return far;
 }
 
 // The song screen's background, crossfaded from the old one while the song screen shows
@@ -1087,7 +993,7 @@ function preloadArt(url) {
 function trackId(data) {
     // art_id, not album_art: the cover's link turning into its saved copy on the Pi isn't a new song.
     return (data.title || '-') + '|' + (data.artist || '-') + '|' + (data.art_id || data.album_art || '') + '|' + data.colors +
-           '|' + JSON.stringify(data.joecolor || {}) + '|' + data.dark_only + '|' + visSwap + '|' + data.panel + '|' + titleMode + '|' + longText;
+           '|' + JSON.stringify(data.joecolor || {}) + '|' + data.dark_only + '|' + visBg + '|' + visSwap + '|' + titleMode + '|' + longText;
 }
 function renderTrack(data) {
     const newId = trackId(data);
@@ -1097,7 +1003,10 @@ function renderTrack(data) {
         return;
     }
     renderProgress(data, (data.title || '-') + '|' + (data.artist || '-'));
-    if (newId === lastId) return;
+    if (newId === lastId) {              // a detail looked up since, one more or less to show, or edited
+        if (JSON.stringify(data.details) !== shownDetails) { writeSong(data); fitPanel(); }
+        return;
+    }
     const panel = document.getElementById('panel');
     if (!lastId || !document.body.classList.contains('view-song')) {
         swapTrack(data, newId);
@@ -1131,24 +1040,25 @@ function showArt(url, again) {
     img.onerror = () => setTimeout(() => { if (mine === artTry && tries < 20) showArt(url, tries + 1); }, 3000);
     img.src = url;
 }
-function swapTrack(data, newId) {
-    const title = data.title || '-';
-    const artist = data.artist || '-';
-    const art = data.album_art || '';
-    const panel = document.getElementById('panel');
-
-    try { plainText = false; setSongText(title, artist); }
+let shownDetails = '';
+function writeSong(data) {
+    const title = data.title || '-', d = data.details || {artist: data.artist || '-', more: []};
+    shownDetails = JSON.stringify(data.details);
+    try { plainText = false; setSongText(title, d); }
     catch (e) {                          // then without the marquee, but with its cover and colors
         reportError(e);
         plainText = true;
         document.getElementById('trackTitle').textContent = title;
-        document.getElementById('trackArtist').textContent = artist;
+        document.getElementById('trackArtist').textContent = d.artist;
     }
+}
+function swapTrack(data, newId) {
+    const art = data.album_art || '';
+    writeSong(data);
     showArt(art);
     applyColors(data, art);
     lastArtURL = art;
 
-    resetLayoutAllowances();
     fitPanel();
     lastId = newId;
 }
@@ -1204,28 +1114,32 @@ function drawVisual(t) {
 // "Show in background": #visOver is what's around the bars or dots, or above the hills or the wave
 function cutOver() {
     const points = [], at = (x, y) => points.push((x * 100).toFixed(2) + '% ' + (y * 100).toFixed(2) + '%');
-    // They stay clear of the progress bar (16px from the bottom), which is on one color then
-    const floor = progressOn ? 1 - (24 + insets.b) * PAGE_ZOOM / window.innerHeight : 0.97;
-    const over = document.getElementById('visOver'), n = visNow.length || 1;
+    // They stay clear of the progress bar , which is on one color then
+    const floor = progressOn ? 1 - (32 * unit + insets.b) * PAGE_ZOOM / window.innerHeight : 0.97;
+    const over = document.getElementById('visOver'), levels = visKind === 'bars' || visKind === 'mirror' ? wideBars() : visNow;
+    const n = levels.length || 1;
     if (visKind === 'dots') {
         const w = over.clientWidth, h = over.clientHeight * floor, cell = Math.sqrt(w * over.clientHeight / 384);
         if (!dotsPaint) return cutDots(over, w, h, cell);
         const all = [];
+        const calm = calmDots(w, h, cell, 0, 0, 0);
         eachColumn(w, h, cell, 4, (x, rows, lit) => {
             if (!all.length) all.push((h / rows).toFixed(3), (0.47 * cell).toFixed(2), h.toFixed(1));
             all.push(x.toFixed(1), rows, lit.toFixed(2));
         });
-        wholeText(over);
+        if (over.dataset.calm !== calm.key) {            // only when the words moved
+            over.dataset.calm = calm.key;
+            over.style.setProperty('--song-calm', JSON.stringify(calm.dots));
+        }
         if (over.style.clipPath) over.style.clipPath = '';
         if (!over.style.maskImage) over.style.maskImage = 'paint(song-dots)';
         over.style.setProperty('--song-dots', all.join(' '));
         return;
     }
-    wholeText(over);                               // from the dots
     if (over.style.maskImage) over.style.maskImage = '';
     if (visKind === 'mirror') {                    // from the top edge too, nearly meeting at their loudest
         for (let i = 0; i < n; i++) {
-            const y = floor * 0.47 * visNow[i];
+            const y = floor * 0.47 * levels[i];
             at(i / n, y);
             at((i + 1) / n, y);
         }
@@ -1236,7 +1150,7 @@ function cutOver() {
     if (visKind === 'bars' || visKind === 'mirror') {
         const tallest = visKind === 'bars' ? floor - 0.05 : floor * 0.47;
         for (let i = n - 1; i >= 0; i--) {
-            const y = floor - tallest * (visNow[i] || 0);
+            const y = floor - tallest * (levels[i] || 0);
             at((i + 1) / n, y);
             at(i / n, y);
         }
@@ -1246,6 +1160,10 @@ function cutOver() {
         smoothLevels(3).reverse().forEach(([x, v]) => at(x, y(v)));
     }
     over.style.clipPath = 'polygon(' + points.join(',') + ')';
+}
+// The bars in pairs: half as many, twice as wide, so they don't slice the words into strips
+function wideBars() {
+    return visNow.filter((v, i) => i % 2 === 0).map((v, i) => Math.max(v, visNow[2 * i + 1] || 0));
 }
 // The levels as a smooth curve through them (Catmull-Rom), each step in `parts`: [[0..1, level], ...]
 function smoothLevels(parts) {
@@ -1262,122 +1180,116 @@ function smoothLevels(parts) {
     return out;
 }
 // A grid of dots about `cell` apart, filled from the bottom up to each frequency's level, the top ones
-// smaller and smaller over `fade` rows: calls each(x, y, how much it's lit: 0..1)
+// smaller and smaller over `fade` rows: calls each(x, y, how much it's lit: 0..1, column, row)
 function eachDot(w, h, cell, fade, each) {
-    eachColumn(w, h, cell, fade, (x, rows, lit) => {
-        for (let j = 0; j < rows; j++) each(x, h - (j + 0.5) * h / rows, Math.max(0, Math.min(1, (lit - j) / fade)));
+    eachColumn(w, h, cell, fade, (x, rows, lit, i) => {
+        for (let j = 0; j < rows; j++) each(x, h - (j + 0.5) * h / rows, Math.max(0, Math.min(1, (lit - j) / fade)), i, j);
     });
 }
-// Its columns: calls each(x, how many rows, lit), where the dot in row j is lit by (lit - j) / fade
+// Its columns: calls each(x, how many rows, lit, column), where the dot in row j is lit by (lit - j) / fade
 function eachColumn(w, h, cell, fade, each) {
     const cols = Math.max(2, Math.round(w / cell)), rows = Math.max(1, Math.round(h / cell)), last = Math.max(1, visNow.length - 1);
     for (let i = 0; i < cols; i++) {
         const at = i / (cols - 1) * last, k = Math.min(last - 1, Math.floor(at)), a = visNow[k] || 0, b = visNow[k + 1] || 0;
-        each((i + 0.5) * w / cols, rows, (a + (b - a) * (at - k)) * (rows + fade - 1));
+        each((i + 0.5) * w / cols, rows, (a + (b - a) * (at - k)) * (rows + fade - 1), i);
     }
 }
+// The dots shrink away around the words. {key, dots: [per column: {row: its share of the size, 0..1}]},
+// only the ones that do; x, y: where the grid's corner is on the screen; least: how small they get
+let calmKept = {key: ''};
+function calmDots(w, h, cell, x, y, least) {
+    const key = [wordsRev, w, h, cell, x, y, least].join();
+    if (calmKept.key === key) return calmKept;
+    const cols = Math.max(2, Math.round(w / cell)), rows = Math.max(1, Math.round(h / cell)), dots = [];
+    for (let i = 0; i < cols; i++) {
+        dots.push({});
+        for (let j = 0; j < rows; j++) {
+            const X = x + (i + 0.5) * w / cols, Y = y + h - (j + 0.5) * h / rows;
+            const far = Math.min(1e9, ...words.map(([l, t, r, b]) => Math.hypot(Math.max(l - X, 0, X - r), Math.max(t - Y, 0, Y - b))));
+            const size = Math.max(least, Math.min(1, (far - cell * 0.25) / (cell * 0.75)));
+            if (size < 1) dots[i][j] = +size.toFixed(2);
+        }
+    }
+    return calmKept = {key, dots};
+}
+// One column of the background dots, cut out of what's drawn. A run of full dots is one dotted line:
+// much quicker than a circle each. The paint worklet has a copy of this function.
+function dotColumn(g, x, bottom, apart, radius, rows, lit, calm) {
+    const y = (j) => bottom - (j + 0.5) * apart, size = (j) => Math.max(0, Math.min(1, (lit - j) / 4)) * (calm && j in calm ? calm[j] : 1);
+    g.lineCap = 'round';
+    g.lineWidth = 2 * radius;
+    g.setLineDash([0, apart]);
+    g.beginPath();
+    for (let j = 0, from = -1; j <= rows; j++) {
+        const full = j < rows && size(j) === 1;
+        if (full && from < 0) from = j;
+        if (full || from < 0) continue;
+        g.moveTo(x, y(from));
+        g.lineTo(x, y(j - 1) - 0.01);              // a hair further, or the last dot can go missing
+        from = -1;
+    }
+    g.stroke();
+    g.beginPath();
+    for (let j = 0; j < rows && lit > j; j++) {
+        const r = radius * size(j);
+        if (r <= 0.4 || r === radius) continue;
+        g.moveTo(x + r, y(j));
+        g.arc(x, y(j), r, 0, 2 * Math.PI);
+    }
+    g.fill();
+}
 // The background dots as a mask drawn by a paint worklet: a clip-path with hundreds of circles in it
-// took the Pi to 50 fps. What makes this quick is that a column's full dots are one dotted line, not a
-// circle each. Only Chromium has it, and only on the Pi itself (or https): elsewhere it's cutDots().
+// took the Pi to 50 fps. Only Chromium has it, and only on the Pi itself (or https): elsewhere it's cutDots().
 // --song-dots: rows apart, full radius, the bottom, then x, rows and lit for each column
 let dotsPaint = false;
 if (window.CSS && CSS.paintWorklet && CSS.registerProperty) {
     try {
         CSS.registerProperty({name: '--song-dots', syntax: '*', inherits: false});    // not for the song inside it
-        CSS.paintWorklet.addModule(URL.createObjectURL(new Blob([`registerPaint('song-dots', class {
-            static get inputProperties() { return ['--song-dots']; }
+        CSS.registerProperty({name: '--song-calm', syntax: '*', inherits: false});    // calmDots()
+        CSS.paintWorklet.addModule(URL.createObjectURL(new Blob([`${dotColumn}
+        registerPaint('song-dots', class {
+            static get inputProperties() { return ['--song-dots', '--song-calm']; }
             paint(g, size, props) {
                 const [apart, radius, bottom, ...cols] = String(props.get('--song-dots')).trim().split(' ').map(Number);
+                const calm = String(props.get('--song-calm')).trim();
+                if (calm !== this.text) { this.text = calm; this.calm = calm ? JSON.parse(calm) : []; }
                 g.fillRect(0, 0, size.width, size.height);
                 g.globalCompositeOperation = 'destination-out';
-                g.lineCap = 'round';
-                g.lineWidth = 2 * radius;
-                g.setLineDash([0, apart]);
-                for (let i = 0; i + 2 < cols.length; i += 3) {
-                    const x = cols[i], rows = cols[i + 1], lit = cols[i + 2], y = (j) => bottom - (j + 0.5) * apart;
-                    const full = Math.max(0, Math.min(rows, Math.floor(lit - 3)));
-                    if (full) {
-                        g.beginPath();
-                        g.moveTo(x, y(0));
-                        g.lineTo(x, y(full - 1) - 0.01);       // a hair further, or the last dot can go missing
-                        g.stroke();
-                    }
-                    for (let j = full; j < rows && lit > j; j++) {
-                        const r = radius * Math.min(1, (lit - j) / 4);
-                        if (r <= 0.4) continue;
-                        g.beginPath();
-                        g.arc(x, y(j), r, 0, 2 * Math.PI);
-                        g.fill();
-                    }
-                }
+                for (let i = 0; i + 2 < cols.length; i += 3) dotColumn(g, cols[i], bottom, apart, radius, cols[i + 1], cols[i + 2], this.calm[i / 3]);
             }
         });`], {type: 'text/javascript'}))).then(() => { dotsPaint = true; applyView(); }, () => {});
     } catch (e) { console.warn('no paint worklet:', e); }
 }
-// The background dots without a paint worklet (Cog, Safari). They shrink away to nothing where it's quiet. The progress bar is on the color
-// around them (with the others it's on the bars' or hills').
-// Cutting hundreds of circles out of the whole screen every frame is too much for the Pi here too. So
-// a canvas in #visOver is the color around the dots, with holes for them: the real background shows
-// through, and the text in its color. Only the copy of the text is cut, by the few dots that reach it.
-function wholeText(over) {
-    const text = over.querySelector('.track-info');
-    if (text && text.style.clipPath) text.style.clipPath = '';
-}
+// The background dots without a paint worklet (Cog, Safari). Cutting hundreds of circles out of the
+// whole screen every frame is too much for the Pi here too. So a canvas in #visOver is the color
+// around the dots, with holes for them: the real background shows through. The words need no
+// cutting, since the dots stay clear of them.
 function cutDots(over, w, h, cell) {
-    const c = document.getElementById('visHoles'), all = over.clientHeight, text = over.querySelector('.track-info');
-    if (!c || !text || !w) return;
-    const full = 0.47 * cell, fade = 4;
+    const c = document.getElementById('visHoles'), all = over.clientHeight;
+    if (!c || !w) return;
     const W = Math.round(w * PIXELS), H = Math.round(all * PIXELS);
     if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-    const g = c.getContext('2d');
+    const g = c.getContext('2d'), calm = calmDots(w, h, cell, 0, 0, 0).dots;
     g.setTransform(W / w, 0, 0, H / all, 0, 0);
     g.globalCompositeOperation = 'copy';
     g.fillStyle = getComputedStyle(c).color;              // it changes with the song, gradually
     g.fillRect(0, 0, w, all);
     g.globalCompositeOperation = 'destination-out';
-    g.lineCap = 'round';
-    g.lineWidth = 2 * full;
-    const o = over.getBoundingClientRect(), t = text.getBoundingClientRect(), k = w / (o.width || w);
-    const left = (t.left - o.left) * k, top = (t.top - o.top) * k, right = left + t.width * k, bottom = top + t.height * k;
-    let path = 'M0 0H' + (right - left).toFixed(1) + 'V' + (bottom - top).toFixed(1) + 'H0Z';
-    eachColumn(w, h, cell, fade, (x, rows, lit) => {
-        const apart = h / rows, y = (j) => h - (j + 0.5) * apart, r = (j) => full * Math.max(0, Math.min(1, (lit - j) / fade));
-        // A column's full dots are one dotted line: much quicker than a circle each
-        const whole = Math.max(0, Math.min(rows, Math.floor(lit - fade + 1)));
-        if (whole) {
-            g.beginPath();
-            g.setLineDash([0, apart]);
-            g.moveTo(x, y(0));
-            g.lineTo(x, y(whole - 1) - 0.01);              // a hair further, or the last dot can go missing
-            g.stroke();
-        }
-        g.beginPath();
-        for (let j = whole; j < rows && r(j) > 0.4; j++) {
-            g.moveTo(x + r(j), y(j));
-            g.arc(x, y(j), r(j), 0, 2 * Math.PI);
-        }
-        g.fill();
-        if (x + full < left || x - full > right) return;
-        for (let j = 0; j < rows && r(j) > 0.4; j++) {
-            const d = r(j).toFixed(1);
-            if (y(j) + full < top || y(j) - full > bottom) continue;
-            path += 'M' + (x - left - d).toFixed(1) + ' ' + (y(j) - top).toFixed(1) + 'a' + d + ' ' + d + ' 0 1 0 ' + 2 * d + ' 0a' + d + ' ' + d + ' 0 1 0 ' + -2 * d + ' 0Z';
-        }
-    });
+    eachColumn(w, h, cell, 4, (x, rows, lit, i) => dotColumn(g, x, h, h / rows, 0.47 * cell, rows, lit, calm[i]));
     if (over.style.clipPath) over.style.clipPath = '';    // from the others
-    text.style.clipPath = 'path(evenodd,"' + path + '")';
 }
 function drawCanvas() {
     const c = document.getElementById('vis'), scale = PIXELS;
     const w = Math.round(c.clientWidth * scale), h = Math.round(c.clientHeight * scale);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-    const g = c.getContext('2d'), n = visNow.length;
+    const upright = window.innerHeight > window.innerWidth, levels = upright && (visKind === 'bars' || visKind === 'mirror') ? wideBars() : visNow;
+    const g = c.getContext('2d'), n = levels.length;
     g.clearRect(0, 0, w, h);
     if (visKind === 'bars') {
         const step = w / n, bar = Math.max(1, Math.round(step * 0.68)), low = Math.round(2 * scale);
         g.fillStyle = visColor;
         for (let i = 0; i < n; i++) {
-            const tall = Math.max(low, visNow[i] * h);
+            const tall = Math.max(low, levels[i] * h);
             g.fillRect(Math.round(i * step + (step - bar) / 2), h - tall, bar, tall);
         }
         return;
@@ -1387,7 +1299,7 @@ function drawCanvas() {
         const step = w / n, bar = Math.max(1, Math.round(step * 0.68)), low = Math.round(3 * scale);
         g.beginPath();
         for (let i = 0; i < n; i++) {
-            const tall = Math.max(low, visNow[i] * h);
+            const tall = Math.max(low, levels[i] * h);
             g.roundRect(Math.round(i * step + (step - bar) / 2), (h - tall) / 2, bar, tall, Math.min(bar, tall) / 2);
         }
         g.fill();
@@ -1403,10 +1315,10 @@ function drawCanvas() {
         return;
     }
     if (visKind === 'dots') {
-        const cell = h / 5;
+        const cell = Math.sqrt(w * h / 200), calm = calmDots(w / scale, h / scale, cell / scale, c.offsetLeft, c.offsetTop, 0.35).dots;
         g.beginPath();
-        eachDot(w, h, cell, 1, (x, y, on) => {
-            const r = cell * (0.1 + 0.33 * on);
+        eachDot(w, h, cell, 1, (x, y, on, i, j) => {
+            const r = cell * (0.08 + 0.34 * on) * (j in calm[i] ? calm[i][j] : 1);
             g.moveTo(x + r, y);
             g.arc(x, y, r, 0, 2 * Math.PI);
         });
@@ -2485,26 +2397,40 @@ async function openSettingsQr() {
     }
 }
 
-// Long titles and artists: "wrap" (clamped by fitPanel), or on one line that slides when it's
+// Long titles and artists: "shrink" until all of it fits, "wrap" (then cut short), or on one line that slides when it's
 // too long: "loop" (a second copy follows the first) or "bounce" (to the end and back).
-let longText = 'wrap', marquees = [];
+let longText = 'shrink', marquees = [];
 let plainText = false;             // the marquee failed: wrapped instead
-const oneLine = () => longText !== 'wrap' && !plainText && !calmMotion.matches;
+const oneLine = () => (longText === 'loop' || longText === 'bounce') && !plainText && !calmMotion.matches;
 
-function setSongText(title, artist) {
-    const titleEl = document.getElementById('trackTitle'), artistEl = document.getElementById('trackArtist');
+// d: {artist, album, year, more: [...]}, what the settings have it show ("" for what's left out)
+function setSongText(title, d) {
+    const get = (id) => document.getElementById(id), titleEl = get('trackTitle');
     marquees.forEach((m) => m.cancel());
     marquees = [];
     setTitle(titleEl, title);
-    artistEl.textContent = artist;
-    if (!oneLine()) return;
+    get('trackArtist').textContent = d.artist || '';
+    get('trackAlbum').textContent = d.album ? d.album + (d.year ? '\u00a0· ' + d.year : '') : '';
+    get('trackMore').replaceChildren();
+    (d.more || []).forEach((text, i, all) => {         // each in one piece, the dot at the line's end
+        const part = document.createElement('span');
+        part.textContent = text + (i < all.length - 1 ? ' ·' : '');
+        get('trackMore').append(...(i ? [' ', part] : [part]));
+    });
     const extra = titleEl.querySelector('span'), main = document.createElement('div');
-    marqueeLine(main, titleEl.firstChild.textContent);
+    main.textContent = titleEl.firstChild.textContent;
     titleEl.replaceChild(main, titleEl.firstChild);
-    if (extra) marqueeLine(extra, extra.textContent);
-    const by = document.createElement('div');
-    marqueeLine(by, artist);
-    artistEl.replaceChildren(by);
+    const lines = [main, extra, ...['trackArtist', 'trackAlbum', 'trackMore'].map((id) => {
+        if (!get(id).textContent) return null;
+        const line = document.createElement('div');
+        line.append(...get(id).childNodes);
+        get(id).replaceChildren(line);
+        return line;
+    })].filter(Boolean);
+    lines.forEach((line) => {
+        if (oneLine()) marqueeLine(line, ...line.childNodes);
+        else if (longText === 'wrap') line.classList.add('lines');
+    });
 }
 
 const visHoles = document.createElement('canvas');             // cutDots() draws it
@@ -2531,55 +2457,133 @@ function setInsets(t, r, b, l) {
     if (insets.t === t && insets.r === r && insets.b === b && insets.l === l) return;
     insets = {t, r, b, l};
     Object.keys(insets).forEach((k) => document.documentElement.style.setProperty('--s' + k, insets[k] + 'px'));
-    resetLayoutAllowances();
     fitPanel();
 }
 
-function resetLayoutAllowances() {
-    const titleEl = document.getElementById('trackTitle');
-    const artistEl = document.getElementById('trackArtist');
-    titleEl.className = 'track-title ' + (oneLine() ? 'one-line' : 'clamp4');
-    artistEl.className = 'track-artist ' + (oneLine() ? 'one-line' : 'clamp2');
-    document.getElementById('albumArt').style.width = '';
-    setArtSize(180);
-}
+// ----- The song screen's layout -----
+// Everything is measured in `unit`s, 1/480 of the screen's shorter side, so it looks the same on a
+// 3.5" screen, a phone and a TV. "Text size" is the biggest the title gets: 100% is 38.4 units.
+let unit = 1;
+let words = [], wordsRev = 0;      // where the lines of text are, [left, top, right, bottom], for the dots
+const TEXT_SHARE = {trackTitle: 1, trackArtist: 0.62, trackAlbum: 0.5, trackMore: 0.42};      // of the title's size
 
 function fitPanel() {
-    const panel = document.getElementById('panel');
-    const titleEl = document.getElementById('trackTitle');
-    const artistEl = document.getElementById('trackArtist');
-    const maxH = window.innerHeight / PAGE_ZOOM - (progressOn ? 38 : 10) - insets.t - insets.b;
-    const upright = window.innerHeight > window.innerWidth;
-    // Big art: the box is always full height; what can overflow is the text beside the cover.
-    const info = panel.querySelector('.track-info');
-    const cover = document.getElementById('albumArt');
-    const tooTall = () => songLayout !== 'big' ? panel.scrollHeight > maxH :
-        info.scrollHeight + (upright ? cover.offsetHeight + 22 : 0) > panel.clientHeight;
-    let safety = 30;
-
-    // Upright, a long title takes room from the cover before it's cut short.
-    if (upright) for (let w = cover.offsetWidth, least = w * 0.6; tooTall() && w > least; ) cover.style.width = (w -= 8) + 'px';
-
-    while (tooTall() && safety-- > 0) {
-        if (titleEl.classList.contains('clamp4')) { titleEl.classList.replace('clamp4','clamp3'); continue; }
-        if (titleEl.classList.contains('clamp3')) { titleEl.classList.replace('clamp3','clamp2'); continue; }
-        if (titleEl.classList.contains('clamp2')) { titleEl.classList.replace('clamp2','clamp1'); continue; }
-        if (artistEl.classList.contains('clamp2')) { artistEl.classList.replace('clamp2','clamp1'); continue; }
-        if (songLayout === 'big') break;   // the cover's size is set by the screen
-        const currentArt = getArtSize();
-        if (currentArt > 125) { setArtSize(Math.max(125, currentArt - 15)); continue; }
-        if (currentArt > 110) { setArtSize(Math.max(110, currentArt - 5)); continue; }
-        break;
-    }
+    layoutSong();
     startMarquees();
 }
+function layoutSong() {
+    const get = (id) => document.getElementById(id), W = window.innerWidth / PAGE_ZOOM, H = window.innerHeight / PAGE_ZOOM;
+    const {l, t} = insets, w = W - l - insets.r, h = H - t - insets.b, up = h > w, right = artSide === 'right';
+    const u = unit = Math.min(w, h) / 480, pad = 20 * u, tall = h - (progressOn ? 34 : 14) * u, bottom = t + tall;
+    document.documentElement.style.setProperty('--u', u + 'px');
+    const art = get('albumArt'), titleBox = get('titleBox'), infoBox = get('infoBox'), titleEl = get('trackTitle'), vis = get('vis');
+    const put = (el, x, y, wide, high) => Object.assign(el.style, {left: x + 'px', top: y + 'px', width: Math.max(0, wide) + 'px', height: Math.max(0, high) + 'px'});
+    const behind = (x, y, wide) => put(vis, x, y, wide, bottom - 4 * u - y);        // the effect, down to the progress bar
+    const first = songLayout === 'first', full = songLayout === 'full', big = 38.4 * u * textScale;
+    (first ? titleBox : infoBox).prepend(titleEl);
+    if (full) art.after(vis); else get('bgFade').after(vis);
+    const details = ['trackArtist', 'trackAlbum', 'trackMore'].map(get).filter((el) => el.firstChild);
+    const all = [titleEl, ...details];
 
-function setArtSize(px) {
-    document.documentElement.style.setProperty('--art-size', px + 'px');
+    if (songLayout === 'standard' || songLayout === 'beside') {
+        const small = songLayout === 'standard';
+        if (up) {
+            const a = small ? w * 0.6 : Math.min(w - 2 * pad, h * 0.56), y = t + (small ? h * 0.09 : pad), under = y + a + 14 * u;
+            put(art, l + (w - a) / 2, y, a, a);
+            fitText(infoBox, all, [l + pad, under, w - 2 * pad, bottom - under - 6 * u], small ? big * 0.85 : big, 'center', small ? 'flex-start' : 'center');
+            behind(l + pad, under, w - 2 * pad);
+        } else {
+            const a = Math.min(small ? tall * 0.56 : tall - pad, w * 0.6), y = t + Math.max(pad * 0.75, (tall - a) / 2);
+            const used = pad * 0.75 + a + pad, room = w - used - pad, x = right ? l + pad : l + used;
+            const cover = (by) => put(art, (right ? l + w - pad * 0.75 - a : l + pad * 0.75) + by, y, a, a);
+            cover(0);
+            fitText(infoBox, all, [x, t + pad * 0.75, room, tall - pad], small ? big * 0.85 : big, 'left', 'center');
+            if (small && !oneLine()) {                  // both in the middle of the screen
+                const by = Math.max(0, x + room - Math.max(...textLines(infoBox).map((line) => line[2]))) / 2;
+                infoBox.style.left = x + by + 'px';
+                cover(right ? -by : by);
+            }
+            if (small) behind(l + pad, t + tall * 0.55, w - 2 * pad); else behind(x, t + tall * 0.45, room);
+        }
+    } else if (songLayout === 'fade') {
+        if (up) {
+            const a = Math.min(W, h * 0.62), y = t + a * 0.86;
+            put(art, 0, 0, W, t + a);
+            art.style.setProperty('--fade-out', 'linear-gradient(#000 60%, transparent 94%)');
+            fitText(infoBox, all, [l + pad, y, w - 2 * pad, bottom - y - 6 * u], big, 'center', 'center');
+            behind(0, t + h * 0.62, W);
+        } else {
+            const edge = right ? insets.r : l, a = Math.min(H, w * 0.62), x = a * 0.83, foot = H - insets.b;
+            put(art, right ? W - edge - a : 0, 0, edge + a, H);
+            art.style.setProperty('--fade-out', 'linear-gradient(' + (right ? 270 : 90) + 'deg, #000 48%, transparent 90%)' +
+                (progressOn ? ', linear-gradient(#000 ' + (foot - 70 * u) + 'px, transparent ' + (foot - 30 * u) + 'px)' : ''));
+            fitText(infoBox, all, [right ? l + pad : l + x, t + pad * 0.75, w - x - pad, tall - pad], big, 'left', 'center');
+            behind(right ? 0 : l + a, t + tall * 0.45, w - a + (right ? l : insets.r));
+        }
+    } else if (full) {
+        const y = t + h * 0.26;
+        put(art, 0, 0, W, H);
+        fitText(infoBox, all, [l + pad, y, w - 2 * pad, bottom - y - 8 * u], big, 'left', 'flex-end');
+        behind(l + pad, t + tall * 0.5, w - 2 * pad);
+    } else if (first) {
+        const top = t + pad * 0.6, high = (tall - pad) * (up ? 0.36 : 0.44), y = top + high + 10 * u, alone = !details.length;
+        const a = Math.min((bottom - y - 6 * u) * (up && !alone ? 0.62 : 1), (w - 2 * pad) * (up || alone ? 1 : 0.5));
+        put(art, alone ? l + (w - a) / 2 : right ? l + w - pad - a : l + pad, y, a, a);
+        fitText(titleBox, [titleEl], [l + pad, top, w - 2 * pad, high], longText === 'wrap' ? big : big * 1.25, 'left', 'center');
+        if (up) fitText(infoBox, details, [l + pad, y + a + 8 * u, w - 2 * pad, bottom - y - a - 14 * u], big, right ? 'right' : 'left', 'flex-start');
+        else fitText(infoBox, details, [right ? l + pad : l + pad + a + 18 * u, y, w - 2 * pad - a - 18 * u, a], big * 1.1, 'left', 'center');
+        behind(l, t + tall * 0.5, w);
+    } else {
+        fitText(infoBox, all, [l + pad * 1.3, t + pad * 0.6, w - 2.6 * pad, tall - pad], big, up ? 'center' : 'left', 'center');
+        behind(l, t + tall * 0.5, w);
+    }
+    words = [titleBox, infoBox].flatMap(textLines);
+    wordsRev++;
 }
-function getArtSize() {
-    const val = getComputedStyle(document.documentElement).getPropertyValue('--art-size').trim();
-    return parseInt(val,10) || 180;
+// Put these lines in a box [left, top, width, height] as big as they fit, the title at most `most`
+function fitText(box, lines, [x, y, w, h], most, align, place) {
+    Object.assign(box.style, {left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', textAlign: align, justifyContent: place});
+    box.classList.remove('anywhere', 'cut');
+    if (!lines.length) return;
+    const small = Math.min(38.4 * unit * textScale * 0.36, 14 * unit), last = lines[lines.length - 1];
+    const size = (px) => lines.forEach((el) => { el.style.fontSize = Math.max(px * TEXT_SHARE[el.id], Math.min(small, px)).toFixed(2) + 'px'; });
+    const lowEnough = () => last.offsetTop + last.offsetHeight - lines[0].offsetTop <= h;
+    const wraps = !oneLine() && longText === 'wrap';
+    const fits = () => lowEnough() && (wraps || oneLine() || lines.every((el) => el.scrollWidth <= el.clientWidth + 1));
+    const biggest = () => {
+        size(most);
+        if (fits()) return true;
+        let lo = Math.min(most, 12 * unit), hi = most;
+        for (let i = 0; i < 9; i++) { const px = (lo + hi) / 2; size(px); if (fits()) lo = px; else hi = px; }
+        size(lo);
+        return fits();
+    };
+    if (wraps) {              // at the size asked for: fewer and fewer lines, the title's last
+        box.classList.add('anywhere');
+        size(most);
+        const clamp = (title, rest) => box.querySelectorAll('.lines').forEach((el) => el.style.setProperty('--lines', el.matches('.track-title > div') ? title : rest));
+        for (const [title, rest] of [[6, 2], [5, 2], [4, 2], [3, 2], [3, 1], [2, 1], [1, 1]]) { clamp(title, rest); if (lowEnough()) break; }
+    }
+    if (biggest()) return;
+    box.classList.add('anywhere');                     // a very long word: broken up after all
+    if (biggest()) return;
+    box.classList.add('cut');
+    box.style.justifyContent = 'flex-start';
+}
+// The lines of text in there as drawn: [left, top, right, bottom] in the page's pixels
+function textLines(box) {
+    const out = [], screen = document.getElementById('panel').getBoundingClientRect(), k = window.innerWidth / PAGE_ZOOM / (screen.width || 1);
+    const range = document.createRange(), walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walk.nextNode());) {
+        const inside = node.parentElement.closest('.mq, .lines'), edge = inside && inside.getBoundingClientRect();   // only what shows
+        range.selectNodeContents(node);
+        for (const r of range.getClientRects()) {
+            const left = edge ? Math.max(r.left, edge.left) : r.left, right = edge ? Math.min(r.right, edge.right) : r.right;
+            if (right <= left || !r.height || (edge && r.top + r.height / 2 > edge.bottom)) continue;
+            out.push([left - screen.left, r.top - screen.top + r.height * 0.12, right - screen.left, r.bottom - screen.top - r.height * 0.12].map((v) => v * k));
+        }
+    }
+    return out;
 }
 
 // The cover's average color (a little desaturated), leaving out near-black and near-white.
@@ -2632,7 +2636,6 @@ function extractAndApplyDominantColor(url, key) {
 
 fetchTrack();
 window.addEventListener('resize', () => {
-    resetLayoutAllowances();
     fitPanel();
     fitFlowInfo();
     slideIdle();

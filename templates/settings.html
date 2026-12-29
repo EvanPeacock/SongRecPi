@@ -422,9 +422,19 @@
 {%- elif kind == "bottom" -%}
   <rect class="s" x="74" y="52" width="20" height="3" rx="1"/>
 {%- elif kind == "standard" -%}
-  <rect class="p" x="12" y="12" width="76" height="36" rx="4"/><rect class="a" x="17" y="17" width="26" height="26" rx="2"/>
+  <rect class="a" x="15" y="16" width="28" height="28" rx="2"/>
   <rect class="t" x="48" y="24" width="34" height="4.5" rx="1"/><rect class="s" x="48" y="32" width="24" height="3" rx="1"/>
-{%- elif kind == "big" -%}
+{%- elif kind == "fade" -%}
+  <defs><linearGradient id="miniFade"><stop offset="0.4" stop-color="#5a5a5a"/><stop offset="1" stop-color="#5a5a5a" stop-opacity="0"/></linearGradient></defs>
+  <rect x="0" y="0" width="60" height="60" fill="url(#miniFade)"/>
+  <rect class="t" x="50" y="20" width="42" height="7" rx="1"/><rect class="s" x="50" y="32" width="30" height="4" rx="1"/>
+{%- elif kind == "full" -%}
+  <rect class="a" x="0" y="0" width="100" height="60"/><rect class="t" x="6" y="34" width="62" height="8" rx="1"/><rect class="t" x="6" y="47" width="36" height="4" rx="1" opacity=".7"/>
+{%- elif kind == "first" -%}
+  <rect class="t" x="6" y="7" width="86" height="10" rx="1"/><rect class="a" x="6" y="25" width="29" height="29" rx="2"/><rect class="s" x="41" y="34" width="42" height="4.5" rx="1"/><rect class="s" x="41" y="43" width="30" height="3.5" rx="1"/>
+{%- elif kind == "text" -%}
+  <rect class="t" x="8" y="17" width="82" height="11" rx="1"/><rect class="s" x="8" y="35" width="50" height="5" rx="1"/><rect class="s" x="8" y="44" width="36" height="3.5" rx="1"/>
+{%- elif kind == "beside" -%}
   <rect class="a" x="4" y="4" width="52" height="52" rx="3"/><rect class="t" x="61" y="24" width="33" height="5" rx="1"/><rect class="s" x="61" y="33" width="22" height="3" rx="1"/>
 {%- elif kind == "flow_colors" -%}
   <defs><linearGradient id="miniBlend" x1="0" y1="0" x2="0" y2="1">
@@ -450,10 +460,11 @@
                 <button type="button" class="secondary" data-step="10" aria-label="Bigger text">A+</button>
                 <input type="hidden" name="text_size" id="textSize" value="{{ display.text_size }}">
             </div>
-            <p>The song and artist on the Song Recognition screen only. Everything else here is for every screen.</p>
+            <p>On the Song Recognition screen only. With Shrink to fit, it's the biggest the text gets. Everything else here is for every screen.</p>
             <h3>Long titles and artists</h3>
             {% for value, name, desc in [
-                ("wrap", "Wrap", "Onto as many lines as fit, or cut short where there's room for one."),
+                ("shrink", "Shrink to fit", "Smaller, on more lines, until the whole title shows. On the other screens, the same as Wrap."),
+                ("wrap", "Wrap", "Always at your text size: onto as many lines as fit, or cut short where there's room for one."),
                 ("loop", "Marquee, loop", "On one line. Long ones scroll by and come around again."),
                 ("bounce", "Marquee, back and forth", "On one line. Long ones slide to the end and back."),
             ] %}
@@ -573,10 +584,14 @@
             <details class="sect" id="sect-song">
             <summary>Song Recognition<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
-            <h3>Album art</h3>
+            <h3>Layout</h3>
             {% for value, name, desc in [
-                ("standard", "Standard", "The album art and the song in a box in the middle of the screen."),
-                ("big", "Big art", "The album art as tall as the screen allows, on the left; the song beside it."),
+                ("standard", "Standard", "Smaller album art and the song, in the middle of the screen."),
+                ("beside", "Beside", "The album art as big as fits, with the song next to it."),
+                ("fade", "Fade", "The album art to the screen's edges, melting into the background. More room for the song."),
+                ("full", "Full screen", "The album art is the background, with the song in white over it."),
+                ("first", "Title first", "The title across the whole screen; the album art and the rest under it."),
+                ("text", "Text only", "No album art, the biggest text."),
             ] %}
             <label class="choice">
                 <input type="radio" name="song_layout" value="{{ value }}" {% if display.song_layout == value %}checked{% endif %}>
@@ -584,10 +599,34 @@
                 <span><b>{{ name }}</b>{{ desc }}</span>
             </label>
             {% endfor %}
-            <label class="choice">
+            <p>On a screen that's taller than wide, the album art goes on top and the song under it.</p>
+            <label class="field" id="artSide">Album art on the
+                <select name="art_side">
+                    {% for value, name in [("left", "Left"), ("right", "Right")] %}
+                    <option value="{{ value }}" {% if display.art_side == value %}selected{% endif %}>{{ name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label class="choice" id="clearArt">
                 <input type="checkbox" name="clear_art" {% if display.clear_art %}checked{% endif %}>
                 <span><b>Transparent album art</b>Lets a little of the background show through the cover.</span>
             </label>
+            <h3>Show with the title</h3>
+            {% for value, name, desc in [
+                ("show_artist", "Artist", ""),
+                ("show_album", "Album", ""),
+                ("show_year", "Year", ""),
+                ("show_genre", "Genre", ""),
+                ("show_track", "Track number", "Like “Track 8 of 14”, when Apple Music knows it."),
+                ("show_length", "Length", ""),
+                ("show_heard", "Times heard", "How often it's in your History."),
+            ] %}
+            <label class="choice">
+                <input type="checkbox" name="{{ value }}" {% if display[value] %}checked{% endif %}>
+                <span><b>{{ name }}</b>{{ desc }}</span>
+            </label>
+            {% endfor %}
+            <p>The less you show, the bigger the title can be.</p>
             <h3>Progress bar</h3>
             <label class="choice">
                 <input type="checkbox" name="progress" {% if display.progress %}checked{% endif %}>
@@ -615,15 +654,18 @@
             </label>
             <label class="choice sub-choice" id="visualSwap">
                 <input type="checkbox" name="visual_swap" {% if display.visual_swap %}checked{% endif %}>
-                <span><b>Reverse colors</b>The text and background colors change places.</span>
+                <span><b>Reverse colors</b>The two colors change places.</span>
             </label>
             <script>
             (() => {
                 // "Dark backgrounds only" is off while the visualization is the background, and comes back as it was.
+                // What doesn't apply is hidden, not switched off: it comes back as it was.
                 const box = document.getElementById('visualBg'), bg = box.querySelector('input');
                 let dark = null;
                 const sync = () => {
-                    const off = document.querySelector('input[name="visual"]:checked').value === 'off', full = !off && bg.checked;
+                    const layout = document.querySelector('input[name="song_layout"]:checked').value;
+                    const off = document.querySelector('input[name="visual"]:checked').value === 'off' || layout === 'full', full = !off && bg.checked;
+                    document.getElementById('artSide').hidden = document.getElementById('clearArt').hidden = layout === 'full' || layout === 'text';
                     box.hidden = off;
                     document.getElementById('visualSwap').hidden = !full;
                     const only = document.querySelector('input[name="dark_only"]');
@@ -632,7 +674,7 @@
                     only.disabled = full;
                     only.closest('.choice').classList.toggle('unavailable', full);
                 };
-                document.querySelectorAll('input[name="visual"], input[name="visual_bg"]').forEach(r => r.addEventListener('change', sync));
+                document.querySelectorAll('input[name="song_layout"], input[name="visual"], input[name="visual_bg"]').forEach(r => r.addEventListener('change', sync));
                 document.addEventListener('DOMContentLoaded', sync);
             })();
             </script>
@@ -642,17 +684,18 @@
             {% for value, name, desc, flag, flag_name, flag_desc in [
                 ("shazam", "From Shazam", "Apple Music's palette for the album art: a background and matching text colors (falls back to the album art when a song has none).",
                  "dark_only", "Dark backgrounds only", "When the background is light, it swaps with the text color. Not used while the visualization shows in the background."),
-                ("art", "From the album art", "The background is mixed from the album art's own colors.",
-                 "panel", "Dark box behind the song", "A see-through dark box behind the cover and text (just the text with Big art)."),
+                ("art", "From the album art", "The background is mixed from the album art's own colors.", "", "", ""),
             ] %}
             <label class="choice">
                 <input type="radio" name="colors" value="{{ value }}" {% if display.colors == value %}checked{% endif %}>
                 <span><b>{{ name }}</b>{{ desc }}</span>
             </label>
+            {% if flag %}
             <label class="choice sub-choice" data-for-colors="{{ value }}">
                 <input type="checkbox" name="{{ flag }}" {% if display[flag] %}checked{% endif %}>
                 <span><b>{{ flag_name }}</b>{{ flag_desc }}</span>
             </label>
+            {% endif %}
             {% endfor %}
             <script>
             // Each color source's own option shows only while that source is picked.
