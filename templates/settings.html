@@ -37,8 +37,6 @@
         .now:not(.open) #nowBlock, #nowBlock[hidden] { display: none; }
         .now.open #nowBlock { left: 0; right: auto; }
         .now.open.big #nowBlock { left: auto; right: 108px; }
-        #nowBlock button { min-height: 44px; margin: 0; padding: 0 14px; border-radius: 22px; background: none; border: 1px solid color-mix(in srgb, currentColor 45%, transparent); color: #eee; font-size: 14px; }
-        .now.colored #nowBlock button { color: var(--song-p); }
         .now.open #nowToggle { position: absolute; top: 7px; right: 0; }
         /* "Big art" on the Pi: the cover on the left, the song beside it */
         .now.open.big .now-in { grid-template-columns: minmax(110px, 200px) minmax(0, 1fr); gap: 0 16px; justify-content: start; }
@@ -309,7 +307,7 @@
             </form>
             <form method="POST" action="/history/block" id="nowBlock" class="wrong" data-title="" hidden>
                 <input type="hidden" name="title"><input type="hidden" name="artist">
-                <button type="submit" title="Block: remove this song from history and never show it again">Block</button>
+                <button type="submit" class="icon-btn" aria-label="Block this song" title="Block: remove this song from history and never show it again">{{ icon("ban") }}</button>
             </form>
             <button type="button" class="icon-btn" id="nowToggle" aria-expanded="false" aria-label="Show or hide the song">{{ icon("down") }}</button>
         </div>
