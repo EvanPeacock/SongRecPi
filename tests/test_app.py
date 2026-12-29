@@ -478,6 +478,31 @@ class NoiseFilterTests(Base):
         test.add(self.sound([], secs=0.02, noise=0), loud)       # the filter doesn't hide clipping
         self.assertIn("clipping", test.read(0, "x", None)["verdict"]["text"])
 
+    def test_stops_cleanly(self):
+        import signal
+        import subprocess
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            for name, does in (("arecord", "cat /dev/zero"), ("aplay", "cat > /dev/null")):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write("#!/bin/sh\necho $$ >> %s/pids\nexec %s\n" % (d, does))
+                os.chmod(os.path.join(d, name), 0o755)
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                p = subprocess.Popen([sys.executable, micfilter.__file__, "x", "[300.0]"], stderr=subprocess.PIPE,
+                                     env=dict(os.environ, PATH=d + ":" + os.environ["PATH"]))
+                time.sleep(0.6)
+                self.assertIsNone(p.poll())
+                p.send_signal(sig)
+                self.assertEqual(p.communicate(timeout=3)[1], b"")
+                self.assertEqual(p.returncode, 0)
+            time.sleep(0.2)
+            with open(os.path.join(d, "pids")) as f:
+                pids = f.read().split()
+            self.assertEqual(len(pids), 4)
+            for pid in pids:                     # nothing left holding the mic
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(pid), 0)
+
     def test_on_off_reset(self):
         c = app.app.test_client()
         def do(action):

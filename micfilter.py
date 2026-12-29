@@ -19,6 +19,7 @@ import array
 import cmath
 import json
 import math
+import os
 import signal
 import subprocess
 import sys
@@ -160,8 +161,12 @@ def main(argv: List[str]) -> int:
                             stdin=subprocess.PIPE)
 
     def stop(*_):
-        sys.exit(0)
+        # Not sys.exit(): Python drops that exception if the signal lands inside a callback
+        for p in (mic, card):
+            p.kill()
+        os._exit(0)
     signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)              # systemd stops songrec.service with it
     assert mic.stdout and card.stdin
     try:
         while True:
