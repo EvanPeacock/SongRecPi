@@ -1994,6 +1994,7 @@ window.addEventListener('message', (e) => {     // /display: a tap there wakes a
 });
 document.addEventListener('pointerdown', (e) => {
     if (MIRROR) return;
+    suppressClick = false;      // the last touch's click never came (Cog sends none after a long hold)
     if (night && !qrOpen) {
         const asleep = nightShown();
         nightWakeUntil = Date.now() + NIGHT_WAKE_MS;   // every touch keeps it awake a minute more

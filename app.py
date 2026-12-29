@@ -3124,7 +3124,10 @@ def api_browser():
             browser_job.update(busy=True, ok=True, message="Starting…")
         threading.Thread(target=browser_switch, args=(name,), name="browser", daemon=True).start()
         return jsonify({"ok": True})
-    return jsonify(dict(browser_job, browser=browser_choice(), cog_possible=cog_possible(),
+    job = dict(browser_job)
+    if not job["busy"] and browser_choice() == "cog" and kiosk_seen["browser"] == "chromium":     # kiosk.sh gave up on it
+        job.update(ok=False, message="Cog kept closing, so the screen is using Chromium until it restarts.")
+    return jsonify(dict(job, browser=browser_choice(), cog_possible=cog_possible(),
                         cog_installed=bool(shutil.which("cog"))))
 
 

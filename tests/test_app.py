@@ -962,6 +962,12 @@ class BrowserTests(Base):
             thread.assert_called_once()
             self.assertIn("error", c.post("/api/browser", json={"browser": "cog"}).get_json())     # busy
 
+    def test_says_when_the_screen_gave_up_on_cog(self):
+        app.app.secret_key = "test"
+        app.browser_save("cog")
+        app.kiosk_seen.update(t=1.0, browser="chromium")
+        self.assertIn("kept closing", app.app.test_client().get("/api/browser").get_json()["message"])
+
     def test_process_pattern(self):
         import re
         for line in ("/usr/lib/chromium/chromium --kiosk --app=file:///opt/x", "cog --platform=wl --scale=1.5 file:///opt/x"):
