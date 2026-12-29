@@ -221,11 +221,13 @@ class Meter:
         top = max(self.loud)
         for i, d in enumerate(dbs):
             q, l = self.quiet[i], self.loud[i]
-            self.quiet[i] = q = q + (d - q) * 0.3 if d < q else q + 0.025          # up by 0.5 dB a second
-            self.loud[i] = l = l + (d - l) * 0.5 if d > l else max(q + 24, l - 0.1)
-            # A band much weaker than the strongest one stays lower, so the shape is the music's
-            low, high = q + 8, max(l, top - 18)
-            out.append(max(0, min(100, round(100 * (d - low) / max(16.0, high - low)))))
+            self.quiet[i] = q = q + (d - q) * 0.08 if d < q else q + 0.01           # up by 0.2 dB a second
+            self.loud[i] = l = l + (d - l) * 0.5 if d > l else max(q + 20, l - 0.1)
+            # Music has far less treble than bass, so each band has its own scale; one much weaker
+            # than the strongest only stays a little lower. Narrow bands flicker more by themselves.
+            low = q + 4 + 11 / math.sqrt(self.edges[i + 1] - self.edges[i])
+            high = max(low + 10, l + min(5.0, 0.15 * (top - l)))
+            out.append(max(0, min(100, round(100 * (d - low) / (high - low)))))
         return out
 
     def wave(self) -> List[int]:

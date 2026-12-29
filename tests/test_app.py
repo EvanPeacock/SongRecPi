@@ -529,6 +529,12 @@ class NoiseFilterTests(Base):
         self.assertTrue(any(edges[i] <= 1010 and edges[i + 1] >= 990 for i in lit))
         self.assertLessEqual(len(lit), 4)
         self.assertLess(max(last("bars", self.sound([(60, 900), (300, 300)], secs=20))), 30)      # a steady hum
+        meter, seen = micfilter.Meter(), []                       # treble far below the bass still shows
+        beat = self.sound([(90, 9000), (3000, 60)], secs=0.1, noise=4) + self.sound([], secs=0.3, noise=4)
+        for i in range(0, len(beat) * 8, 800):
+            seen.append(meter.measure("bars", (beat * 8)[i:i + 800]))
+        treble = next(i for i, e in enumerate(edges) if e > 3000) - 1
+        self.assertGreater(max(b[treble] for b in seen[-16:]), 60)
         self.assertGreater(last("glow", quiet, self.sound([(90, 4000)], secs=0.3))[0], 25)
         self.assertLess(last("glow", quiet, tone)[0], 15)
         wave = last("wave", quiet, self.sound([(200, 4000)], secs=0.5))
