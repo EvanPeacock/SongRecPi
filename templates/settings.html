@@ -49,7 +49,12 @@
         .now:not(.open) .paren-newline::before, .now:not(.open) .paren-subtitle::before { content: '\00B7'; margin: 0 0.4em; }
         .now.open .paren-newline, .now.open .paren-subtitle { display: block; }
         #nowProgress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--song-p, #fff) 20%, transparent); }
+        #nowProgress { transition: left .28s, right .28s, bottom .28s, height .28s, border-radius .28s; overflow: hidden; }
         #nowProgress[hidden] { display: none; }
+        /* Open: as on the recognition screen, a rounded bar clear of the edges */
+        .now.open #nowProgress { left: 14px; right: 14px; bottom: 10px; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--song-s, #fff) 25%, transparent); }
+        .now.open #nowProgress span { border-radius: 3px; }
+        .now.open.timed .now-in { padding-bottom: 28px; }
         #nowProgress span { display: block; height: 100%; width: 0; background: var(--song-p, var(--accent)); }
         #nowProgress span.moving { transition: width 1.05s linear; }
         .link-btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; margin-bottom: 14px; border-radius: 10px; background: #262626; color: #eee; font-weight: 600; text-decoration: none; }
@@ -476,6 +481,17 @@
             <label class="choice">
                 <input type="radio" name="song_layout" value="{{ value }}" {% if display.song_layout == value %}checked{% endif %}>
                 {{ mini(value) }}
+                <span><b>{{ name }}</b>{{ desc }}</span>
+            </label>
+            {% endfor %}
+            <h3>Long titles and artists</h3>
+            {% for value, name, desc in [
+                ("wrap", "Wrap", "Onto as many lines as fit; the rest is cut off."),
+                ("loop", "Marquee, loop", "On one line. Long ones scroll by and come around again."),
+                ("bounce", "Marquee, back and forth", "On one line. Long ones slide to the end and back."),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="long_text" value="{{ value }}" {% if display.long_text == value %}checked{% endif %}>
                 <span><b>{{ name }}</b>{{ desc }}</span>
             </label>
             {% endfor %}
@@ -1388,6 +1404,7 @@
             });
             var key = song ? d.title + '|' + d.artist : '';
             el('nowProgress').hidden = !(song && d.progress_on);
+            bar.classList.toggle('timed', !!(song && d.progress_on));
             progress = d.progress ? {pos: d.progress.pos, duration: d.progress.duration, at: Date.now()} : null;
             if (key !== shownSong) { shownSong = key; moveProgress(true); }
         }

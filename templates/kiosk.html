@@ -113,6 +113,19 @@ body.bold-text .paren-subtitle { opacity:0.9; }
 .track-title.clamp3 { -webkit-line-clamp:3; }
 .track-title.clamp4 { -webkit-line-clamp:4; }
 
+/* "Long titles and artists" (Display tab) as a marquee: one line each, sliding if it's too long */
+.track-title.one-line, .track-artist.one-line { display:block; overflow:visible; }
+.mq { display:block; overflow:hidden; white-space:nowrap; text-overflow:clip; }
+/* A sliding line fades out at both edges. The fade is still (the text moves under it), and the
+   left one sits in the gap before the text, so the first letters are clear of it at rest. */
+.mq.sliding {
+    margin-left:-14px; padding-left:14px;            /* MQ_FADE */
+    -webkit-mask-image:linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+    mask-image:linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+}
+.mq-in { display:inline-block; vertical-align:top; }
+.mq-in.looping > span { padding-right:2.5em; }
+
 .track-artist {
     font-size:1.05rem;
     line-height:1.2;
@@ -679,7 +692,10 @@ function applyView() {
         (flowColors.on ? ' flow-colors' : '') + (reflOn ? '' : ' no-refl') + (singleBig ? ' single-big' : '') +
         (boldText ? ' bold-text' : '') + (nightShown() ? ' night-' + night : '') +
         ' song-' + songLayout;
-    if (document.body.className !== cls) document.body.className = cls;   // every poll: only when it changes
+    if (document.body.className !== cls) {                                 // every poll: only when it changes
+        document.body.className = cls;
+        runMarquees();
+    }
     const kind = view === 'checking' ? 'checking' : lost() ? 'lost' : view === 'muted' ? 'muted' : noMic ? 'nomic' :
                  micBusy ? 'busy-' + micBusy :
                  off ? 'offline' : 'listening';
@@ -755,6 +771,7 @@ function render(data) {
         titleMode = data.titles;
         if (recent.items && recent.items.length) drawRecent(false);
     }
+    if (data.long_text) longText = data.long_text;      // part of trackId: the song is drawn again
     reflOn = data.flow_reflections !== false;
     if ((data.night || '') !== night) { night = data.night || ''; nightWakeUntil = 0; }
     singleBig = !!data.single_big;
@@ -889,7 +906,7 @@ function preloadArt(url) {
 function trackId(data) {
     // art_id, not album_art: the cover's link turning into its saved copy on the Pi isn't a new song.
     return (data.title || '-') + '|' + (data.artist || '-') + '|' + (data.art_id || data.album_art || '') + '|' + data.colors +
-           '|' + JSON.stringify(data.joecolor || {}) + '|' + data.dark_only + '|' + data.panel + '|' + titleMode;
+           '|' + JSON.stringify(data.joecolor || {}) + '|' + data.dark_only + '|' + data.panel + '|' + titleMode + '|' + longText;
 }
 function renderTrack(data) {
     const newId = trackId(data);
@@ -927,8 +944,7 @@ function swapTrack(data, newId) {
     const art = data.album_art || '';
     const panel = document.getElementById('panel');
 
-    setTitle(document.getElementById('trackTitle'), title);
-    document.getElementById('trackArtist').textContent = artist;
+    setSongText(title, artist);
 
     const artDiv = document.getElementById('albumArt');
     artDiv.style.backgroundImage = art ? 'url("' + art.replace(/["\\\n]/g, '\\$&') + '")' : 'none';
@@ -1864,11 +1880,81 @@ async function openSettingsQr() {
     }
 }
 
+// Long titles and artists: "wrap" (clamped by fitPanel), or on one line that slides when it's
+// too long: "loop" (a second copy follows the first) or "bounce" (to the end and back).
+const MQ_SPEED = 40, MQ_HOLD = 2, MQ_FADE = 14;      // px/s (a screen pixel per frame at zoom 1.5); seconds at rest; px
+const calmMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let longText = 'wrap', marquees = [];
+const oneLine = () => longText !== 'wrap' && !calmMotion.matches;
+
+function setSongText(title, artist) {
+    const titleEl = document.getElementById('trackTitle'), artistEl = document.getElementById('trackArtist');
+    marquees.forEach((m) => m.cancel());
+    marquees = [];
+    setTitle(titleEl, title);
+    artistEl.textContent = artist;
+    if (!oneLine()) return;
+    const line = (into, text) => {
+        const inner = document.createElement('span'), words = document.createElement('span');
+        inner.className = 'mq-in';
+        words.textContent = text;
+        inner.appendChild(words);
+        into.classList.add('mq');
+        into.replaceChildren(inner);
+    };
+    const extra = titleEl.querySelector('span'), main = document.createElement('div');
+    line(main, titleEl.firstChild.textContent);
+    titleEl.replaceChild(main, titleEl.firstChild);
+    if (extra) line(extra, extra.textContent);
+    const by = document.createElement('div');
+    line(by, artist);
+    artistEl.replaceChildren(by);
+}
+
+// Measure the lines and slide the ones that don't fit. Only transforms move: no layout per frame.
+function startMarquees() {
+    marquees.forEach((m) => m.cancel());
+    marquees = [];
+    document.querySelectorAll('#panel .mq').forEach((box) => {
+        const inner = box.firstChild;
+        while (inner.childNodes.length > 1) inner.lastChild.remove();
+        inner.classList.remove('looping');
+        box.classList.remove('sliding');
+        const over = inner.offsetWidth - box.clientWidth;
+        if (over <= 1) return;
+        box.classList.add('sliding');
+        let frames, secs;
+        if (longText === 'loop') {
+            const copy = inner.firstChild.cloneNode(true);
+            copy.setAttribute('aria-hidden', 'true');
+            inner.appendChild(copy);
+            inner.classList.add('looping');
+            const move = inner.offsetWidth / 2 / MQ_SPEED;
+            secs = MQ_HOLD + move;
+            frames = [{transform: 'translateX(0)'}, {transform: 'translateX(0)', offset: MQ_HOLD / secs},
+                      {transform: 'translateX(-50%)'}];          // the copy is where the first one was
+        } else {
+            const far = over + MQ_FADE, move = Math.max(1, far / MQ_SPEED);      // the end clear of the fade too
+            const end = 'translateX(' + -far + 'px)';
+            secs = 2 * (MQ_HOLD + move);
+            frames = [{transform: 'translateX(0)'}, {transform: 'translateX(0)', offset: MQ_HOLD / secs},
+                      {transform: end, offset: 0.5}, {transform: end, offset: 0.5 + MQ_HOLD / secs},
+                      {transform: 'translateX(0)'}];
+        }
+        marquees.push(inner.animate(frames, {duration: secs * 1000, iterations: Infinity}));
+    });
+    runMarquees();
+}
+function runMarquees() {               // not behind another screen
+    const on = document.body.classList.contains('view-song');
+    marquees.forEach((m) => { if (on) m.play(); else m.pause(); });
+}
+
 function resetLayoutAllowances() {
     const titleEl = document.getElementById('trackTitle');
     const artistEl = document.getElementById('trackArtist');
-    titleEl.className = 'track-title clamp4';
-    artistEl.className = 'track-artist clamp2';
+    titleEl.className = 'track-title ' + (oneLine() ? 'one-line' : 'clamp4');
+    artistEl.className = 'track-artist ' + (oneLine() ? 'one-line' : 'clamp2');
     setArtSize(180);
 }
 
@@ -1893,6 +1979,7 @@ function fitPanel() {
         if (currentArt > 110) { setArtSize(Math.max(110, currentArt - 5)); continue; }
         break;
     }
+    startMarquees();
 }
 
 function setArtSize(px) {

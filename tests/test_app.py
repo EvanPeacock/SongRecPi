@@ -41,7 +41,7 @@ class Base(unittest.TestCase):
         app.art_colors.clear()
         app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
-        app.display.update(layout="rows", range="latest", label="center", confirm=False, font="classic", titles="inline", song_layout="standard",
+        app.display.update(layout="rows", range="latest", label="center", confirm=False, font="classic", titles="inline", song_layout="standard", long_text="wrap",
                            progress=True, colors="art", dark_only=False, panel=True, flow_colors=False,
                            flow_reflections=True, single_big=False, bold_text=False,
                            night="off", night_start="23:00", night_end="07:00")
@@ -145,6 +145,9 @@ class DisplaySettingsTests(Base):
             self.assertFalse(app.set_display(titles="sideways"))
             self.assertTrue(app.set_display(song_layout="big"))
             self.assertFalse(app.set_display(song_layout="huge"))
+            self.assertFalse(app.set_display(long_text="spin"))
+            self.assertTrue(app.set_display(long_text="bounce"))
+            self.assertEqual(app.app.test_client().get("/current").get_json()["long_text"], "bounce")
             self.assertFalse(app.set_display(layout="rows", bogus=1))
             self.assertEqual(app.display["font"], "serif")
 

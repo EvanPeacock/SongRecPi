@@ -110,6 +110,7 @@ LATEST_COUNT = 3
 # A title's trailing "(feat. ...)" / "[Remastered]" on the Pi's screen: as is, on its own
 # line without the brackets, on its own line in smaller, subtitle-style text, or left out.
 TITLE_MODES = ("inline", "newline", "subtitle", "hidden")
+LONG_TEXT = ("wrap", "loop", "bounce")   # song screen: long titles on more lines, or scrolling on one
 # The song screen: cover and text in a box in the middle, or the cover as tall as the screen.
 SONG_LAYOUTS = ("standard", "big")
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
@@ -203,7 +204,7 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "flow_reflections": True,   # Cover Flow: the covers' reflections
            "single_big": False,        # One at a time: the cover as tall as the screen
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
-           "titles": "inline", "song_layout": "big",
+           "titles": "inline", "song_layout": "big", "long_text": "wrap",
            "night": "off", "night_start": "23:00", "night_end": "07:00"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam",   # settings page look, streaming links,
         "auto_update": True,                            # nightly updates (update_worker)
@@ -262,6 +263,8 @@ def load_persisted_state():
         display["song_layout"] = state["song_layout"]
     if state.get("titles") in TITLE_MODES:
         display["titles"] = state["titles"]
+    if state.get("long_text") in LONG_TEXT:
+        display["long_text"] = state["long_text"]
     if state.get("font") in FONTS:
         display["font"] = state["font"]
     if state.get("night") in NIGHT_MODES:
@@ -1284,7 +1287,7 @@ def unblock_song(index: int) -> bool:
 
 DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
                    "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES,
-                   "song_layout": SONG_LAYOUTS, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
+                   "song_layout": SONG_LAYOUTS, "long_text": LONG_TEXT, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
                    "night_end": NIGHT_TIMES}
 
 
@@ -1715,6 +1718,7 @@ def current():
     data["font"] = FONTS[display["font"]][1]
     data["titles"] = display["titles"]
     data["song_layout"] = display["song_layout"]
+    data["long_text"] = display["long_text"]
     data["night"] = night_now(now)
     if request.args.get("kiosk") and from_this_pi():
         # The screen says it has been fully black a few seconds (Screen off, not woken by a tap).
@@ -1762,6 +1766,7 @@ def settings_display():
                      label=f.get("label", display["label"]), colors=f.get("colors", display["colors"]),
                      font=f.get("font", display["font"]), titles=f.get("titles", display["titles"]),
                      song_layout=f.get("song_layout", display["song_layout"]),
+                     long_text=f.get("long_text", display["long_text"]),
                      confirm=f.get("confirm") == "on", progress=f.get("progress") == "on",
                      dark_only=f.get("dark_only") == "on", panel=f.get("panel") == "on",
                      flow_colors=f.get("flow_colors") == "on",
