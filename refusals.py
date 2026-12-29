@@ -4,9 +4,10 @@ whether there's a pattern: times of day, how many in a row, how soon after songr
 Shazam publishes no limits, and the system log is trimmed.
 
 Kept in shazam_refusals.json:
-    hours: {"2026-12-28 21": [seconds listened, refusals]}
+    hours: {"2026-12-28 21": [seconds listened, refusals, requests]}
     runs:  [[start, end, refusals in a row, seconds since songrec started]]    (Unix times)
-songrec doesn't say how often it asked, so that's worked out from how long it listened.
+songrec doesn't say how often it asked, so the requests are worked out from how long it listened
+and its interval then (4 seconds before they were kept).
 """
 
 import threading
@@ -44,11 +45,12 @@ class Refusals:
 
     def load(self, d: Any):
         if isinstance(d, dict) and isinstance(d.get("hours"), dict) and isinstance(d.get("runs"), list):
-            self.hours, self.runs = d["hours"], d["runs"]
+            self.hours = {k: v if len(v) > 2 else [v[0], v[1], v[0] / 4] for k, v in d["hours"].items()}
+            self.runs = d["runs"]
 
     def _save(self):
         self.unsaved = 0.0
-        self.save(FILE, {"hours": {k: [round(s), n] for k, (s, n) in self.hours.items()}, "runs": self.runs})
+        self.save(FILE, {"hours": {k: [round(s), n, round(a)] for k, (s, n, a) in self.hours.items()}, "runs": self.runs})
 
     def songrec_started(self, now: float):
         self.started = now
@@ -56,14 +58,16 @@ class Refusals:
     def listened(self, secs: float, now: float):
         """songrec has been listening for this much longer."""
         with self.lock:
-            self.hours.setdefault(hour_name(now), [0, 0])[0] += secs
+            hour = self.hours.setdefault(hour_name(now), [0, 0, 0])
+            hour[0] += secs
+            hour[2] += secs / self.interval
             self.unsaved += secs
             if self.unsaved >= SAVE_EVERY:
                 self._save()
 
     def refused(self, now: float):
         with self.lock:
-            self.hours.setdefault(hour_name(now), [0, 0])[1] += 1
+            self.hours.setdefault(hour_name(now), [0, 0, 0])[1] += 1
             if self.open and self.runs and 0 <= now - self.runs[-1][1] < 2.5 * self.interval:
                 self.runs[-1][1] = int(now)
                 self.runs[-1][2] += 1
@@ -83,7 +87,7 @@ class Refusals:
             first = hour_name(now - days * 86400)
             hours = {k: v for k, v in self.hours.items() if k >= first}
             runs = [r for r in self.runs if r[0] >= now - days * 86400]
-        asked = sum(v[0] for v in hours.values()) / self.interval
+        asked = sum(v[2] for v in hours.values())
         count = sum(v[1] for v in hours.values())
         if asked < 1:
             return None
@@ -94,7 +98,7 @@ class Refusals:
         if runs:
             text += ". Longest: " + span(max(r[1] - r[0] for r in runs) + self.interval)
         by_hour: Dict[int, List[float]] = {}
-        for k, (secs, n) in hours.items():
+        for k, (secs, n, _) in hours.items():
             total = by_hour.setdefault(int(k[-2:]), [0, 0])
             total[0] += secs
             total[1] += n

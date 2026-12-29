@@ -128,7 +128,7 @@ Preview what either script would do with `DRY_RUN=1 bash update.sh`.
 
 ## Skips within a song
 
-Stock songrec prints a song only when it changes, so skipping ahead within a song wouldn't move the progress bar. SongRecPi's patched songrec (0.6.2 for Bullseye, 0.8.4 for Trixie) adds `listen --every-match`, which prints every match (about every 4 seconds); the app uses it automatically when the installed songrec has it, and moves the bar when Shazam's position is more than 3 seconds from where the bar is. To build it on an Apple Silicon Mac with colima and docker, run `bash tools/songrec/build.sh` (32-bit Bullseye) or `bash tools/songrec/build.sh trixie` (64-bit Trixie), then copy the binary it prints to the Pi's `~/.cargo/bin/songrec` before running the installer.
+Stock songrec prints a song only when it changes, so skipping ahead within a song wouldn't move the progress bar. SongRecPi's patched songrec (0.6.2 for Bullseye, 0.8.4 for Trixie) adds `listen --every-match`, which prints every match (about every 5 seconds); the app uses it automatically when the installed songrec has it, and moves the bar when Shazam's position is more than 3 seconds from where the bar is. To build it on an Apple Silicon Mac with colima and docker, run `bash tools/songrec/build.sh` (32-bit Bullseye) or `bash tools/songrec/build.sh trixie` (64-bit Trixie), then copy the binary it prints to the Pi's `~/.cargo/bin/songrec` before running the installer.
 
 ## File Structure
 
@@ -172,7 +172,7 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 | `PORT` | `80` | Flask port (the setup portal needs 80) |
 | `POLL_INTERVAL` | `1.0` | How often the UI polls for track updates (seconds) |
 | `SONGREC_DEVICE` | (empty) | The input songrec listens on, as `songrec listen --list-devices` names it. Empty: ALSA's default, or the USB mic when the default card has no input (on a Pi card 0 is HDMI, and the mic can come up as another card depending on the boot) |
-| `SONGREC_INTERVAL` | `4` | How often songrec asks Shazam, in seconds (songrec 0.6.3+; 0.6.2 always asks every 4). Each request sends the last 12 seconds of sound, so a shorter interval only shows new songs and skips sooner; songrec's own default is 10, to make rate-limiting less likely |
+| `SONGREC_INTERVAL` | `5` | How often songrec asks Shazam, in seconds (songrec 0.6.3+; 0.6.2 always asks every 4). Each request sends the last 12 seconds of sound, so a shorter interval only shows new songs and skips sooner; songrec's own default is 10, to make rate-limiting less likely |
 | `MATCH_LAG` | `14` | Seconds added to Shazam's match position for the progress bar: the clip songrec records (about 12 s) plus the round trip. Raise it if the bar runs behind the song, lower it if ahead |
 | `IDLE_TIMEOUT` | `90` | Seconds without hearing a new song before the Recently Heard / "Listening…" view; `0` disables |
 | `QUIET_AFTER` | `300` | Seconds of "Listening…" before the label dims and stops pulsing; `0` disables |

@@ -448,6 +448,10 @@ class RefusalTests(Base):
         again = app.refusals.Refusals(4, saved.__setitem__)
         again.load(saved[app.refusals.FILE])
         self.assertEqual(again.summary(t + 70)["text"], text)
+        old = app.refusals.Refusals(5, saved.__setitem__)      # from before the requests were kept: every 4 s
+        old.load({"hours": {app.refusals.hour_name(t): [4000, 2]}, "runs": []})
+        old.listened(5000, t)
+        self.assertIn("Refused 2 of about 2,000", old.summary(t)["text"])
         for at in range(100, 500, 4):
             r.refused(t + at)
         self.assertEqual(r.summary(t + 500)["status"], "warn")

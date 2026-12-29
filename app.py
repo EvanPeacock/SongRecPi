@@ -159,10 +159,11 @@ STABLE_RUN_SECS = 60   # a run longer than this resets the backoff
 # bar. A new position closer than this (seconds) to where the bar already is, is ignored.
 POSITION_SLACK = 3.0
 # How often songrec asks Shazam (seconds; songrec 0.6.3+). Its own default is 10, to make
-# rate-limiting less likely; 4 is what 0.6.2 always used, for months without a block. Each
+# rate-limiting less likely; 4 is what 0.6.2 always used, and was refused now and then (see
+# refusals.py). Each
 # request sends the last 12 s of sound either way, so this only changes how soon a new song
 # or a skip shows (half the interval sooner, on average).
-SONGREC_INTERVAL = int(os.environ.get("SONGREC_INTERVAL", "4"))
+SONGREC_INTERVAL = int(os.environ.get("SONGREC_INTERVAL", "5"))
 
 # Logging
 logging.basicConfig(
