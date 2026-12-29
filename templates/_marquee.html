@@ -1,0 +1,12 @@
+{# A line of text that slides when it's too long: the styles for slideLines() in _song_js.html,
+   shared by the recognition screen and the settings page's song bar. #}
+.mq { display:block; overflow:hidden; white-space:nowrap; text-overflow:clip; }
+/* A sliding line fades out at both edges. The fade is still (the text moves under it), and the
+   left one sits in the gap before the text, so the first letters are clear of it at rest. */
+.mq.sliding {
+    --fade:linear-gradient(90deg, transparent, #000 var(--mq-fade), #000 calc(100% - var(--mq-fade)), transparent);
+    margin-left:calc(-1 * var(--mq-fade)); padding-left:var(--mq-fade); text-align:left;
+    -webkit-mask-image:var(--fade); mask-image:var(--fade);
+}
+.mq-in { display:inline-block; vertical-align:top; }
+.mq-in.looping > span { padding-right:2.5em; }

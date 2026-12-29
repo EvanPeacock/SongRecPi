@@ -9,8 +9,7 @@ Features:
   the screen or from the settings page; remembered across restarts.
 - Recently Heard on the idle screen (rows / single / columns, latest or a time range,
   cycling); history with streaming links and genres, kept in ~/.local/state/songrecpi.
-- Wrong matches: "Block" in History blocks a song for good; A -> B -> A drops B from history;
-  optional "wait to confirm" holds a new song for CONFIRM_SECS.
+- Wrong matches: "Block" in History blocks a song for good; A -> B -> A drops B from history.
 - Album art: each cover is downloaded once into DATA_DIR/art and served from /art, so the
   screen doesn't fetch it from Apple again (Apple's link is used until it's saved). In History a
   song can get a cover of its own, and where Shazam matched a song as more than one of its
@@ -89,7 +88,6 @@ NIGHT_BACKLIGHT = os.environ.get("NIGHT_BACKLIGHT", "1") != "0"
 DATA_DIR = os.environ.get("DATA_DIR", os.path.expanduser("~/.local/state/songrecpi"))
 PORTAL_URL = "http://10.42.0.1/"
 HISTORY_MAX = 5000      # a few years of listening; the stats are made from it
-CONFIRM_SECS = 20       # "Wait to confirm new songs": how long a new match must stand
 BLIP_SECS = 120         # A, B, then A again within this: B is dropped from history
 SONG_END_GRACE = 45     # the screen goes idle this long after a song's known end
 # Shazam's offset is where the recorded clip *starts* in the song; the answer arrives after
@@ -110,11 +108,12 @@ LATEST_COUNT = 3
 # A title's trailing "(feat. ...)" / "[Remastered]" on the Pi's screen: as is, on its own
 # line without the brackets, on its own line in smaller, subtitle-style text, or left out.
 TITLE_MODES = ("inline", "newline", "subtitle", "hidden")
+TEXT_SIZES = range(70, 201, 10)   # percent
 LONG_TEXT = ("wrap", "loop", "bounce")   # song screen: long titles on more lines, or scrolling on one
 # The song screen: cover and text in a box in the middle, or the cover as tall as the screen.
 SONG_LAYOUTS = ("standard", "big")
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
-DISPLAY_FLAGS = ("confirm", "progress", "dark_only", "panel", "flow_colors", "flow_reflections",
+DISPLAY_FLAGS = ("progress", "dark_only", "panel", "flow_colors", "flow_reflections",
                  "single_big", "bold_text")   # the yes/no display settings
 # Fonts for the Pi's screen. The first seven are on Raspberry Pi OS already (install.sh adds any
 # Lite lacks); the rest of each of their stacks is for a phone previewing them on the settings
@@ -197,7 +196,7 @@ mic = {"present": True}          # is a microphone plugged in (see mic_present)
 history: List[Dict[str, Any]] = []
 muted = False
 display = {"layout": "rows", "range": "week", "label": "center",   # idle screen (settings page)
-           "confirm": False, "colors": "shazam", "font": "classic", "progress": True,
+           "colors": "shazam", "font": "classic", "progress": True,
            "dark_only": False,   # Shazam colors: a light background swaps with the text color
            "panel": True,        # album art colors: the dark see-through box behind the text
            "flow_colors": False,  # Recently Heard in the songs' colors (Shazam's or the art's)
@@ -205,13 +204,13 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "single_big": False,        # One at a time: the cover as tall as the screen
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
            "titles": "inline", "song_layout": "big", "long_text": "wrap",
+           "text_size": 100,           # the song and artist on the song screen, in percent
            "night": "off", "night_start": "23:00", "night_end": "07:00"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam",   # settings page look, streaming links,
         "auto_update": True,                            # nightly updates (update_worker)
         "nav_phone": "tabs", "nav_desktop": "dash"}     # the settings page's layout, by window width
 SITE_NAVS = {"tabs": "Three tabs", "list": "Settings list", "dash": "Dashboard"}
 blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
-pending_token = 0                   # confirm mode: bumped by every match
 listen_started = time.time()     # when listening (re)started: app start or unmute
 
 
@@ -256,7 +255,6 @@ def load_persisted_state():
         display["range"] = state["range"]
     if state.get("label") in IDLE_LABELS:
         display["label"] = state["label"]
-    display["confirm"] = bool(state.get("confirm"))
     if state.get("colors") in COLOR_SOURCES:
         display["colors"] = state["colors"]
     if state.get("song_layout") in SONG_LAYOUTS:
@@ -265,6 +263,8 @@ def load_persisted_state():
         display["titles"] = state["titles"]
     if state.get("long_text") in LONG_TEXT:
         display["long_text"] = state["long_text"]
+    if state.get("text_size") in TEXT_SIZES:
+        display["text_size"] = state["text_size"]
     if state.get("font") in FONTS:
         display["font"] = state["font"]
     if state.get("night") in NIGHT_MODES:
@@ -487,23 +487,7 @@ def handle_line(raw_line: str):
     if is_blocked(t):
         log.info("Ignoring blocked song: %s - %s", t["artist"], t["title"])
         return
-    if not display.get("confirm"):
-        accept_track(t)
-        return
-    # Confirm mode: a new song shows only if no other match replaces it within CONFIRM_SECS
-    # (sound-alikes tend to come up once, between matches of the real song).
-    global pending_token
-    with track_lock:
-        pending_token += 1
-        token = pending_token
-        showing = current_track["updated"] > 0 and same_song(t, current_track)
-    if showing:
-        accept_track(t)   # back to the song on screen: whatever was pending was a blip
-        return
-    log.info("Waiting to confirm: %s - %s", t["artist"], t["title"])
-    timer = threading.Timer(CONFIRM_SECS, accept_pending, args=(token, t))
-    timer.daemon = True
-    timer.start()
+    accept_track(t)
 
 
 HISTORY_FIELDS = ("title", "artist", "album", "album_art", "shazam", "genre", "key", "label", "year",
@@ -548,13 +532,6 @@ def lookup_duration(adamid: str):
     with track_lock:
         if current_track.get("adamid") == adamid:
             current_track["duration"] = secs
-
-
-def accept_pending(token: int, t: Dict[str, Any]):
-    with track_lock:
-        if token != pending_token or muted:
-            return
-    accept_track(t)
 
 
 def accept_track(t: Dict[str, Any], now: Optional[int] = None):
@@ -1287,13 +1264,13 @@ def unblock_song(index: int) -> bool:
 
 DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
                    "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES,
-                   "song_layout": SONG_LAYOUTS, "long_text": LONG_TEXT, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
+                   "song_layout": SONG_LAYOUTS, "long_text": LONG_TEXT, "text_size": TEXT_SIZES, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
                    "night_end": NIGHT_TIMES}
 
 
 def set_display(**changes) -> bool:
     """Change some display settings (the Display tab): choices are checked against
-    DISPLAY_CHOICES, the yes/no ones (confirm, progress) made bool. Nothing changes on a bad value."""
+    DISPLAY_CHOICES, the yes/no ones (progress, bold text) made bool. Nothing changes on a bad value."""
     for k, v in changes.items():
         if k in DISPLAY_CHOICES and v not in DISPLAY_CHOICES[k]:
             return False
@@ -1719,6 +1696,7 @@ def current():
     data["titles"] = display["titles"]
     data["song_layout"] = display["song_layout"]
     data["long_text"] = display["long_text"]
+    data["text_size"] = display["text_size"]
     data["night"] = night_now(now)
     if request.args.get("kiosk") and from_this_pi():
         # The screen says it has been fully black a few seconds (Screen off, not woken by a tap).
@@ -1767,7 +1745,8 @@ def settings_display():
                      font=f.get("font", display["font"]), titles=f.get("titles", display["titles"]),
                      song_layout=f.get("song_layout", display["song_layout"]),
                      long_text=f.get("long_text", display["long_text"]),
-                     confirm=f.get("confirm") == "on", progress=f.get("progress") == "on",
+                     text_size=f.get("text_size", display["text_size"], type=int),
+                     progress=f.get("progress") == "on",
                      dark_only=f.get("dark_only") == "on", panel=f.get("panel") == "on",
                      flow_colors=f.get("flow_colors") == "on",
                      flow_reflections=f.get("flow_reflections") == "on",
@@ -2347,7 +2326,7 @@ def logout():
 
 @app.context_processor
 def site_vars():
-    return {"device": wifi.DEVICE, "accent": site["accent"], "accent_text": accent_text(site["accent"]),
+    return {"device": wifi.DEVICE, "text_sizes": TEXT_SIZES, "accent": site["accent"], "accent_text": accent_text(site["accent"]),
             "services": SERVICES, "service": site["service"], "fonts": FONTS,
             "auto_update": site["auto_update"], "auto_update_hour": AUTO_UPDATE_HOUR,
             "auto_update_last": auto_update_last,

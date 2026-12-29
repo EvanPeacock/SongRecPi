@@ -1,5 +1,5 @@
 {# How a song is drawn, shared by the Pi's screen (kiosk.html) and the settings page: splitting
-   titles at their parentheses, and the colors for a song. #}
+   titles at their parentheses, the colors for a song, and the marquee for long lines. #}
 // "Stylo (feat. Mos Def)" -> ["Stylo", "feat. Mos Def"]. Only brackets at the end come off
 // (several are joined: "Dreams (Live) [2004 Remaster]" -> "Live · 2004 Remaster"); a title
 // that starts with one, "(I Can't Get No) Satisfaction", keeps it.
@@ -47,4 +47,51 @@ function hexColors(hex) {
     const light = luminance(hex) > 0.35;               // dark text on a light cover's color
     return {base: hex, bg: 'linear-gradient(135deg,' + shade(hex, -40) + ',' + hex + ')',
             p: light ? '#111111' : '#ffffff', s: light ? 'rgba(0,0,0,0.7)' : 'rgba(255,255,255,0.85)'};
+}
+
+// Long titles and artists as a marquee: a line that's too long slides, as a "loop" (a second copy
+// follows the first) or a "bounce" (to the end and back). Styles in _marquee.html.
+const MQ_SPEED = 40, MQ_HOLD = 2;      // px/s (a screen pixel per frame at zoom 1.5); seconds at rest
+const calmMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+function marqueeLine(into, ...content) {      // text or elements, on one line
+    const inner = document.createElement('span'), words = document.createElement('span');
+    inner.className = 'mq-in';
+    words.append(...content);
+    inner.appendChild(words);
+    into.classList.add('mq');
+    into.replaceChildren(inner);
+}
+// Measure the lines in root and slide the ones that don't fit; returns the animations. Only
+// transforms move: no layout per frame.
+function slideLines(root, mode) {
+    const running = [];
+    root.querySelectorAll('.mq').forEach((box) => {
+        const inner = box.firstChild;
+        while (inner.childNodes.length > 1) inner.lastChild.remove();
+        inner.classList.remove('looping');
+        box.classList.remove('sliding');
+        const over = inner.offsetWidth - box.clientWidth;
+        if (over <= 1) return;
+        box.classList.add('sliding');
+        let frames, secs;
+        if (mode === 'loop') {
+            const copy = inner.firstChild.cloneNode(true);
+            copy.setAttribute('aria-hidden', 'true');
+            inner.appendChild(copy);
+            inner.classList.add('looping');
+            const move = inner.offsetWidth / 2 / MQ_SPEED;
+            secs = MQ_HOLD + move;
+            frames = [{transform: 'translateX(0)'}, {transform: 'translateX(0)', offset: MQ_HOLD / secs},
+                      {transform: 'translateX(-50%)'}];          // the copy is where the first one was
+        } else {
+            const far = over + parseFloat(getComputedStyle(box).paddingLeft);      // the end clear of the fade too
+            const move = Math.max(1, far / MQ_SPEED), end = 'translateX(' + -far + 'px)';
+            secs = 2 * (MQ_HOLD + move);
+            frames = [{transform: 'translateX(0)'}, {transform: 'translateX(0)', offset: MQ_HOLD / secs},
+                      {transform: end, offset: 0.5}, {transform: end, offset: 0.5 + MQ_HOLD / secs},
+                      {transform: 'translateX(0)'}];
+        }
+        running.push(inner.animate(frames, {duration: secs * 1000, iterations: Infinity}));
+    });
+    return running;
 }

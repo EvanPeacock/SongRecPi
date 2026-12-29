@@ -13,6 +13,7 @@
         .artist { color: #aaa; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         body { max-width: none; padding: 0; }
         .ico { width: 22px; height: 22px; flex-shrink: 0; display: block; }
+{% include "_marquee.html" %}
         /* Now playing and mute: one slim row at the top; the arrow opens it */
         .now { position: sticky; top: 0; z-index: 20; background: #1a1a1a; border-bottom: 1px solid #2a2a2a; padding: env(safe-area-inset-top) 8px 0 14px; }
         .now-in { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; gap: 0 10px; align-items: center; min-height: 58px; box-sizing: border-box; max-width: 1080px; margin: 0 auto; }
@@ -48,6 +49,7 @@
         .paren-subtitle { font-size: 0.8em; font-weight: 400; opacity: 0.8; }
         .now:not(.open) .paren-newline::before, .now:not(.open) .paren-subtitle::before { content: '\00B7'; margin: 0 0.4em; }
         .now.open .paren-newline, .now.open .paren-subtitle { display: block; }
+        .now.marquee .title, .now.marquee .artist { overflow: visible; --mq-fade: 10px; }
         #nowProgress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--song-p, #fff) 20%, transparent); }
         #nowProgress { transition: left .28s, right .28s, bottom .28s, height .28s, border-radius .28s; overflow: hidden; }
         #nowProgress[hidden] { display: none; }
@@ -126,6 +128,8 @@
         details.sect > summary .ico { width: 18px; height: 18px; color: #888; transition: transform .15s; }
         details.sect[open] > summary .ico { transform: rotate(180deg); }
         .sect-in { padding: 0 14px 12px; }
+        .sect-in details.sect { background: #1c1c1c; border-color: #2e2e2e; margin: 14px 0 0; }        /* a section inside one */
+        .sect-in details.sect .sect-in { padding: 0 10px 12px; }
         .sect-in h3 { margin-top: 20px; }
         /* Microphone and Diagnostics */
         .verdict { background: #1a1a1a; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
@@ -133,6 +137,10 @@
         .verdict span { color: #bbb; font-size: 14px; }
         .verdict.ok { background: #1c3a20; } .verdict.warn { background: #443713; } .verdict.bad { background: #4a1f1f; }
         #micWave { display: block; width: 100%; height: 130px; background: #0b0b0b; border-radius: 10px; }
+        .stepper { display: flex; align-items: center; gap: 10px; }
+        .stepper button { width: 72px; margin: 0; font-size: 18px; touch-action: manipulation; }
+        .stepper button:disabled { opacity: 0.4; }
+        .stepper output { flex: 1; text-align: center; font-size: 20px; font-weight: 600; color: #eee; font-variant-numeric: tabular-nums; }
         .filter { padding: 14px; margin: 16px 0; }
         .filter-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; cursor: pointer; }
         .filter-row b { display: block; color: #eee; font-size: 16px; }
@@ -427,7 +435,7 @@
                     <input type="checkbox" name="flow_colors" {% if display.flow_colors %}checked{% endif %}>
                     {{ mini("flow_colors") }}
                     <span><b>In the songs' colors</b>The background and text match the songs on screen, from the
-                        same source as Song Recognition (Song colors, below). With several songs on screen
+                        same source as Song Recognition (Colors, below). With several songs on screen
                         the background blends from one song's color to the next.</span>
                 </label>
                 {% endif %}
@@ -484,26 +492,13 @@
                 <span><b>{{ name }}</b>{{ desc }}</span>
             </label>
             {% endfor %}
-            <h3>Long titles and artists</h3>
-            {% for value, name, desc in [
-                ("wrap", "Wrap", "Onto as many lines as fit; the rest is cut off."),
-                ("loop", "Marquee, loop", "On one line. Long ones scroll by and come around again."),
-                ("bounce", "Marquee, back and forth", "On one line. Long ones slide to the end and back."),
-            ] %}
-            <label class="choice">
-                <input type="radio" name="long_text" value="{{ value }}" {% if display.long_text == value %}checked{% endif %}>
-                <span><b>{{ name }}</b>{{ desc }}</span>
-            </label>
-            {% endfor %}
             <h3>Progress bar</h3>
             <label class="choice">
                 <input type="checkbox" name="progress" {% if display.progress %}checked{% endif %}>
                 <span><b>Show a progress bar</b>Along the bottom of the Song Recognition screen, when the song's length is known.</span>
             </label>
-            </div>
-            </details>
             <details class="sect" id="sect-colors">
-            <summary>Song colors<small></small>{{ icon("down") }}</summary>
+            <summary>Colors<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
             {% for value, name, desc, flag, flag_name, flag_desc in [
                 ("shazam", "From Shazam", "Apple Music's palette for the album art: a background and matching text colors (falls back to the album art when a song has none).",
@@ -536,6 +531,38 @@
             <details class="sect" id="sect-text">
             <summary>Text<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
+            <h3>Text size</h3>
+            <div class="stepper">
+                <button type="button" class="secondary" data-step="-10" aria-label="Smaller text">A−</button>
+                <output id="textSizeShown">{{ display.text_size }}%</output>
+                <button type="button" class="secondary" data-step="10" aria-label="Bigger text">A+</button>
+                <input type="hidden" name="text_size" id="textSize" value="{{ display.text_size }}">
+            </div>
+            <p>The song and artist on this screen only, not Recently Heard. The {{ device }} follows within a second.</p>
+            <h3>Long titles and artists</h3>
+            {% for value, name, desc in [
+                ("wrap", "Wrap", "Onto as many lines as fit; the rest is cut off."),
+                ("loop", "Marquee, loop", "On one line. Long ones scroll by and come around again."),
+                ("bounce", "Marquee, back and forth", "On one line. Long ones slide to the end and back."),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="long_text" value="{{ value }}" {% if display.long_text == value %}checked{% endif %}>
+                <span><b>{{ name }}</b>{{ desc }}</span>
+            </label>
+            {% endfor %}
+            <h3>Parentheses in titles</h3>
+            <p>For a song like “Stylo (feat. Mos Def and Bobby Womack)”.</p>
+            {% for value, name, preview in [
+                ("inline", "Inline", "<b>Stylo (feat. Mos Def and Bobby Womack)</b>"),
+                ("newline", "New line", "<b>Stylo<br>feat. Mos Def and Bobby Womack</b>"),
+                ("subtitle", "Subtitle", "<b>Stylo</b><small>feat. Mos Def and Bobby Womack</small>"),
+                ("hidden", "Hidden", "<b>Stylo</b>"),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="titles" value="{{ value }}" {% if display.titles == value %}checked{% endif %}>
+                <span><b>{{ name }}</b><span class="title-preview">{{ preview|safe }}</span></span>
+            </label>
+            {% endfor %}
             <h3>Font</h3>
             <p>For everything on the {{ device }}'s screen. For the first few, your phone shows the closest font it has.</p>
             <div class="fonts">
@@ -551,34 +578,12 @@
                 <span><b>Bold text</b><span style="font-weight: 700">Artists, albums, labels and subtitles in bold,
                     easier to read from across the room.</span></span>
             </label>
-            <h3>Parentheses in titles</h3>
-            <p>For a song like “Stylo (feat. Mos Def and Bobby Womack)”.</p>
-            {% for value, name, preview in [
-                ("inline", "Inline", "<b>Stylo (feat. Mos Def and Bobby Womack)</b>"),
-                ("newline", "New line", "<b>Stylo<br>feat. Mos Def and Bobby Womack</b>"),
-                ("subtitle", "Subtitle", "<b>Stylo</b><small>feat. Mos Def and Bobby Womack</small>"),
-                ("hidden", "Hidden", "<b>Stylo</b>"),
-            ] %}
-            <label class="choice">
-                <input type="radio" name="titles" value="{{ value }}" {% if display.titles == value %}checked{% endif %}>
-                <span><b>{{ name }}</b><span class="title-preview">{{ preview|safe }}</span></span>
-            </label>
-            {% endfor %}
             </div>
             </details>
-            <details class="sect" id="sect-new">
-            <summary>New songs<small></small>{{ icon("down") }}</summary>
-            <div class="sect-in">
-            <label class="choice">
-                <input type="checkbox" name="confirm" {% if display.confirm %}checked{% endif %}>
-                <span><b>Wait to confirm new songs</b>A new song shows after {{ 20 }} seconds, and only if nothing else
-                    was heard in between. Filters out one-off wrong matches (sound-alikes, songs that sample a
-                    hit), but every song change appears a little later.</span>
-            </label>
             </div>
             </details>
             <details class="sect" id="sect-night">
-            <summary>Night<small></small>{{ icon("down") }}</summary>
+            <summary>Night Mode<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
             <label class="field">Overnight
                 <select name="night" id="nightMode">
@@ -799,7 +804,7 @@
             var bar = document.getElementById('now'), btn = document.getElementById('nowToggle');
             var inner = bar.querySelector('.now-in'), parts = ['.art', '.meta'].map(function (q) { return inner.querySelector(q); });
             var running = [];
-            function set(open) { bar.classList.toggle('open', open); btn.setAttribute('aria-expanded', open); }
+            function set(open) { bar.classList.toggle('open', open); btn.setAttribute('aria-expanded', open); drawBarText(); }
             // Opening and closing: the two layouts are different grids, which CSS can't blend. So
             // measure both, then slide each part from where it was (mid-way too, if tapped again).
             function animate(change) {
@@ -1377,6 +1382,45 @@
                 box.appendChild(sub);
             }
         }
+        // The song bar's title and artist. As a marquee: slim, the title and its parentheses share a
+        // line; open, each has its own. Only drawn again when something changed (it starts over).
+        var barSong = null, barKey = '', barSlides = [];
+        function drawBarText() {
+            var bar = el('now'), title = el('nowTitle'), artist = el('nowArtist'), d = barSong;
+            if (!d) return;
+            var open = bar.classList.contains('open');
+            var scroll = d.song && (d.mode === 'loop' || d.mode === 'bounce') && !calmMotion.matches;
+            var key = JSON.stringify([d, scroll && open, scroll && bar.offsetWidth]);
+            if (key === barKey) return;
+            barKey = key;
+            barSlides.forEach(function (a) { a.cancel(); });
+            barSlides = [];
+            [title, artist].forEach(function (e) { e.classList.remove('mq', 'sliding'); });
+            bar.classList.toggle('marquee', !!scroll);
+            if (d.song) songTitle(title, d.title, d.titles); else title.textContent = d.title;
+            artist.textContent = d.artist;
+            if (!scroll) return;
+            var line = document.createElement('div'), by = document.createElement('div');
+            var sub = title.querySelector('span');
+            if (open) {
+                marqueeLine(line, title.firstChild);
+                title.replaceChildren(line);
+                if (sub) { marqueeLine(sub, sub.textContent); title.appendChild(sub); }
+            } else {
+                marqueeLine(line, ...title.childNodes);
+                title.replaceChildren(line);
+            }
+            marqueeLine(by, d.artist);
+            artist.replaceChildren(by);
+            function slide() {
+                if (barKey !== key) return;
+                barSlides.forEach(function (a) { a.cancel(); });
+                barSlides = slideLines(bar, d.mode);
+            }
+            slide();
+            if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(slide);   // measures differently
+        }
+        window.addEventListener('resize', drawBarText);
         function songColors(d) {     // {bg, p, s}, or null for the bar's own
             if (d.colors === 'shazam' && d.joecolor && d.joecolor.b) return joeColors(d.joecolor, d.dark_only);
             if (!d.art_color) return null;
@@ -1410,13 +1454,13 @@
         }
         function refresh() {
             fetch('/current', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (d) {
-                var song = d.view === 'song', title = el('nowTitle');
-                if (song) songTitle(title, d.title, d.titles);
-                else title.textContent = d.muted ? 'Muted' : d.mic === false ? 'No Mic Found' : d.mic_busy ? 'Mic Test is open' : 'Listening…';
-                el('nowArtist').textContent = song ? d.artist : '';
+                var song = d.view === 'song';
+                barSong = {song: song, artist: song ? d.artist : '', titles: d.titles, mode: d.long_text, font: d.font, bold: d.bold_text,
+                           title: song ? d.title : d.muted ? 'Muted' : d.mic === false ? 'No Mic Found' : d.mic_busy ? 'Mic Test is open' : 'Listening…'};
                 el('nowArt').style.backgroundImage =
                     song && d.album_art ? 'url("' + d.album_art.replace(/["\\\n]/g, '\\$&') + '")' : '';
                 drawSong(d, song);
+                drawBarText();
                 setMuted(d.muted);
                 el('val-mic').textContent = d.muted ? 'Muted' : d.mic === false ? 'Not found' : d.mic_filter && d.mic_filter.on ? 'Filter on' : 'Connected';
                 if (d.mic_filter && !micRun) drawFilter(d.mic_filter, false);
@@ -1453,8 +1497,8 @@
         function syncValues() {
             function picked(name) { return displayForm.querySelector('input[name=' + name + ']:checked').closest('label').querySelector('b').textContent; }
             var night = el('nightMode');
-            var values = {recent: picked('layout'), song: picked('song_layout'), colors: picked('colors'), text: picked('font'),
-                          'new': displayForm.confirm.checked ? 'Wait to confirm' : 'Right away', night: night.options[night.selectedIndex].text};
+            var values = {recent: picked('layout'), song: picked('song_layout'), colors: picked('colors'), text: picked('font') + (el('textSize').value === '100' ? '' : ', ' + el('textSize').value + '%'),
+                          night: night.options[night.selectedIndex].text};
             for (var k in values) document.querySelector('#sect-' + k + ' > summary small').textContent = values[k];
             el('val-display').textContent = values.recent + ', ' + values.song.toLowerCase();
         }
@@ -1466,6 +1510,33 @@
             submitForm(displayForm);
         });
         syncLayoutOpts();
+        // Text size: saved at every tap, without the "saved" note (it would move the buttons)
+        var sizeSaving = false, sizeAgain = false;
+        function saveSize() {
+            if (sizeSaving) { sizeAgain = true; return; }
+            sizeSaving = true;
+            fetch(displayForm.action, {method: 'POST', body: new FormData(displayForm), headers: {'X-Requested-With': 'fetch'}})
+                .then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (d) { if (!d.ok) notice(d.message, false); })
+                .catch(function () { notice('Couldn\'t save: is the {{ device }} still on the network?', false); })
+                .then(function () { sizeSaving = false; if (sizeAgain) { sizeAgain = false; saveSize(); } });
+        }
+        function showSize() {
+            var size = +el('textSize').value;
+            el('textSizeShown').textContent = size + '%';
+            document.querySelectorAll('.stepper button').forEach(function (b) {
+                var to = size + +b.dataset.step;
+                b.disabled = to < {{ text_sizes[0] }} || to > {{ text_sizes[-1] }};
+            });
+            syncValues();
+        }
+        document.querySelector('.stepper').addEventListener('click', function (e) {
+            var b = e.target.closest('button');
+            if (!b) return;
+            el('textSize').value = +el('textSize').value + +b.dataset.step;
+            showSize();
+            saveSize();
+        });
+        showSize();
         document.getElementById('displaySave').style.display = 'none';
     </script>
 </body>

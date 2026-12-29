@@ -89,7 +89,7 @@ body {
 }
 
 .track-title {
-    font-size:2rem;
+    font-size:calc(2rem * var(--ts, 1));
     font-weight:600;
     line-height:1.18;
 }
@@ -113,21 +113,13 @@ body.bold-text .paren-subtitle { opacity:0.9; }
 .track-title.clamp3 { -webkit-line-clamp:3; }
 .track-title.clamp4 { -webkit-line-clamp:4; }
 
+/* "Text size" (Display tab): --ts multiplies the title's and artist's sizes */
 /* "Long titles and artists" (Display tab) as a marquee: one line each, sliding if it's too long */
-.track-title.one-line, .track-artist.one-line { display:block; overflow:visible; }
-.mq { display:block; overflow:hidden; white-space:nowrap; text-overflow:clip; }
-/* A sliding line fades out at both edges. The fade is still (the text moves under it), and the
-   left one sits in the gap before the text, so the first letters are clear of it at rest. */
-.mq.sliding {
-    margin-left:-14px; padding-left:14px;            /* MQ_FADE */
-    -webkit-mask-image:linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
-    mask-image:linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent);
-}
-.mq-in { display:inline-block; vertical-align:top; }
-.mq-in.looping > span { padding-right:2.5em; }
+.track-title.one-line, .track-artist.one-line { display:block; overflow:visible; --mq-fade:14px; }
+{% include "_marquee.html" %}
 
 .track-artist {
-    font-size:1.05rem;
+    font-size:calc(1.05rem * var(--ts, 1));
     line-height:1.2;
     margin-top:8px;
 }
@@ -174,8 +166,8 @@ body.song-big:not(.joe):not(.no-panel) .track-info {
     padding:12px 14px; border-radius:12px; background:var(--panel-bg);
     backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px);
 }
-body.song-big .track-title { font-size:1.6rem; }
-body.song-big .track-artist { font-size:1rem; }
+body.song-big .track-title { font-size:calc(1.6rem * var(--ts, 1)); }
+body.song-big .track-artist { font-size:calc(1rem * var(--ts, 1)); }
 /* Shazam colors: text straight on Apple's background color, no dark panel */
 body.no-panel #panel, body.joe #panel { background:transparent; backdrop-filter:none; -webkit-backdrop-filter:none; }
 body.joe .track-title { color:var(--joe-p); }
@@ -743,6 +735,7 @@ function applyFont(stack) {
     if (recent.items && recent.items.length) drawRecent(false);
 }
 
+let textScale = 1;
 let titleMode = 'inline', songLayout = 'standard';
 let reflOn = true, singleBig = false, boldText = false;   // Display tab, applied by applyView()
 function setTitle(elem, title) {
@@ -770,6 +763,12 @@ function render(data) {
     if (data.titles && data.titles !== titleMode) {
         titleMode = data.titles;
         if (recent.items && recent.items.length) drawRecent(false);
+    }
+    if (data.text_size && data.text_size / 100 !== textScale) {
+        textScale = data.text_size / 100;
+        document.documentElement.style.setProperty('--ts', textScale);
+        resetLayoutAllowances();
+        fitPanel();
     }
     if (data.long_text) longText = data.long_text;      // part of trackId: the song is drawn again
     reflOn = data.flow_reflections !== false;
@@ -1882,8 +1881,6 @@ async function openSettingsQr() {
 
 // Long titles and artists: "wrap" (clamped by fitPanel), or on one line that slides when it's
 // too long: "loop" (a second copy follows the first) or "bounce" (to the end and back).
-const MQ_SPEED = 40, MQ_HOLD = 2, MQ_FADE = 14;      // px/s (a screen pixel per frame at zoom 1.5); seconds at rest; px
-const calmMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let longText = 'wrap', marquees = [];
 const oneLine = () => longText !== 'wrap' && !calmMotion.matches;
 
@@ -1894,55 +1891,18 @@ function setSongText(title, artist) {
     setTitle(titleEl, title);
     artistEl.textContent = artist;
     if (!oneLine()) return;
-    const line = (into, text) => {
-        const inner = document.createElement('span'), words = document.createElement('span');
-        inner.className = 'mq-in';
-        words.textContent = text;
-        inner.appendChild(words);
-        into.classList.add('mq');
-        into.replaceChildren(inner);
-    };
     const extra = titleEl.querySelector('span'), main = document.createElement('div');
-    line(main, titleEl.firstChild.textContent);
+    marqueeLine(main, titleEl.firstChild.textContent);
     titleEl.replaceChild(main, titleEl.firstChild);
-    if (extra) line(extra, extra.textContent);
+    if (extra) marqueeLine(extra, extra.textContent);
     const by = document.createElement('div');
-    line(by, artist);
+    marqueeLine(by, artist);
     artistEl.replaceChildren(by);
 }
 
-// Measure the lines and slide the ones that don't fit. Only transforms move: no layout per frame.
 function startMarquees() {
     marquees.forEach((m) => m.cancel());
-    marquees = [];
-    document.querySelectorAll('#panel .mq').forEach((box) => {
-        const inner = box.firstChild;
-        while (inner.childNodes.length > 1) inner.lastChild.remove();
-        inner.classList.remove('looping');
-        box.classList.remove('sliding');
-        const over = inner.offsetWidth - box.clientWidth;
-        if (over <= 1) return;
-        box.classList.add('sliding');
-        let frames, secs;
-        if (longText === 'loop') {
-            const copy = inner.firstChild.cloneNode(true);
-            copy.setAttribute('aria-hidden', 'true');
-            inner.appendChild(copy);
-            inner.classList.add('looping');
-            const move = inner.offsetWidth / 2 / MQ_SPEED;
-            secs = MQ_HOLD + move;
-            frames = [{transform: 'translateX(0)'}, {transform: 'translateX(0)', offset: MQ_HOLD / secs},
-                      {transform: 'translateX(-50%)'}];          // the copy is where the first one was
-        } else {
-            const far = over + MQ_FADE, move = Math.max(1, far / MQ_SPEED);      // the end clear of the fade too
-            const end = 'translateX(' + -far + 'px)';
-            secs = 2 * (MQ_HOLD + move);
-            frames = [{transform: 'translateX(0)'}, {transform: 'translateX(0)', offset: MQ_HOLD / secs},
-                      {transform: end, offset: 0.5}, {transform: end, offset: 0.5 + MQ_HOLD / secs},
-                      {transform: 'translateX(0)'}];
-        }
-        marquees.push(inner.animate(frames, {duration: secs * 1000, iterations: Infinity}));
-    });
+    marquees = slideLines(document.getElementById('panel'), longText);
     runMarquees();
 }
 function runMarquees() {               // not behind another screen

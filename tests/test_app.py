@@ -41,7 +41,7 @@ class Base(unittest.TestCase):
         app.art_colors.clear()
         app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
-        app.display.update(layout="rows", range="latest", label="center", confirm=False, font="classic", titles="inline", song_layout="standard", long_text="wrap",
+        app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", long_text="wrap", text_size=100,
                            progress=True, colors="art", dark_only=False, panel=True, flow_colors=False,
                            flow_reflections=True, single_big=False, bold_text=False,
                            night="off", night_start="23:00", night_end="07:00")
@@ -146,6 +146,14 @@ class DisplaySettingsTests(Base):
             self.assertTrue(app.set_display(song_layout="big"))
             self.assertFalse(app.set_display(song_layout="huge"))
             self.assertFalse(app.set_display(long_text="spin"))
+            self.assertTrue(app.set_display(text_size=130))
+            for bad in (0, 135, 210, None):
+                self.assertFalse(app.set_display(text_size=bad))
+            c = app.app.test_client()
+            fetch = {"X-Requested-With": "fetch"}
+            self.assertTrue(c.post("/settings/display", data={"text_size": "150"}, headers=fetch).get_json()["ok"])
+            c.post("/settings/display", data={"text_size": "huge"}, headers=fetch)
+            self.assertEqual(c.get("/current").get_json()["text_size"], 150)
             self.assertTrue(app.set_display(long_text="bounce"))
             self.assertEqual(app.app.test_client().get("/current").get_json()["long_text"], "bounce")
             self.assertFalse(app.set_display(layout="rows", bogus=1))
@@ -719,26 +727,6 @@ class BackgroundSaveTests(Base):
         app.blocked.append({"title": "Bad", "artist": "Y", "key": "2"})
         html = app.app.test_client().get("/history").get_data(as_text=True)
         self.assertIn("Blocked songs (1)", html)
-
-
-class ConfirmTests(Base):
-    def test_waits_then_shows(self):
-        app.display["confirm"] = True
-        with mock.patch.object(app, "CONFIRM_SECS", 0.05):
-            app.handle_line(shazam_line("New", "X"))
-            self.assertEqual(app.history, [])
-            time.sleep(0.2)
-        self.assertEqual([h["title"] for h in app.history], ["New"])
-
-    def test_superseded_match_dropped(self):
-        app.display["confirm"] = True
-        app.accept_track(app.parse_track(shazam_line("Real", "X", key="1")))
-        with mock.patch.object(app, "CONFIRM_SECS", 0.1):
-            app.handle_line(shazam_line("Fake", "Y", key="2"))
-            app.handle_line(shazam_line("Real", "X", key="1"))   # the real song again: Fake was a blip
-            time.sleep(0.3)
-        self.assertEqual([h["title"] for h in app.history], ["Real"])
-        self.assertEqual(app.current_track["title"], "Real")
 
 
 class RecentAndStatsTests(Base):
