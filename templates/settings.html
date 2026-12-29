@@ -22,23 +22,19 @@
         #muteBtn.muted { background: #e15759; color: #fff; }
         #muteBtn .icon-off, #muteBtn.muted .icon-on { display: none; }
         #muteBtn.muted .icon-off { display: block; }
-        #muteLabel { display: none; }
         #nowToggle .ico { transition: transform .15s; }
         .now.open #nowToggle .ico { transform: rotate(180deg); }
         .now.open .now-in { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; padding: 14px 0; position: relative; }
-        .now.open .art { width: 176px; height: 176px; border-radius: 10px; margin-bottom: 10px; }
+        .now.open .art { width: min(176px, calc(100% - 212px)); height: auto; aspect-ratio: 1; border-radius: 10px; margin-bottom: 10px; }
         .now.open .meta { max-width: 100%; }
         .now.open .title { white-space: normal; }
-        .now.open form { width: 100%; max-width: 360px; margin-top: 12px; }
-        .now.open #muteBtn { width: 100%; }
-        .now.open #muteBtn:not(.muted) { background: #333; }
-        .now.open #muteLabel { display: inline; }
-        .now.open #nowToggle { position: absolute; top: 6px; right: 0; }
+        /* Mute and the arrow stay where they are when it opens */
+        .now.open form { position: absolute; top: 7px; right: 54px; }
+        .now.open #nowToggle { position: absolute; top: 7px; right: 0; }
         /* "Big art" on the Pi: the cover on the left, the song beside it */
         .now.open.big .now-in { grid-template-columns: minmax(110px, 200px) minmax(0, 1fr); gap: 0 16px; justify-content: start; }
         .now.open.big .art { width: 100%; height: auto; aspect-ratio: 1; margin: 0; }
-        .now.open.big .meta { justify-self: start; text-align: left; padding-right: 36px; }
-        .now.open.big form { grid-column: 1 / -1; justify-self: center; }
+        .now.open.big .meta { justify-self: start; text-align: left; padding-top: 44px; }
         /* The song as the Pi's screen shows it: font, colors, parentheses, progress bar */
         .now .meta { font-family: var(--song-font, inherit); cursor: pointer; }
         .now.open .title { font-size: 1.3rem; line-height: 1.2; }
@@ -47,7 +43,6 @@
         .now.colored { background: var(--song-bg); border-bottom-color: transparent; }
         .now.colored .title, .now.colored .icon-btn, .now.colored #muteBtn:not(.muted) { color: var(--song-p); }
         .now.colored .artist { color: var(--song-s); }
-        .now.colored.open #muteBtn:not(.muted) { background: color-mix(in srgb, var(--song-p) 18%, transparent); }
         .paren-subtitle { font-size: 0.8em; font-weight: 400; opacity: 0.8; }
         .now:not(.open) .paren-newline::before, .now:not(.open) .paren-subtitle::before { content: '\00B7'; margin: 0 0.4em; }
         .now.open .paren-newline, .now.open .paren-subtitle { display: block; }
@@ -275,7 +270,6 @@
                 <input type="hidden" name="muted" id="muteValue" value="{{ '0' if muted else '1' }}">
                 <button type="submit" id="muteBtn" class="{{ 'muted' if muted }}" aria-label="{{ 'Unmute the mic' if muted else 'Mute the mic' }}">
                     <span class="icon-on">{{ icon("mic") }}</span><span class="icon-off">{{ icon("mic-off") }}</span>
-                    <span id="muteLabel">{{ "Unmute mic" if muted else "Mute mic" }}</span>
                 </button>
             </form>
             <button type="button" class="icon-btn" id="nowToggle" aria-expanded="false" aria-label="Show or hide the song">{{ icon("down") }}</button>
@@ -761,7 +755,7 @@
         // The song and mute bar: slim or open, remembered in this browser.
         (function () {
             var bar = document.getElementById('now'), btn = document.getElementById('nowToggle');
-            var inner = bar.querySelector('.now-in'), parts = ['.art', '.meta', 'form'].map(function (q) { return inner.querySelector(q); });
+            var inner = bar.querySelector('.now-in'), parts = ['.art', '.meta'].map(function (q) { return inner.querySelector(q); });
             var running = [];
             function set(open) { bar.classList.toggle('open', open); btn.setAttribute('aria-expanded', open); }
             // Opening and closing: the two layouts are different grids, which CSS can't blend. So
@@ -1246,7 +1240,6 @@
             document.getElementById('muteValue').value = m ? '0' : '1';
             el('muteBtn').className = m ? 'muted' : '';
             el('muteBtn').setAttribute('aria-label', m ? 'Unmute the mic' : 'Mute the mic');
-            el('muteLabel').textContent = m ? 'Unmute mic' : 'Mute mic';
         }
         // The song is drawn with the Pi screen's settings: font, parentheses, colors, progress bar.
         var progress = null;         // {pos, duration, at}: moved on here between the app's answers
