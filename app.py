@@ -68,6 +68,7 @@ from flask import (Flask, jsonify, Response, abort, flash, redirect, render_temp
                    request, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import diagnostics
 import wifi
 
 # --------------------------------------------------------------------------------------
@@ -2273,6 +2274,21 @@ def api_device_setup_cancel():
     _screen_only()
     error = wifi.cancel_setup()
     return jsonify({"error": error}) if error else jsonify({"ok": True})
+
+
+@app.route("/api/device/diagnostics", methods=["POST"])
+def api_device_diagnostics():
+    _screen_only()
+    version = _git("log", "-1", "--format=%h, %cs").stdout.strip()
+    return jsonify(diagnostics.report(mic["present"], wifi.online(), version))
+
+
+@app.route("/api/device/fix-wifi", methods=["POST"])
+def api_device_fix_wifi():
+    _screen_only()
+    result = diagnostics.fix_wifi()
+    log.info("Fix Wi-Fi: %s", result["message"])
+    return jsonify(result)
 
 
 @app.route("/api/device/reboot", methods=["POST"])

@@ -17,6 +17,7 @@ os.environ.update(DATA_DIR=TMP, SETUP_STATE_FILE=os.path.join(TMP, "setup.json")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app   # noqa: E402
+import diagnostics  # noqa: E402
 import wifi  # noqa: E402
 
 
@@ -285,6 +286,82 @@ class LeaveSetupTests(unittest.TestCase):
 
     def test_tries_the_next_one_but_never_the_hotspot(self):
         self.assertEqual(self.run_cancel(failing=("u-home", "u-old")), ["u-home", "u-old"])
+
+
+class DiagnosticsTests(Base):
+    NM = "1798504237.1 songrecpi NetworkManager[652]: <info>  [1798504237.2186] "
+
+    def ids(self, *lines):
+        return [e["id"] for e in diagnostics.find_events("\n".join(lines))]
+
+    def test_healthy_log_lines_are_not_problems(self):
+        self.assertEqual(self.ids(
+            self.NM + "dhcp4 (wlan0): activation: beginning transaction (timeout in 45 seconds)",
+            self.NM + "dhcp4 (wlan0): state changed new lease, address=192.168.107.193",
+            self.NM + "device (wlan0): state change: activated -> deactivating (reason 'user-requested', managed-type: 'full')",
+            "1798504237.1 pi wpa_supplicant[653]: wlan0: CTRL-EVENT-DISCONNECTED bssid=68:d7:9a:22:b3:16 reason=3 locally_generated=1",
+            "1798504237.1 pi kernel: EXT4-fs (mmcblk0p2): re-mounted ca4fb2d6 r/w. Quota mode: none.",
+            "1798504237.1 pi kernel: brcmfmac: brcmf_c_process_txcap_blob: no txcap_blob available (err=-2)",
+            "1798504237.1 pi kernel: mmc0: new UHS-I speed DDR50 SDHC card at address 0001"), [])
+
+    def test_known_problems(self):
+        for expected, line in [
+                ("dhcp", self.NM + "dhcp4 (wlan0): request timed out"),
+                ("dhcp", self.NM + "dhcp4 (wlan0): state changed unknown -> timeout"),
+                ("dhcp", self.NM + "device (wlan0): state change: ip-config -> failed (reason 'ip-config-unavailable', sys-iface-state: 'managed')"),
+                ("password", "1.0 pi wpa_supplicant[6]: wlan0: WPA: 4-Way Handshake failed - pre-shared key may be incorrect"),
+                ("notfound", self.NM + "device (wlan0): state change: config -> failed (reason 'ssid-not-found', x)"),
+                ("dropped", "1.0 pi wpa_supplicant[6]: wlan0: CTRL-EVENT-DISCONNECTED bssid=68:d7:9a:22:b3:16 reason=4"),
+                ("power", "1.0 pi kernel: Under-voltage detected! (0x00050005)"),
+                ("power", "1.0 pi kernel: hwmon hwmon1: Undervoltage detected!"),
+                ("wifichip", "1.0 pi kernel: brcmfmac: brcmf_sdio_checkdied: firmware has halted or crashed"),
+                ("sdcard", "1.0 pi kernel: EXT4-fs error (device mmcblk0p2): ext4_find_entry:1463"),
+                ("ratelimit", "1.0 pi python3[1]: songrec: Your IP has been rate-limited")]:
+            self.assertEqual(self.ids(line), [expected], line)
+
+    def test_events_are_counted_latest_first(self):
+        events = diagnostics.find_events(
+            "100.5 pi kernel: Under-voltage detected!\n300.5 pi kernel: Under-voltage detected!\n"
+            "200.0 pi NetworkManager[1]: <warn>  [200.1] dhcp4 (wlan0): request timed out")
+        self.assertEqual([(e["id"], e["count"], e["time"]) for e in events], [("power", 2, 300), ("dhcp", 1, 200)])
+        self.assertEqual(events[1]["raw"], "NetworkManager[1]: dhcp4 (wlan0): request timed out")
+
+    def checks(self, net, internet=True, names=True, shazam="", online=True):
+        base = {"wifi": "Home", "hotspot": False, "wired": False, "ip": "192.168.1.5",
+                "gateway": "192.168.1.1", "dns": ["192.168.1.1"]}
+        with mock.patch.multiple(diagnostics, _router=lambda g: internet, _internet=lambda: internet,
+                                 _resolves=lambda: names, _shazam=lambda: shazam):
+            return diagnostics.network_checks(dict(base, **net), online)
+
+    def verdict(self, checks, clash="ok"):
+        return diagnostics.verdict(checks + [{"id": "clash", "status": clash}], [])["text"]
+
+    def test_verdict_names_the_first_failure(self):
+        self.assertEqual(self.verdict(self.checks({})), "Everything works right now")
+        dead = dict(internet=False, names=False, shazam="no", online=False)
+        no_ip = self.checks({"ip": "", "gateway": "", "dns": []}, **dead)
+        self.assertIn("gave it no address", self.verdict(no_ip))
+        self.assertIn("clashing", self.verdict(no_ip, clash="warn"))
+        self.assertIn("Not connected", self.verdict(self.checks({"hotspot": True, "gateway": ""}, **dead)))
+        self.assertIn("DNS", self.verdict(self.checks({}, names=False, shazam="no")))
+        self.assertIn("label is wrong", self.verdict(self.checks({}, online=False)))
+
+    def test_only_from_the_screen(self):
+        c = app.app.test_client()
+        for url in ("/api/device/diagnostics", "/api/device/fix-wifi"):
+            self.assertEqual(c.post(url, json={}, environ_base={"REMOTE_ADDR": "192.168.1.9"}).status_code, 403)
+
+    def test_fix_turns_off_dhcpcd_and_rejoins(self):
+        calls = []
+        with mock.patch.object(wifi, "nmcli", lambda *a, **k: calls.append(a)), \
+                mock.patch.object(wifi, "saved_networks", lambda: [{"name": "Home"}]), \
+                mock.patch.object(wifi, "rejoin_saved", lambda: True), \
+                mock.patch.object(wifi, "_sudo_systemctl", lambda *a: calls.append(a)), \
+                mock.patch.object(diagnostics, "_run", lambda *a, **k: "active"), \
+                mock.patch.object(diagnostics.time, "sleep"):
+            self.assertTrue(diagnostics.fix_wifi()["ok"])
+        self.assertIn(("disable", "--now", "dhcpcd.service"), calls)
+        self.assertIn(("radio", "wifi", "on"), calls)
 
 
 class AutoUpdateTests(Base):
