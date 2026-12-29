@@ -734,7 +734,7 @@ let labelStyle = 'center';     // "Listening..." without Recently Heard: center 
 let recentPage = 0;
 let recentTimer = 0;
 const PAGE_SECS = 10;          // each page of Recently Heard stays this long
-const FLOW_SECS = 8;           // Cover Flow: each cover stays in front this long (the glide included)
+const FLOW_SECS = 10;          // Cover Flow: each cover stays in front this long, between glides
 
 let lastAnswer = Date.now();
 const LOST_MS = 15000;         // another device: say so when the Pi stops answering
@@ -1288,7 +1288,7 @@ async function loadRecent(rev) {
         drawRecent(false);
         clearInterval(recentTimer);
         recentTimer = pageCount() > 1
-            ? setInterval(nextRecentPage, (recent.layout === 'coverflow' ? FLOW_SECS : PAGE_SECS) * 1000) : 0;
+            ? setInterval(nextRecentPage, recent.layout === 'coverflow' ? FLOW_SECS * 1000 + FLOW_GLIDE_MS : PAGE_SECS * 1000) : 0;
     } catch (e) {
         console.warn('recent failed:', e);
     } finally {
@@ -1507,7 +1507,7 @@ function buildFlow(page) {
 // Recently Heard in the songs' colors (Display tab), from the same source as the song screen:
 // Apple's palette from Shazam (or the cover's own color when a song has none), or the cover's
 // color. A cover's color is worked out once and sent to the Pi, which keeps it with the cover.
-// The background changes once per page (once per glide in Cover Flow), never frame by frame:
+// The background fades once per page (in Cover Flow along with the glide), by CSS, never by script:
 // one song's colors fill the screen; with several on screen they blend from one song to the
 // next, each song's text in its own colors.
 const flowColors = {on: false, mode: 'shazam', darkOnly: false, key: '', token: 0, swap: 0, shown: '', layer: 0,
@@ -1595,8 +1595,11 @@ function blendBackground(cs, els) {
     return 'linear-gradient(' + (across ? '90deg' : '180deg') + ',' + stops.join(',') + ')';
 }
 
-function applyFlowColors() {
+// With `glide` (Cover Flow turning to the next cover) the background fades exactly as the covers
+// move, and the text changes color halfway, while the title is out of sight.
+function applyFlowColors(glide) {
     if (!flowColors.on) return;
+    const began = performance.now();
     const items = shownItems();
     if (!items.length) return;
     const token = ++flowColors.token;
@@ -1609,21 +1612,28 @@ function applyFlowColors() {
                 e.style.setProperty('--sp', c.p);
                 e.style.setProperty('--ss', c.s);
             });
-        const root = document.documentElement.style;
-        root.setProperty('--flow-p', cs[0].p);
-        root.setProperty('--flow-s', cs[0].s);           // the header, top left, over the first song
-        // The status, top right: over the last column, else the first song.
-        root.setProperty('--flow-st', (sideBySide() ? cs[cs.length - 1] : cs[0]).s);
+        const left = glide ? FLOW_GLIDE_MS - (performance.now() - began) : 0;   // less if a color had to be worked out
+        const setText = () => {
+            if (token !== flowColors.token) return;
+            const root = document.documentElement.style;
+            root.setProperty('--flow-p', cs[0].p);
+            root.setProperty('--flow-s', cs[0].s);           // the header, top left, over the first song
+            // The status, top right: over the last column, else the first song.
+            root.setProperty('--flow-st', (sideBySide() ? cs[cs.length - 1] : cs[0]).s);
+        };
+        if (left > FLOW_GLIDE_MS / 2) setTimeout(setText, left - FLOW_GLIDE_MS / 2); else setText();
         const bg = cs.length === 1 ? cs[0].bg : blendBackground(cs, songEls);
         if (bg === flowColors.shown) return;
         flowColors.shown = bg;
         const layers = document.querySelectorAll('#flowBg i');
         const next = layers[flowColors.layer = 1 - flowColors.layer], prev = layers[1 - flowColors.layer];
+        const ms = glide ? Math.max(400, left) : 800;
         next.style.background = bg;
+        next.style.transition = 'opacity ' + ms + 'ms ' + (glide ? 'cubic-bezier(.65,0,.35,1)' : 'ease');   // the glide's own easing
         prev.classList.remove('top');
         next.classList.add('top', 'on');                  // fades in over the old one...
         const swap = ++flowColors.swap;
-        setTimeout(() => { if (swap === flowColors.swap) prev.classList.remove('on'); }, 900);   // ...then that goes
+        setTimeout(() => { if (swap === flowColors.swap) { prev.style.transition = 'none'; prev.classList.remove('on'); } }, ms + 100);   // ...then that goes
     });
 }
 
@@ -1660,9 +1670,10 @@ function advanceFlow() {
         else { flowPos = flowFront; reportFrames(times); stockFlow(); }
     };
     flowAnim = requestAnimationFrame(step);
+    applyFlowColors(true);
     const info = document.getElementById('cfInfo');
     info.classList.add('out');                  // the old title fades as the covers move...
-    setTimeout(() => { setFlowInfo(); applyFlowColors(); info.classList.remove('out'); }, FLOW_GLIDE_MS - 400);   // ...the new one as they settle
+    setTimeout(() => { setFlowInfo(); info.classList.remove('out'); }, FLOW_GLIDE_MS - 400);   // ...the new one as they settle
 }
 
 function preloadNextPage() {
