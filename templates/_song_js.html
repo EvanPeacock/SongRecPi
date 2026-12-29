@@ -56,7 +56,8 @@ const calmMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 function marqueeLine(into, ...content) {      // text or elements, on one line
     const inner = document.createElement('span'), words = document.createElement('span');
     inner.className = 'mq-in';
-    words.append(...content);
+    // Text as a text node: some Safari extensions replace append() with one that fails on plain text.
+    content.forEach((c) => words.appendChild(typeof c === 'string' ? document.createTextNode(c) : c));
     inner.appendChild(words);
     into.classList.add('mq');
     into.replaceChildren(inner);

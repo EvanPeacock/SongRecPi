@@ -1414,7 +1414,9 @@ function stockFlow() {
 function placeFlow() {
     flowCovers.forEach((c, i) => {
         const o = i - flowPos, a = Math.abs(o), side = Math.sign(o);
-        if (a > 4) {
+        // The next one to come in, 5 away, is drawn already, all but invisible: drawing a cover for
+        // the first time takes the CM4 a few frames, which showed when it happened mid-glide.
+        if (a > (o > 0 ? 5 : 4)) {
             if (!c._culled) { c.style.display = 'none'; c._culled = true; }
             return;
         }
@@ -1428,7 +1430,7 @@ function placeFlow() {
         c.style.transform = 'translateX(' + (side * x).toFixed(1) + 'px) translateZ(' + z.toFixed(1) +
                             'px) rotateY(' + (-side * turn).toFixed(1) + 'deg)';
         c.style.zIndex = 1000 - Math.round(a * 100);
-        c.style.opacity = Math.max(0, Math.min(1, (4 - a) / 0.8)).toFixed(2);   // fades out past 3 away
+        c.style.opacity = Math.max(0.01, Math.min(1, (4 - a) / 0.8)).toFixed(2);   // fades out past 3 away
     });
 }
 
