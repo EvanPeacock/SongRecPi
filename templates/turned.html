@@ -1,0 +1,32 @@
+{# The device's own screen, turned ("Screen rotation" on the Display page): the kiosk page in a frame,
+   which this page turns. In there it's an ordinary screen of that shape, and the browser turns
+   the touches too. #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>SongRec Pi</title>
+<style>
+    html, body { margin:0; height:100%; background:#000; overflow:hidden; cursor:none; }
+    iframe { position:absolute; left:0; top:0; border:0; transform-origin:0 0; }
+</style>
+</head>
+<body>
+<iframe id="screen" title="Song Recognition"></iframe>
+<script>
+    const TURN = {{ rotate }};                       // degrees clockwise: 90, 180 or 270
+    const frame = document.getElementById('screen');
+    function fit() {
+        const W = window.innerWidth, H = window.innerHeight, side = TURN % 180 !== 0;
+        frame.style.width = (side ? H : W) + 'px';
+        frame.style.height = (side ? W : H) + 'px';
+        frame.style.transform = 'translate(' + (TURN === 270 ? 0 : W) + 'px,' + (TURN === 90 ? 0 : H) + 'px) rotate(' + TURN + 'deg)';
+    }
+    fit();
+    window.addEventListener('resize', fit);
+    const query = new URLSearchParams(location.search);      // ?zoom=, from kiosk.sh
+    query.set('framed', '1');
+    frame.src = '/kiosk?' + query;
+</script>
+</body>
+</html>

@@ -33,6 +33,12 @@
         .now.open .title { white-space: normal; }
         /* Mute and the arrow stay where they are when it opens */
         .now.open form { position: absolute; top: 7px; right: 54px; }
+        /* Block: only when it's open; in the other corner, or beside Mute when the cover is there */
+        .now:not(.open) #nowBlock, #nowBlock[hidden] { display: none; }
+        .now.open #nowBlock { left: 0; right: auto; }
+        .now.open.big #nowBlock { left: auto; right: 108px; }
+        #nowBlock button { min-height: 44px; margin: 0; padding: 0 14px; border-radius: 22px; background: none; border: 1px solid color-mix(in srgb, currentColor 45%, transparent); color: #eee; font-size: 14px; }
+        .now.colored #nowBlock button { color: var(--song-p); }
         .now.open #nowToggle { position: absolute; top: 7px; right: 0; }
         /* "Big art" on the Pi: the cover on the left, the song beside it */
         .now.open.big .now-in { grid-template-columns: minmax(110px, 200px) minmax(0, 1fr); gap: 0 16px; justify-content: start; }
@@ -301,6 +307,10 @@
                     <span class="icon-on">{{ icon("mic") }}</span><span class="icon-off">{{ icon("mic-off") }}</span>
                 </button>
             </form>
+            <form method="POST" action="/history/block" id="nowBlock" class="wrong" data-title="" hidden>
+                <input type="hidden" name="title"><input type="hidden" name="artist">
+                <button type="submit" title="Block: remove this song from history and never show it again">Block</button>
+            </form>
             <button type="button" class="icon-btn" id="nowToggle" aria-expanded="false" aria-label="Show or hide the song">{{ icon("down") }}</button>
         </div>
         <div id="nowProgress" hidden><span></span></div>
@@ -342,7 +352,6 @@
         <h3>{{ device|replace("d", "D", 1) }}</h3>
         <div class="group">
             {{ item("display", "screen", device|replace("d", "D", 1) ~ " screen", "", True) }}
-            <a href="/display">{{ icon("expand") }}<span>Use as a display</span><small>Song Recognition</small></a>
             {{ item("mic", "mic", "Microphone", "") }}
             {{ item("wifi", "wifi", "Wi-Fi", active_net or "Not in use") }}
         </div>
@@ -409,9 +418,9 @@
 {%- endmacro %}
     <section class="panel" id="panel-display">
         {{ title(device|replace("d", "D", 1) ~ " screen") }}
-        <a class="link-btn" href="/display">{{ icon("expand") }}Show Song Recognition here</a>
+        <a class="link-btn" href="/display">{{ icon("expand") }}Use as a display</a>
         <form method="POST" action="/settings/display" id="displayForm">
-            <details class="sect" id="sect-recent" open>
+            <details class="sect" id="sect-recent">
             <summary>Recently Heard<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
             <p>Shown when nothing has been heard for a while.</p>
@@ -661,6 +670,20 @@
                 <p>By the {{ device }}'s clock (it says {{ pi_clock }} now). A tap on the screen brings it back for a
                    minute; the settings screen and Wi-Fi setup always show. Screen off also switches the backlight off.</p>
             </div>
+            </div>
+            </details>
+            <details class="sect" id="sect-rotate">
+            <summary>Screen Rotation<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
+            <label class="field">Picture
+                <select name="rotate" id="rotate">
+                    {% for value, name in rotations.items() %}
+                    <option value="{{ value }}" {% if display.rotate == value %}selected{% endif %}>{{ name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <p>For a screen mounted on its side or upside down; touch turns with it. On its side, the
+               recognition screen puts the cover above the song. The startup logo doesn't turn.</p>
             </div>
             </details>
             <p>Tip: hold the {{ device }}'s screen for a second to show this page's QR code, Check for Updates,
@@ -1230,7 +1253,7 @@
                  '/history/version'].indexOf(action) < 0) return;
             e.preventDefault();
             saveInBackground(f, e.submitter).then(function (d) {
-                if (['/history/block', '/history/unblock', '/history/version'].indexOf(action) >= 0) { reloadHistory(); reloadStats(); }
+                if (['/history/block', '/history/unblock', '/history/version'].indexOf(action) >= 0) { reloadHistory(); reloadStats(); refresh(); }
                 if (action === '/settings/service' && d.ok) {
                     var sel = f.querySelector('select');
                     el('val-look').textContent = sel.options[sel.selectedIndex].text;
@@ -1531,6 +1554,10 @@
                            title: song ? d.title : d.muted ? 'Muted' : d.mic === false ? 'No Mic Found' : d.mic_busy ? 'Mic Test is open' : 'Listening…'};
                 el('nowArt').style.backgroundImage =
                     song && d.album_art ? 'url("' + d.album_art.replace(/["\\\n]/g, '\\$&') + '")' : '';
+                var block = el('nowBlock');
+                block.hidden = !song;
+                block.dataset.title = block.elements.title.value = song ? d.title : '';
+                block.elements.artist.value = song ? d.artist : '';
                 drawSong(d, song);
                 drawBarText();
                 setMuted(d.muted);
@@ -1570,7 +1597,8 @@
             function picked(name) { return displayForm.querySelector('input[name=' + name + ']:checked').closest('label').querySelector('b').textContent; }
             var night = el('nightMode');
             var values = {recent: picked('layout'), song: picked('song_layout'), colors: picked('colors'), text: picked('font') + (el('textSize').value === '100' ? '' : ', ' + el('textSize').value + '%'),
-                          night: night.options[night.selectedIndex].text};
+                          night: night.options[night.selectedIndex].text,
+                          rotate: el('rotate').options[el('rotate').selectedIndex].text};
             for (var k in values) document.querySelector('#sect-' + k + ' > summary small').textContent = values[k];
             el('val-display').textContent = values.recent + ', ' + values.song.toLowerCase();
         }

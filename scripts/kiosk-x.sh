@@ -22,6 +22,17 @@ for fb in /sys/class/graphics/fb*; do
 done
 if command -v cage >/dev/null && [ "$fbtft" = 0 ] && ! pgrep -x fbcp >/dev/null &&
    [ ! -e /etc/systemd/system/songrecpi-fbcp.service ] && ls /dev/dri/card* >/dev/null 2>&1; then
+    # cage shows its arrow again whenever an input device is plugged in (a USB mic with a button
+    # is one), whatever the page says. So its cursor theme is a single see-through pixel.
+    cursors="${XDG_RUNTIME_DIR:-/tmp}/songrecpi-cursors"
+    if mkdir -p "$cursors/default/cursors" 2>/dev/null; then
+        # An Xcursor file: the header, one entry (an image of nominal size 24, at byte 28), then
+        # the image: 1x1, hotspot 0,0, no delay, and its transparent pixel.
+        printf '%b' 'Xcur\x10\0\0\0\0\0\x01\0\x01\0\0\0' '\x02\0\xfd\xff\x18\0\0\0\x1c\0\0\0' \
+            '\x24\0\0\0\x02\0\xfd\xff\x18\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0' \
+            >"$cursors/default/cursors/left_ptr" &&
+            ln -sf left_ptr "$cursors/default/cursors/default" && export XCURSOR_PATH="$cursors"
+    fi
     # -s: Ctrl+Alt+Fn still switches to a console.
     exec cage -s -- /opt/songrecpi/kiosk.sh --lite
 fi

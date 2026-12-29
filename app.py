@@ -101,6 +101,8 @@ IDLE_LABELS = ("center", "bottom")   # "Listening..." when Recently Heard is off
 # Night: between two times (the Pi's clock) the screen dims or goes dark; a tap brings it back
 # for a minute.
 NIGHT_MODES = {"off": "Off", "dim": "Dim the screen", "blank": "Screen off"}
+# How the picture is turned on the device's own screen, in degrees clockwise.
+ROTATIONS = {0: "Normal", 90: "Turned right (90°)", 180: "Upside down (180°)", 270: "Turned left (270°)"}
 NIGHT_TIMES = tuple("%02d:%02d" % (m // 60, m % 60) for m in range(0, 24 * 60, 15))
 IDLE_RANGES = {"latest": 0, "hour": 3600, "day": 86400, "week": 7 * 86400,
                "month": 30 * 86400, "all": -1}
@@ -212,6 +214,7 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "visual_bg": False,         # the visualization as the whole background, in two colors
            "visual_swap": False,       # ...with the text and background colors changing places
            "text_size": 100,           # the song and artist on the song screen, in percent
+           "rotate": 0,                # a key of ROTATIONS
            "night": "off", "night_start": "23:00", "night_end": "07:00"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam",   # settings page look, streaming links,
         "auto_update": True,                            # nightly updates (update_worker)
@@ -282,6 +285,8 @@ def load_persisted_state():
     display["flow_shuffle"] = state.get("flow_shuffle") is True
     if state.get("text_size") in TEXT_SIZES:
         display["text_size"] = state["text_size"]
+    if type(state.get("rotate")) is int and state["rotate"] in ROTATIONS:
+        display["rotate"] = state["rotate"]
     if state.get("font") in FONTS:
         display["font"] = state["font"]
     if state.get("night") in NIGHT_MODES:
@@ -1327,11 +1332,16 @@ def accent_text(hex_color: str) -> str:
     return "#000000" if (lum + 0.05) / 0.05 > 1.05 / (lum + 0.05) else "#ffffff"
 
 
-def block_song(when: int, title: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """'Block' on a history entry: block it and remove all its plays. Returns it."""
+def block_song(when: Optional[int], title: Optional[str] = None, artist: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """'Block' on a history entry: block it and remove all its plays. Returns it. Without a time
+    (the site's song bar): the song on now, or, if another came on meanwhile, its last play."""
     with track_lock:
-        match = next((h for h in reversed(history) if h.get("time") == when and
-                      (title is None or h.get("title") == title)), None)
+        if when is None:
+            match = next((t for t in [current_track, *reversed(history)]
+                          if title and t.get("title") == title and t.get("artist") == artist), None)
+        else:
+            match = next((h for h in reversed(history) if h.get("time") == when and
+                          (title is None or h.get("title") == title)), None)
         if not match:
             return None
         entry = {k: match.get(k, "") for k in ("title", "artist", "key", "isrc", "album_art")}
@@ -1361,7 +1371,7 @@ def unblock_song(index: int) -> bool:
 DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
                    "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES,
                    "song_layout": SONG_LAYOUTS, "long_text": LONG_TEXT, "text_size": TEXT_SIZES,
-                   "visual": VISUALS, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
+                   "visual": VISUALS, "rotate": ROTATIONS, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
                    "night_end": NIGHT_TIMES}
 
 
@@ -1768,12 +1778,27 @@ def date_filter(ts):
     return time.strftime("%-d %b %Y", time.localtime(ts))
 
 
+def page_id() -> str:
+    """Changes when an update changes the recognition screen: a phone showing it reloads then."""
+    h = hashlib.sha1()
+    for name in ("kiosk.html", "display.html", "_song_js.html", "_marquee.html"):
+        with open(os.path.join(app.root_path, "templates", name), "rb") as f:
+            h.update(f.read())
+    return h.hexdigest()[:12]
+
+
+PAGE_ID = page_id()
+
+
 @app.route("/kiosk")
 def kiosk():
     # Opened from another device, or in the frame of /display: it only shows (no taps, no hold menu).
+    mirror = not from_this_pi() or "mirror" in request.args
+    if display["rotate"] and not mirror and "framed" not in request.args:
+        return render_template("turned.html", rotate=display["rotate"])      # this page in a frame, turned
     return render_template(
         "kiosk.html",
-        mirror=not from_this_pi() or "mirror" in request.args,
+        mirror=mirror, rotate=display["rotate"], page_id=PAGE_ID,
         vis_bars=micfilter.BANDS, vis_points=micfilter.WAVE_POINTS,
         poll_ms=POLL_INTERVAL_MS,
         hotspot_info="%s / %s" % (CONF["HOTSPOT_SSID"], CONF["HOTSPOT_PASSWORD"]),
@@ -1858,6 +1883,8 @@ def current():
     data["visual"], data["visual_bg"] = display["visual"], display["visual_bg"]
     data["visual_swap"], data["clear_art"] = display["visual_swap"], display["clear_art"]
     data["text_size"] = display["text_size"]
+    data["rotate"] = display["rotate"]
+    data["page"] = PAGE_ID
     data["night"] = night_now(now)
     if request.args.get("kiosk") and from_this_pi():
         # The screen says it has been fully black a few seconds (Screen off, not woken by a tap).
@@ -1927,6 +1954,7 @@ def settings_display():
                      flow_albums=f.get("flow_albums") == "on", flow_shuffle=f.get("flow_shuffle") == "on",
                      single_big=f.get("single_big") == "on",
                      bold_text=f.get("bold_text") == "on",
+                     rotate=f.get("rotate", display["rotate"], type=int),
                      night=f.get("night", display["night"]),
                      night_start=f.get("night_start", display["night_start"]),
                      night_end=f.get("night_end", display["night_end"]))
@@ -2066,7 +2094,7 @@ def index():
         track=track, view=kiosk_view(now), muted=muted, mic=mic["present"], hist=history_days(HISTORY_PAGE, now),
         stats=history_stats(request.args.get("stats", "month"), now), blocked=blocked_list,
         saved=wifi.saved_networks(), visible=wifi.visible_networks(), display=display,
-        night_modes=NIGHT_MODES, night_times=NIGHT_TIMES, pi_clock=time.strftime("%H:%M", time.localtime(now)),
+        rotations=ROTATIONS, night_modes=NIGHT_MODES, night_times=NIGHT_TIMES, pi_clock=time.strftime("%H:%M", time.localtime(now)),
         urls=settings_urls(), auth_user=auth.get("username", ""),
         version=_git("log", "-1", "--format=%h, %cs").stdout.strip() or "unknown",
     )
@@ -2092,7 +2120,8 @@ def stats_fragment():
 @app.route("/history/block", methods=["POST"])
 def history_block():
     try:
-        entry = block_song(int(request.form.get("time", "")), request.form.get("title"))
+        when = request.form.get("time")
+        entry = block_song(None if when is None else int(when), request.form.get("title"), request.form.get("artist"))
     except ValueError:
         entry = None
     if entry:

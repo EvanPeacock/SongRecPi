@@ -577,8 +577,8 @@ html, body, body * {
     cursor: none !important;
 }
 
-/* A phone held upright (/display): the cover on top, the song under it, both centered; the songs
-   heard stacked the same way. The device's own screen is never taller than wide. */
+/* Taller than wide (a phone held upright, or a screen that is or was turned that way): the cover on
+   top, the song under it, both centered; the songs heard stacked the same way. */
 @media (orientation:portrait) {
     #panel { flex-direction:column; text-align:center; }      /* no transition below: fitPanel() measures the cover as it shrinks it */
     #albumArt { transition:none; width:min(calc(74 * var(--vw)), calc(100 * var(--vh) - 190px - var(--st) - var(--sb))); }
@@ -596,6 +596,19 @@ html, body, body * {
     .single .rh-art, body.single-big .single .rh-art { --s:min(calc(74 * var(--vw)), calc(100 * var(--vh) - 210px - var(--st) - var(--sb))); width:var(--s); height:var(--s); }
     body.single-big .single .rh-art { --s:min(calc(100 * var(--vw) - 28px), calc(100 * var(--vh) - 200px - var(--st) - var(--sb))); }
     .single .m, body.single-big .single .m { flex:none; max-width:100%; }
+    /* The settings screen: the QR code over the buttons */
+    body.qr-open #settingsQr { flex-direction:column; justify-content:center; gap:14px; padding:60px 14px 8px; }
+    #settingsQr .col { width:100%; }
+    #settingsQr img { --s:min(calc(60 * var(--vw)), calc(100 * var(--vh) - 330px)); width:var(--s); height:var(--s); }
+    #updateBox { align-self:auto; padding-top:0; }
+    #updateMsg { min-height:2.6em; }
+    .diag-btns { flex-wrap:wrap; }
+    .diag-btns button { flex:1 1 30%; }
+    #micNums { flex-wrap:wrap; }
+    #micNums div { flex:1 1 40%; }
+    .qr-row { flex-direction:column; gap:14px; }
+    .qr-cell img { --s:min(calc(50 * var(--vw)), calc(27 * var(--vh))); width:var(--s); height:var(--s); }
+    #setup { padding-bottom:56px; box-sizing:border-box; }
     .columns { flex-direction:column; align-items:center; }
     .columns .c { width:280px; }
     .columns .rh-art { --s:min(190px, calc((100 * var(--vh) - 240px - var(--st) - var(--sb)) / 2)); width:var(--s); height:var(--s); }
@@ -694,6 +707,7 @@ html, body, body * {
 
 <script>
 const POLL_INTERVAL = {{ poll_ms }};
+const ROTATE = {{ rotate }}, PAGE_ID = {{ page_id|tojson }};
 const MIRROR = {{ mirror|tojson }};   // shown on another device: no taps, nothing sent to the app
 {% include "_song_js.html" %}
 const FETCH_TIMEOUT = 4000;
@@ -739,6 +753,18 @@ function reportError(e) {
 window.addEventListener('error', (e) => { if (e.error) reportError(e.error); });
 window.addEventListener('unhandledrejection', (e) => reportError(e.reason));
 
+// This page has to load again: the screen was turned in Settings (turned.html does that), or, on
+// another device, an update changed the page (the device's own screen starts anew with one).
+function outOfDate(data) {
+    if (!MIRROR) return 'rotate' in data && data.rotate !== ROTATE;
+    if (!data.page || data.page === PAGE_ID) return false;
+    try {
+        if (sessionStorage.reloadedFor === data.page) return false;      // once, whatever comes back
+        sessionStorage.reloadedFor = data.page;
+    } catch (e) { return false; }
+    return true;
+}
+
 async function fetchTrack() {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT);
@@ -749,6 +775,7 @@ async function fetchTrack() {
         if (res.ok) {
             const data = await res.json();
             lastAnswer = Date.now();
+            if (outOfDate(data)) { window.top.location.reload(); return; }
             try { render(data); } catch (e) { reportError(e); }
         }
     } catch(e) {

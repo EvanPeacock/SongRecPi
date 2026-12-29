@@ -43,7 +43,7 @@ class Base(unittest.TestCase):
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
         app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", long_text="wrap", text_size=100, visual="off", visual_bg=False, visual_swap=False, clear_art=False,
                            progress=True, colors="art", dark_only=False, panel=True, flow_colors=False,
-                           flow_reflections=True, flow_albums=False, flow_shuffle=False, single_big=False, bold_text=False,
+                           flow_reflections=True, flow_albums=False, flow_shuffle=False, rotate=0, single_big=False, bold_text=False,
                            night="off", night_start="23:00", night_end="07:00")
         app.muted = False
 
@@ -220,6 +220,19 @@ class SameSongTests(Base):
              {"title": "Closer", "artist": "Kings of Leon", "time": 1100},
              {"title": "Closer", "artist": "Kings of Leon", "time": 1100 + app.HISTORY_REPEAT_SECS}]
         self.assertEqual([x["time"] for x in app.collapse_repeats(h)], [1000, 1100, 1100 + app.HISTORY_REPEAT_SECS])
+
+    def test_block_from_song_bar(self):
+        c = app.app.test_client()
+        app.history[:] = [{"time": 5, "title": "Old", "artist": "A"}, {"time": 9, "title": "Kept", "artist": "A"}]
+        app.current_track.update(title="On Now", artist="B", key="k1", isrc="", updated=99)
+        post = lambda **f: c.post("/history/block", data=f, headers={"X-Requested-With": "fetch"}).get_json()["ok"]
+        self.assertFalse(post(title="On Now", artist="Someone else"))
+        self.assertTrue(post(title="On Now", artist="B"))
+        self.assertEqual(app.current_track["updated"], 0)                 # off the screen
+        self.assertTrue(post(title="Old", artist="A"))                    # another song came on meanwhile
+        self.assertEqual([h["title"] for h in app.history], ["Kept"])
+        self.assertEqual([b["title"] for b in app.blocked], ["On Now", "Old"])
+        self.assertFalse(post(title="", artist=""))
 
     def test_block_stays_exact(self):
         app.blocked.append({"title": "The Hustle (Remix)", "artist": "Van McCoy"})
@@ -954,6 +967,22 @@ class RecentAndStatsTests(Base):
         self.assertEqual(len(app.recent_items(now)), app.COVERFLOW_LATEST)
         app.display.update(range="all")
         self.assertEqual(len(app.recent_items(now)), 60)              # no limit
+
+    def test_screen_rotation(self):
+        c = app.app.test_client()
+        self.assertNotIn("<iframe", c.get("/kiosk?zoom=1.5").get_data(as_text=True))
+        c.post("/settings/display", data={"rotate": "90"})
+        self.assertEqual(c.get("/current").get_json()["rotate"], 90)
+        self.assertIn("const TURN = 90", c.get("/kiosk?zoom=1.5").get_data(as_text=True))
+        for page in ("/kiosk?zoom=1.5&framed=1", "/kiosk?mirror=1"):       # the page itself, and on a phone
+            self.assertNotIn("<iframe", c.get(page).get_data(as_text=True))
+        self.assertNotIn("<iframe", c.get("/kiosk", environ_base={"REMOTE_ADDR": "192.168.1.9"}).get_data(as_text=True))
+        c.post("/settings/display", data={"rotate": "45"})
+        self.assertEqual(app.display["rotate"], 90)
+        app.display["rotate"] = 0
+        app.load_persisted_state()
+        self.assertEqual(app.display["rotate"], 90)
+        self.assertIn('value="90" selected', c.get("/").get_data(as_text=True))
 
     def test_shuffle_setting(self):
         c = app.app.test_client()

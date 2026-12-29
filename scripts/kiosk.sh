@@ -61,13 +61,14 @@ elif [ -n "${WAYLAND_DISPLAY:-}" ]; then
         [ -n "$size" ] && break
     done
 fi
-# The kiosk page is laid out for a 320-pixel-high screen (the 3.5" panel). On a taller
-# one (the 4.3" DSI panel is 800x480) Chromium zooms the whole page by height/320, so it
+# The kiosk page is laid out for a screen 320 pixels high (the 3.5" panel), or 320 wide if it's
+# upright. On a bigger one (the 4.3" DSI panel is 800x480) Chromium zooms the whole page by its short side/320, so it
 # keeps its proportions and renders sharply at the screen's own resolution: 800x480
 # becomes a 533x320 page at 1.5x. KIOSK_SCALE in /etc/default/songrecpi overrides it.
 SCALE=${KIOSK_SCALE:-}
 if [ -z "$SCALE" ]; then
-    h=${size#*,}
+    h=${size#*,}; w=${size%,*}
+    [ -n "$size" ] && [ "$w" -lt "$h" ] 2>/dev/null && h=$w
     if [ -n "$size" ] && [ "$h" -gt 320 ] 2>/dev/null; then
         SCALE=$(awk -v h="$h" 'BEGIN { printf "%.3g", h / 320 }')
     else
