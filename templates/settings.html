@@ -124,6 +124,17 @@
         .verdict span { color: #bbb; font-size: 14px; }
         .verdict.ok { background: #1c3a20; } .verdict.warn { background: #443713; } .verdict.bad { background: #4a1f1f; }
         #micWave { display: block; width: 100%; height: 130px; background: #0b0b0b; border-radius: 10px; }
+        .filter { padding: 14px; margin: 16px 0; }
+        .filter-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; cursor: pointer; }
+        .filter-row b { display: block; color: #eee; font-size: 16px; }
+        .filter-row small { color: #aaa; font-size: 13px; }
+        .filter p { margin: 6px 0 0; }
+        .switch { appearance: none; -webkit-appearance: none; flex-shrink: 0; width: 50px; height: 30px; margin: 0; border-radius: 15px; background: #444; position: relative; cursor: pointer; transition: background .15s; }
+        .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .15s; }
+        .switch:checked { background: var(--accent); }
+        .switch:checked::after { transform: translateX(20px); }
+        .switch:disabled { opacity: 0.45; cursor: default; }
+        .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         .nums { display: flex; margin: 12px 0; text-align: center; }
         .nums div { flex: 1; color: #999; font-size: 12px; }
         .nums b { display: block; color: #eee; font-size: 18px; font-variant-numeric: tabular-nums; }
@@ -587,6 +598,16 @@
         </div>
         <button type="button" id="micStart">Start</button>
         <p id="micName"></p>
+        <div class="card filter">
+            <label class="filter-row"><span><b>Noise filter</b><small id="filterInfo"></small></span>
+                <input type="checkbox" class="switch" id="filterOn" disabled></label>
+            <div class="two">
+                <button type="button" id="filterCal">Calibrate</button>
+                <button type="button" class="secondary" id="filterReset" disabled>Reset</button>
+            </div>
+            <p>Takes a steady hum or whine out of what songs are matched from. To calibrate, keep the room quiet for
+                ten seconds with nothing playing.</p>
+        </div>
         <p>Keep the room quiet to judge the noise, then play music: the waves should grow.</p>
     </section>
 
@@ -831,7 +852,9 @@
                 el('micPeak').textContent = num(d.peak);
                 el('micHum').textContent = d.hum && d.noise !== null ? Math.round(d.hum.share * 100) + '%' : '–';
                 el('micName').textContent = d.name || '';
-                verdict('micVerdict', d.verdict.status, d.verdict.text, d.verdict.hint);
+                var busy = d.calibrating !== null && d.calibrating !== undefined;
+                verdict('micVerdict', d.verdict.status, d.verdict.text, busy ? d.verdict.hint : d.message || d.verdict.hint);
+                if (d.filter) drawFilter(d.filter, busy);
                 drawMic();
             }).catch(function () {
                 if (micRun === run) verdict('micVerdict', 'bad', 'Lost touch with the Pi', 'Trying again…');
@@ -856,6 +879,40 @@
             g.font = Math.round(11 * ratio) + 'px sans-serif';
             g.fillText('Zoom ×' + zoom, 8 * ratio, 16 * ratio);
         }
+        // The noise filter. Calibrating needs the mic, so it starts the live view first.
+        var filterBusy = false;
+        function drawFilter(f, busy) {
+            filterBusy = !!busy;
+            el('filterOn').checked = f.on;
+            el('filterOn').disabled = busy || !f.time;
+            el('filterReset').disabled = busy || !f.time;
+            el('filterCal').disabled = busy;
+            el('filterCal').textContent = busy ? 'Listening…' : f.time ? 'Calibrate again' : 'Calibrate';
+            el('filterInfo').textContent = f.error || (!f.time ? 'Not calibrated yet' :
+                (f.tones ? f.tones + (f.tones === 1 ? ' steady tone' : ' steady tones') + ' and low rumble' : 'Low rumble') + ' · calibrated ' +
+                new Date(f.time * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}));
+        }
+        function filterAction(action) {
+            return post('/api/device/mic-filter', {action: action}).then(function (d) {
+                if (d.error && action !== 'calibrate') notice(d.error, false);
+                if (action !== 'calibrate') drawFilter(d.filter, false);
+                return d;
+            }).catch(function () { notice('Couldn\'t save: is the Pi still on the network?', false); refresh(); return {error: ''}; });
+        }
+        el('filterOn').addEventListener('change', function () { filterAction(this.checked ? 'on' : 'off'); });
+        el('filterReset').addEventListener('click', function () { if (confirm('Forget the calibration and turn the filter off?')) filterAction('reset'); });
+        el('filterCal').addEventListener('click', function () {
+            var tries = 0;
+            if (!micRun) startMic();
+            el('filterCal').disabled = true;
+            (function go() {                      // the mic takes a moment to start
+                filterAction('calibrate').then(function (d) {
+                    if (!d.error) return;
+                    if (++tries < 8 && micRun) setTimeout(go, 700);
+                    else { notice(d.error, false); el('filterCal').disabled = false; }
+                });
+            })();
+        });
         el('micStart').addEventListener('click', function () { if (micRun) stopMic(); else startMic(); });
         document.addEventListener('visibilitychange', function () { if (document.hidden) stopMic(); });
         window.addEventListener('pagehide', function () { stopMic(); });
@@ -1293,7 +1350,8 @@
                     song && d.album_art ? 'url("' + d.album_art.replace(/["\\\n]/g, '\\$&') + '")' : '';
                 drawSong(d, song);
                 setMuted(d.muted);
-                el('val-mic').textContent = d.muted ? 'Muted' : d.mic === false ? 'Not found' : 'Connected';
+                el('val-mic').textContent = d.muted ? 'Muted' : d.mic === false ? 'Not found' : d.mic_filter && d.mic_filter.on ? 'Filter on' : 'Connected';
+                if (d.mic_filter && !micRun) drawFilter(d.mic_filter, false);
                 var bad = d.online === false ? 'No internet' : d.mic === false ? 'No mic found' : '';
                 el('status').className = bad ? 'bad' : d.muted || d.mic_busy ? 'off' : '';
                 el('status').lastElementChild.textContent = bad || (d.muted ? 'Muted: songs aren\'t recognized' : d.mic_busy ? 'Mic Test open: songs aren\'t recognized' : 'Listening for songs');

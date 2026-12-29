@@ -398,7 +398,7 @@ fi
 
 # ── 4. App files ──────────────────────────────────────────────────────────────
 step 4/10 "App files → $APP_DIR"
-for f in app.py wifi.py diagnostics.py mictest.py scripts/wifi-portal-start.sh scripts/kiosk.sh scripts/kiosk-x.sh scripts/self-update.sh; do
+for f in app.py wifi.py diagnostics.py mictest.py micfilter.py scripts/wifi-portal-start.sh scripts/kiosk.sh scripts/kiosk-x.sh scripts/self-update.sh; do
     put_file "$APP_DIR/$(basename "$f")" 755 root < "$REPO_DIR/$f" && echo "  updated $(basename "$f")" || true
 done
 for f in splash/boot.html splash/logo.png; do
@@ -451,8 +451,10 @@ fi
 SUDOERS_TMP=$(mktemp)
 # The Pi's settings screen also has Wi-Fi Setup (restarts wifi-portal.service),
 # Reboot, and Diagnostics > Fix Wi-Fi (turns off a dhcpcd that clashes with NetworkManager).
+# The mic's noise filter loads the kernel's virtual sound card (the same line as in app.py).
 SYSTEMCTL=$(command -v systemctl)
-echo "$RUN_USER ALL=(root) NOPASSWD: $(command -v nmcli || echo /usr/bin/nmcli), $SYSTEMCTL start --no-block songrecpi-update.service, $SYSTEMCTL restart --no-block wifi-portal.service, $SYSTEMCTL stop wifi-portal.service, $SYSTEMCTL disable --now dhcpcd.service, $SYSTEMCTL reboot" > "$SUDOERS_TMP"
+MODPROBE=$(PATH="$PATH:/usr/sbin:/sbin" command -v modprobe || echo /usr/sbin/modprobe)
+echo "$RUN_USER ALL=(root) NOPASSWD: $(command -v nmcli || echo /usr/bin/nmcli), $SYSTEMCTL start --no-block songrecpi-update.service, $SYSTEMCTL restart --no-block wifi-portal.service, $SYSTEMCTL stop wifi-portal.service, $SYSTEMCTL disable --now dhcpcd.service, $SYSTEMCTL reboot, $MODPROBE snd-aloop index=7 id=SongRecFilter pcm_substreams=1" > "$SUDOERS_TMP"
 if ! sudo visudo -cqf "$SUDOERS_TMP"; then
     echo "Generated sudoers rule is invalid; not installing it." >&2
 elif put_file /etc/sudoers.d/songrecpi 440 root < "$SUDOERS_TMP"; then

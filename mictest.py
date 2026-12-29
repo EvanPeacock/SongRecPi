@@ -19,6 +19,8 @@ from collections import deque
 from operator import mul
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+import micfilter
+
 RATE = 16000
 BLOCK = 320                 # 20 ms: one column of the waveform
 HOLD_SECS = 5
@@ -26,6 +28,8 @@ FULL = 32768.0
 NOISE_WINDOW = 500          # blocks (10 s) the background noise is judged over
 SILENT_DB, QUIET_DB, NOISY_DB = -90, -55, -45
 HUM_SHARE = 0.4
+CALIBRATE_SECS = 10
+STEADY_DB = 12               # calibrating: the loudness may vary this much, else something was playing
 
 
 def db(level: float) -> float:
@@ -90,6 +94,9 @@ class MicTest:
         self.lock = threading.Lock()
         self.last_read = -math.inf
         self.thread: Optional[threading.Thread] = None
+        self.tones: Optional[List[float]] = None         # the noise filter's (None: off)
+        self.on_calibrated: Callable[[List[float]], None] = lambda tones: None
+        self.message = ""                                # how the last calibration went
         self._reset()
 
     def _reset(self):
@@ -99,6 +106,50 @@ class MicTest:
         self.peaks = deque(maxlen=100)                   # 2 s
         self.hum = (60, 0.0)
         self.error = ""
+        self.recording: Optional[array.array] = None     # calibrating: the sound so far
+        self.analyzing = False
+        self.message = ""
+
+    def set_filter(self, tones: Optional[List[float]]):
+        """The noise filter to hear the mic through (None: as it is). The noise starts over."""
+        self.tones = None if tones is None else list(tones)
+        self.levels.clear()
+        self.peaks.clear()
+
+    def calibrate(self) -> bool:
+        """Start finding the steady tones in the next CALIBRATE_SECS; False if nothing's recording."""
+        if not (self.thread and self.thread.is_alive()) or self.error:
+            return False
+        self.message = ""
+        if self.recording is None and not self.analyzing:
+            self.recording = array.array("h")
+        return True
+
+    def progress(self) -> Optional[int]:
+        """Calibrating: how far, in percent."""
+        recording = self.recording
+        if recording is not None:
+            return min(95, int(95 * len(recording) / (RATE * CALIBRATE_SECS)))
+        return 97 if self.analyzing else None
+
+    def _calibrated(self, samples: array.array):
+        try:
+            blocks = [samples[i:i + BLOCK * 10] for i in range(RATE // 2, len(samples) - BLOCK * 10, BLOCK * 10)]
+            levels = sorted(db(block_stats(b)[2]) for b in blocks)
+            if levels[len(levels) * 9 // 10] - levels[len(levels) // 10] > STEADY_DB:
+                self.message = "It wasn't quiet enough. Try again without music or talking."
+                return
+            tones = micfilter.analyze(samples)
+            before = db(block_stats(samples[RATE:])[2])
+            after = db(block_stats(micfilter.make_filter(tones)(samples)[RATE:])[2])
+            self.message = "Removed %s: noise went from %d to %d dB." % (
+                "low rumble" if not tones else "low rumble and %d steady tone%s" % (len(tones), "" if len(tones) == 1 else "s"),
+                round(before), round(after))
+            self.on_calibrated(tones)
+        except Exception as e:
+            self.message = "The calibration didn't work (%s)." % e
+        finally:
+            self.analyzing = False
 
     def held(self) -> bool:
         return time.monotonic() - self.last_read < HOLD_SECS or bool(self.thread and self.thread.is_alive())
@@ -125,6 +176,11 @@ class MicTest:
                   "level": levels[-1] if levels else None, "noise": noise, "peak": db(peak) if peaks else None,
                   "hum": {"hz": hz, "share": round(share, 2)},
                   "verdict": judge(peak, noise, max(levels) if levels else -100.0, share, hz)}
+        percent = self.progress()
+        result["calibrating"], result["message"] = percent, self.message
+        if percent is not None:
+            result["verdict"] = {"status": "", "text": "Keep the room quiet… %d%%" % percent,
+                                 "hint": "Learning what the noise sounds like."}
         if self.error:
             result["verdict"] = {"status": "bad", "text": "Couldn't listen to the mic", "hint": self.error}
         return result
@@ -154,11 +210,24 @@ class MicTest:
                 return
             self.error = ""
             second: List[int] = []
+            tones, run = None, None
             while len(data) == BLOCK * 2 and time.monotonic() - self.last_read < HOLD_SECS:
                 samples = array.array("h")
                 samples.frombytes(data)
                 if sys.byteorder == "big":
                     samples.byteswap()
+                recording = self.recording
+                if recording is not None:
+                    recording.extend(samples)            # as the mic hears it, filter or not
+                    if len(recording) >= RATE * CALIBRATE_SECS:
+                        self.analyzing, self.recording = True, None
+                        threading.Thread(target=self._calibrated, args=(recording,), name="calibrate",
+                                         daemon=True).start()
+                if self.tones != tones:
+                    tones = self.tones
+                    run = None if tones is None else micfilter.make_filter(tones)
+                if run:
+                    samples = run(samples)
                 self.add(samples)
                 second.extend(samples)
                 if len(second) >= RATE:

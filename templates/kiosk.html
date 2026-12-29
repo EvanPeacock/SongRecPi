@@ -445,7 +445,7 @@ body.qr-open #settingsQr {
 #micNums { display:flex; gap:6px; text-align:center; }
 #micNums div { flex:1; font-size:0.72rem; color:#999; }
 #micNums b { display:block; font-size:1.05rem; color:#fff; font-variant-numeric:tabular-nums; }
-#micName { flex:3; align-self:center; font-size:0.75rem; color:#888; }
+.diag-btns button.on { background:#1f3d22; border-color:#3c7a43; }
 /* Diagnostics: over the settings screen. Large, plain text, to be read out on a video call. */
 #diag, #micTest { display:none; }
 body.qr-open.diag-open #diag, body.qr-open.mic-open #micTest {
@@ -587,7 +587,9 @@ html, body, body * {
           <div><b id="micHum"></b>Hum</div>
       </div>
       <div class="diag-btns">
-          <div id="micName"></div>
+          <button id="micCal" type="button">Calibrate</button>
+          <button id="micFilter" type="button">Filter: Off</button>
+          <button id="micReset" type="button">Reset</button>
           <button id="micBack" type="button">Back</button>
       </div>
   </div>
@@ -1425,7 +1427,7 @@ document.addEventListener('click', (e) => {
     if (view === 'setup' && e.target.closest('#setupCancel')) { cancelSetup(); return; }
     if (view === 'setup' || view === 'checking' || view === 'loading') return;
     if (qrOpen) {
-        if (micOpen) { if (e.target.closest('#micBack')) showMic(false); settingsSeen = Date.now(); return; }
+        if (micOpen) { micTap(e.target); settingsSeen = Date.now(); return; }
         if (diagOpen) { diagTap(e.target); settingsSeen = Date.now(); return; }
         if (e.target.closest('#qrClose')) { closeSettingsQr(); return; }
         if (e.target.closest('#updateBtn')) updateTap();
@@ -1738,9 +1740,32 @@ function showMic(open) {
     micCols = []; micSeq = 0; micZoom = 1;
     diagVerdict('', 'Starting the mic…', 'Songs aren’t recognized while this is open.', 'micVerdict');
     for (const id of ['micLevel', 'micNoise', 'micPeak', 'micHum']) diagEl(id).textContent = '–';
-    diagEl('micName').textContent = '';
+    micName = ''; micNote = '';
     drawMic();
     pollMic();
+}
+// The noise filter: calibrate in a quiet room, then on or off, or reset (forgets the calibration).
+let micName = '', micNote = '', micFilterOn = false, micFilterSet = false;
+function micFilterState(f, calibrating) {
+    const busy = calibrating !== null && calibrating !== undefined;
+    micFilterOn = f.on; micFilterSet = f.time > 0;
+    diagEl('micCal').disabled = busy;
+    diagEl('micCal').textContent = busy ? calibrating + '%' : 'Calibrate';
+    diagEl('micFilter').disabled = busy || !micFilterSet;
+    diagEl('micFilter').textContent = 'Filter: ' + (f.on ? 'On' : 'Off');
+    diagEl('micFilter').className = f.on ? 'on' : '';
+    diagEl('micReset').disabled = busy || !micFilterSet;
+}
+async function micTap(target) {
+    const b = target.closest('.diag-btns button');
+    if (!b || b.disabled) return;
+    if (b.id === 'micBack') { showMic(false); return; }
+    const action = {micCal: 'calibrate', micFilter: micFilterOn ? 'off' : 'on', micReset: 'reset'}[b.id];
+    try {
+        const d = await diagPost('/api/device/mic-filter', {action: action});
+        micNote = d.error || (action === 'reset' ? 'The filter is reset.' : '');
+        micFilterState(d.filter, null);
+    } catch (e) { micNote = 'That didn’t work. Try again.'; }
 }
 async function pollMic() {
     while (micOpen && qrOpen) {
@@ -1755,8 +1780,10 @@ async function pollMic() {
             diagEl('micNoise').textContent = num(d.noise);
             diagEl('micPeak').textContent = num(d.peak);
             diagEl('micHum').textContent = d.hum && d.noise !== null ? Math.round(d.hum.share * 100) + '%' : '–';
-            diagEl('micName').textContent = d.name || '';
-            diagVerdict(d.verdict.status, d.verdict.text, d.verdict.hint, 'micVerdict');
+            micName = d.name || '';
+            if (d.filter) micFilterState(d.filter, d.calibrating);
+            diagVerdict(d.verdict.status, d.verdict.text, d.calibrating !== null && d.calibrating !== undefined ? d.verdict.hint :
+                (d.filter && d.filter.error) || micNote || d.message || d.verdict.hint, 'micVerdict');
             drawMic();
         } catch (e) {
             diagVerdict('bad', 'Lost touch with the app', 'It should come back by itself.', 'micVerdict');
@@ -1787,7 +1814,7 @@ function drawMic() {
     g.fill();
     g.fillStyle = '#888';
     g.font = Math.round(11 * ratio) + 'px sans-serif';
-    g.fillText('Zoom ×' + micZoom, 6 * ratio, 15 * ratio);
+    g.fillText('Zoom ×' + micZoom + (micName ? '  ·  ' + micName : ''), 6 * ratio, 15 * ratio);
 }
 
 function closeSettingsQr() {

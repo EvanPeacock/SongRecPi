@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app   # noqa: E402
 import diagnostics  # noqa: E402
+import micfilter  # noqa: E402
 import mictest  # noqa: E402
 import wifi  # noqa: E402
 
@@ -413,6 +414,101 @@ class MicTestTests(Base):
         t.thread = None
         t.release()
         self.assertFalse(t.held())
+
+
+class NoiseFilterTests(Base):
+    @staticmethod
+    def sound(tones, secs=10, noise=20.0, seed=1):
+        import array
+        import math
+        import random
+        rnd = random.Random(seed)
+        n = int(micfilter.RATE * secs)
+        out = [rnd.gauss(0, noise) for _ in range(n)]
+        for freq, amp in tones:
+            w = 2 * math.pi * freq / micfilter.RATE
+            out = [v + amp * math.sin(w * i) for i, v in enumerate(out)]
+        return array.array("h", (int(v) for v in out))
+
+    def tearDown(self):
+        app.mic_filter.update(on=False, tones=[], time=0)
+        app.mic_test.set_filter(None)
+
+    def test_finds_steady_tones_only(self):
+        found = micfilter.analyze(self.sound([(60, 900), (300, 80), (779.95, 40)]))
+        self.assertEqual(sorted(round(f) for f in found), [300, 780])     # 60 Hz: the high-pass's job
+        self.assertEqual(micfilter.analyze(self.sound([])), [])
+        half = self.sound([(500, 80)], secs=4) + self.sound([], secs=6)   # not there throughout
+        self.assertEqual(micfilter.analyze(half), [])
+
+    def test_filter_removes_them_and_keeps_the_rest(self):
+        run = micfilter.make_filter([300.0])
+        def level(freq):
+            x = self.sound([(freq, 3000)], secs=2, noise=0)
+            y = run(x[:7000]) + run(x[7000:])                              # carries on between calls
+            return mictest.db(mictest.block_stats(y[16000:])[2]) - mictest.db(mictest.block_stats(x[16000:])[2])
+        self.assertLess(level(60), -35)
+        self.assertLess(level(300), -30)
+        for freq in (330, 1000, 4000):
+            self.assertGreater(level(freq), -1.5)
+
+    def test_calibration(self):
+        test = mictest.MicTest()
+        got = []
+        test.on_calibrated = got.append
+        test._calibrated(self.sound([(300, 80)]))
+        self.assertEqual([round(t) for t in got[0]], [300])
+        self.assertIn("1 steady tone:", test.message)
+        test._calibrated(self.sound([], secs=5) + self.sound([(700, 6000)], secs=5))
+        self.assertEqual(len(got), 1)
+        self.assertIn("quiet", test.message)
+        self.assertFalse(test.calibrate())       # nothing is recording
+
+    def test_on_off_reset(self):
+        c = app.app.test_client()
+        def do(action):
+            return c.post("/api/device/mic-filter", json={"action": action}).get_json()
+        with mock.patch.object(app, "terminate_songrec") as restart:
+            self.assertIn("Calibrate", do("on")["error"])
+            app.mic_test.on_calibrated([300.0])
+            self.assertTrue(app.mic_filter["on"])
+            self.assertFalse(do("off")["filter"]["on"])
+            self.assertTrue(do("on")["filter"]["on"])
+            app.mic_filter.update(on=False, tones=[], time=0)
+            app.load_filter()                    # as after a restart
+            self.assertEqual((app.mic_filter["on"], app.mic_filter["tones"]), (True, [300.0]))
+            self.assertEqual(do("reset")["filter"]["time"], 0)
+            self.assertEqual(restart.call_count, 4)
+        self.assertEqual(c.post("/api/device/mic-filter", json={"action": "x"}).status_code, 400)
+        self.assertEqual(c.post("/api/device/mic-filter", data={"action": "off"}).status_code, 403)
+
+    def test_virtual_card_is_not_a_mic(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "card7"))
+            with open(os.path.join(d, "card7", "id"), "w") as f:
+                f.write(micfilter.CARD + "\n")
+            open(os.path.join(d, "pcmC7D1c"), "w").close()
+            with mock.patch.object(app, "SND_DIR", d), mock.patch.object(app, "ASOUND_DIR", d):
+                self.assertFalse(app.mic_present())
+                open(os.path.join(d, "pcmC8D0c"), "w").close()
+                self.assertEqual(app.mic_card()[0], 8)
+
+    def test_songrec_listens_to_it(self):
+        listed = mock.Mock(stdout=app.FILTER_DEVICE + " (Loopback)", stderr="")
+        with mock.patch.object(app, "mic_card", lambda: (0, 0, "Mic")), \
+                mock.patch.object(app.subprocess, "run", return_value=listed):
+            self.assertEqual(app.songrec_device_args("--list-devices"), [])
+            with mock.patch.object(app, "filter_proc", mock.Mock()):
+                self.assertEqual(app.songrec_device_args("--list-devices"), ["--audio-device", app.FILTER_DEVICE])
+
+    def test_without_the_card_songrec_gets_the_mic(self):
+        app.mic_filter.update(on=True, tones=[], time=1)
+        failed = mock.Mock(returncode=1, stderr="not allowed")
+        with mock.patch.object(app, "mic_card", lambda: (0, 0, "Mic")), \
+                mock.patch.object(app.subprocess, "run", return_value=failed), \
+                mock.patch.object(app, "filter_error", ""):
+            self.assertFalse(app.start_filter())
+            self.assertIn("virtual sound card", app.filter_state()["error"])
 
 
 class SiteTests(Base):

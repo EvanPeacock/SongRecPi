@@ -69,6 +69,7 @@ from flask import (Flask, jsonify, Response, abort, flash, redirect, render_temp
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import diagnostics
+import micfilter
 import mictest
 import wifi
 
@@ -281,6 +282,7 @@ def load_persisted_state():
             site[k] = state[k]
     site["accent"] = normalize_hex(state.get("accent", "")) or DEFAULT_ACCENT
     load_art_state()
+    load_filter()
     global blocked
     loaded_blocked = _load_json("blocked.json", [])
     blocked = [b for b in loaded_blocked if isinstance(b, dict)] if isinstance(loaded_blocked, list) else []
@@ -958,6 +960,75 @@ def terminate_songrec():
         except subprocess.TimeoutExpired:
             log.warning("songrec did not terminate; killing.")
             proc.kill()
+    stop_filter()                        # lets go of the mic
+
+
+# ----- The mic's noise filter (micfilter.py) ------------------------------------------
+# When it's on, songrec listens to a virtual sound card that the filter plays into. The card
+# (snd-aloop) is loaded when it's first needed, at the end of the list so it's nobody's default.
+FILTER_MODULE = ["modprobe", "snd-aloop", "index=7", "id=" + micfilter.CARD, "pcm_substreams=1"]
+FILTER_DEVICE = "alsa:plughw:CARD=%s,DEV=1" % micfilter.CARD
+mic_filter: Dict[str, Any] = {"on": False, "tones": [], "time": 0}    # time: calibrated (0: never)
+filter_proc: Optional[subprocess.Popen] = None
+filter_error = ""
+
+
+def load_filter():
+    d = _load_json("mic_filter.json", {})
+    if isinstance(d, dict) and isinstance(d.get("tones"), list) and isinstance(d.get("time"), int):
+        tones = [float(t) for t in d["tones"] if isinstance(t, (int, float))]
+        mic_filter.update(on=d.get("on") is True and d["time"] > 0, tones=tones[:micfilter.MAX_NOTCHES], time=d["time"])
+    mic_test.set_filter(mic_filter["tones"] if mic_filter["on"] else None)
+
+
+def set_filter(**changes):
+    """Change the filter, save it, and restart songrec with it (it isn't running in the Mic Test)."""
+    global filter_error
+    filter_error = ""
+    mic_filter.update(changes)
+    _save_json("mic_filter.json", mic_filter)
+    mic_test.set_filter(mic_filter["tones"] if mic_filter["on"] else None)
+    log.info("Noise filter %s (%d tones).", "on" if mic_filter["on"] else "off", len(mic_filter["tones"]))
+    terminate_songrec()
+
+
+def filter_state() -> Dict[str, Any]:
+    return {"on": mic_filter["on"], "time": mic_filter["time"], "tones": len(mic_filter["tones"]), "error": filter_error}
+
+
+def start_filter() -> bool:
+    """The filter running between the mic and its virtual card, if it's on. False: songrec
+    listens to the mic itself (filter_error says why, if that isn't what was asked for)."""
+    global filter_proc, filter_error
+    stop_filter()
+    mc = mic_card()
+    if not mic_filter["on"] or not mc:
+        return False
+    if not os.path.isdir(os.path.join(ASOUND_DIR, micfilter.CARD)):
+        try:
+            r = subprocess.run(wifi.SUDO + FILTER_MODULE, capture_output=True, text=True, timeout=15)
+            problem = r.stderr.strip() if r.returncode else ""
+        except (OSError, subprocess.TimeoutExpired) as e:
+            problem = str(e)
+        if problem:
+            log.warning("Noise filter: no virtual sound card: %s", problem)
+            filter_error = "The filter couldn't start its virtual sound card. Run update.sh on the Pi once."
+            return False
+        time.sleep(0.5)
+    filter_proc = subprocess.Popen([sys.executable, micfilter.__file__, "plughw:%d,%d" % mc[:2],
+                                    json.dumps(mic_filter["tones"])])
+    return True
+
+
+def stop_filter():
+    global filter_proc
+    proc, filter_proc = filter_proc, None
+    if proc and proc.poll() is None:
+        proc.terminate()                 # it stops its arecord and aplay
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
 
 def songrec_extra_args() -> List[str]:
@@ -976,12 +1047,18 @@ def songrec_extra_args() -> List[str]:
 
 def run_songrec_once():
     """Run songrec until it exits (or we're stopping/muting), feeding its output to handle_line."""
-    global proc_ref
+    global proc_ref, filter_error
     if not os.path.isfile(SONGREC_PATH):
         log.error("songrec not found at %s", SONGREC_PATH)
         return
 
-    cmd = [SONGREC_PATH, "listen", "--json", "--disable-mpris"] + songrec_extra_args()
+    filtered = start_filter()
+    args = songrec_extra_args()
+    if filtered and FILTER_DEVICE not in args:
+        log.warning("Noise filter: this songrec can't listen to it.")
+        filter_error = "This version of songrec can't use the filter."
+        stop_filter()
+    cmd = [SONGREC_PATH, "listen", "--json", "--disable-mpris"] + args
     if os.path.exists("/usr/bin/stdbuf"):
         cmd = ["/usr/bin/stdbuf", "-oL"] + cmd
     log.info("Starting songrec: %s", " ".join(cmd))
@@ -1009,6 +1086,7 @@ def run_songrec_once():
     if stop_event.is_set() or muted:
         return
     rc = proc_ref.wait()
+    stop_filter()
     log.warning("songrec exited (code=%s)", rc)
 
 
@@ -1017,28 +1095,26 @@ mic_test = mictest.MicTest()
 
 def mic_present() -> bool:
     """Is there an audio input (an ALSA capture device)? True where it can't tell (not Linux)."""
-    try:
-        return any(n.startswith("pcmC") and n.endswith("c") for n in os.listdir(SND_DIR))
-    except OSError:
-        return True
+    return not os.path.isdir(SND_DIR) or mic_card() is not None
 
 
 def mic_card() -> Optional[Tuple[int, int, str]]:
-    """The first audio input: (card, device, card id), e.g. (2, 0, "Device")."""
+    """The first audio input: (card, device, card id), e.g. (2, 0, "Device"). The noise filter's
+    virtual card isn't one."""
     try:
         found = sorted((int(m.group(1)), int(m.group(2))) for m in
                        (re.fullmatch(r"pcmC(\d+)D(\d+)c", n) for n in os.listdir(SND_DIR)) if m)
     except OSError:
         return None
-    if not found:
-        return None
-    card, dev = found[0]
-    try:
-        with open(os.path.join(ASOUND_DIR, "card%d" % card, "id")) as f:
-            card_id = f.read().strip()
-    except OSError:
-        card_id = str(card)
-    return card, dev, card_id
+    for card, dev in found:
+        try:
+            with open(os.path.join(ASOUND_DIR, "card%d" % card, "id")) as f:
+                card_id = f.read().strip()
+        except OSError:
+            card_id = str(card)
+        if card_id != micfilter.CARD:
+            return card, dev, card_id
+    return None
 
 
 def mic_name(card: int) -> str:
@@ -1059,12 +1135,16 @@ def songrec_device_args(help_text: str) -> List[str]:
     if "--list-devices" not in help_text:
         return []
     mc = mic_card()
-    if not mc or mc[0] == 0:
+    if not mc or (mc[0] == 0 and not filter_proc):
         return []
     try:
         r = subprocess.run([SONGREC_PATH, "listen", "--list-devices"], capture_output=True, text=True, timeout=10)
         listed = r.stdout + r.stderr
     except Exception:
+        return []
+    if filter_proc and FILTER_DEVICE in listed:
+        return ["--audio-device", FILTER_DEVICE]
+    if mc[0] == 0:
         return []
     for kind in ("plughw", "hw"):
         for card in (mc[2], str(mc[0])):
@@ -1083,7 +1163,11 @@ def mic_worker():
             log.info("Microphone %s.", "plugged in" if present else "not found: waiting for one")
             mic["present"] = present
             wake_event.set()
+        running = filter_proc
         if not present:
+            terminate_songrec()
+        elif running and running.poll() is not None and running is filter_proc:
+            log.warning("The noise filter stopped; restarting it.")      # songrec would hear nothing
             terminate_songrec()
 
 
@@ -1612,6 +1696,7 @@ def current():
     data["muted"] = muted
     data["online"] = wifi.online()
     data["mic"] = mic["present"]
+    data["mic_filter"] = filter_state()
     data["mic_busy"] = mic_test_from["by"] if mic_test.held() else ""   # songrec is paused for it
     data["colors"] = display["colors"]
     data["dark_only"] = display["dark_only"]
@@ -2362,7 +2447,36 @@ def api_device_mic():
     out = mic_test.read(since if isinstance(since, int) else 0, "plughw:%d,%d" % card[:2], terminate_songrec)
     mic_test_from["by"] = "screen" if from_this_pi() else "site"
     out["name"] = mic_name(card[0]) or card[2]
+    out["filter"] = filter_state()
     return jsonify(out)
+
+
+mic_test.on_calibrated = lambda tones: set_filter(on=True, tones=tones, time=int(time.time()))
+
+
+@app.route("/api/device/mic-filter", methods=["POST"])
+def api_device_mic_filter():
+    """{"action": "calibrate" (while the Mic Test is open) | "on" | "off" | "reset"}."""
+    _settings_only()
+    body = request.get_json(silent=True)
+    action = body.get("action") if isinstance(body, dict) else None
+    error = ""
+    if action == "calibrate":
+        if not mic_test.calibrate():
+            error = "The mic isn't being tested yet. Try again in a moment."
+    elif action == "on":
+        if mic_filter["time"]:
+            set_filter(on=True)
+        else:
+            error = "Calibrate it first."
+    elif action == "off":
+        set_filter(on=False)
+    elif action == "reset":
+        mic_test.message = ""
+        set_filter(on=False, tones=[], time=0)
+    else:
+        abort(400)
+    return jsonify({"error": error, "filter": filter_state()})
 
 
 @app.route("/api/device/fix-wifi", methods=["POST"])
