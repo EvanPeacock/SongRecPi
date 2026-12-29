@@ -346,25 +346,18 @@ body.single-big .single .rh-a { font-size:1rem; }
 /* Pinned below the top row instead of centered, so the covers keep clear of it. */
 body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding:calc(42px + var(--st)) 0 calc(8px + var(--sb)); }   /* the covers run to both edges */
 .cf-stage { position:relative; width:100%; height:182px; perspective:520px; }
+/* A cover is one canvas: the art with its reflection under it, drawn once by drawCover(). As a flipped
+   element with a mask, the reflection was faded again every frame: the costliest thing in the glide. */
 .cf-cover {
-    position:absolute; left:50%; top:0; width:176px; height:176px; margin-left:-88px;
-    border-radius:4px; background:#222 center/cover no-repeat;
+    position:absolute; left:50%; top:0; width:176px; height:246px; margin-left:-88px;
+    transform-origin:88px 88px;                /* the middle of the art */
     /* Placed frame by frame by placeFlow(): no CSS transitions. */
     will-change: transform;
     backface-visibility:hidden;
 }
-/* The reflection: a flipped copy of the cover under it, faded by a mask. (-webkit-box-reflect
-   looks the same but was by far the costliest thing on the page: about 15 fps on the CM4.) */
-.cf-refl {
-    position:absolute; left:0; top:calc(100% + 3px); width:100%; height:100%;
-    background:inherit; border-radius:inherit; transform:scaleY(-1); pointer-events:none;
-    -webkit-mask-image:linear-gradient(transparent 62%, rgba(0,0,0,0.22));
-    mask-image:linear-gradient(transparent 62%, rgba(0,0,0,0.22));
-}
 .cf-info { text-align:center; padding:0 24px; max-width:100%; box-sizing:border-box;
            margin-top:2px; transform-origin:top; transition:opacity .4s ease-in-out; }
 .cf-info.out { opacity:0; }
-body.no-refl .cf-refl { display:none; }   /* Cover Flow without reflections (Display tab) */
 /* Up to four lines (title, its parentheses, artist, album) in the 80 px under the covers: tight, and
    fitFlowInfo() makes them smaller if a font still needs more. */
 .cf-info .rh-t { font-size:1.35rem; font-weight:600; line-height:1.2; }
@@ -806,7 +799,7 @@ function applyView() {
         (noMic ? ' no-mic' : '') + (micBusy ? ' mic-busy' : '') +
         (joeOn ? ' joe' : '') + (panelOff || visBg ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
-        (flowColors.on ? ' flow-colors' : '') + (reflOn ? '' : ' no-refl') + (singleBig ? ' single-big' : '') +
+        (flowColors.on ? ' flow-colors' : '') + (singleBig ? ' single-big' : '') +
         (boldText ? ' bold-text' : '') + (nightShown() ? ' night-' + night : '') +
         ' song-' + songLayout + (visual === 'off' ? '' : ' vis-on') + (visBg ? ' vis-bg' : '') + (clearArt ? ' clear-art' : '');
     if (document.body.className !== cls) {                                 // every poll: only when it changes
@@ -913,7 +906,10 @@ function render(data) {
     }
     if (!!data.clear_art !== clearArt) { clearArt = !clearArt; applyView(); }
     visSwap = visBg && !!data.visual_swap;       // part of trackId: the song is drawn again
-    reflOn = data.flow_reflections !== false;
+    if ((data.flow_reflections !== false) !== reflOn) {
+        reflOn = !reflOn;
+        flowCovers.forEach(drawCover);
+    }
     if ((data.night || '') !== night) { night = data.night || ''; nightWakeUntil = 0; }
     singleBig = !!data.single_big;
     if (!!data.bold_text !== boldText) {
@@ -1586,18 +1582,51 @@ function stockFlow() {
     for (let place = flowFront - FLOW_AROUND; place <= flowFront + FLOW_AROUND; place++) {
         if (flowCovers.has(place)) continue;
         const item = flowItem(place), url = item.album_art && sizedArt(item.album_art, 176);
-        const c = artEl(Object.assign({}, item, {album_art: url}));
-        c.className = 'cf-cover';
-        c.appendChild(el('div', 'cf-refl'));
-        if (url) {
-            c._img = new Image();                // kept with the cover, so it stays decoded
-            c._img.src = url;
-            c._img.decode().catch(() => {});
-        }
+        const c = el('canvas', 'cf-cover');
         stage.appendChild(c);
+        drawCover(c);                            // gray until its art is in
+        if (url) {
+            c._img = new Image();
+            c._img.onload = () => drawCover(c);
+            c._img.src = url;
+        }
         flowCovers.set(place, c);
     }
     placeFlow();
+}
+
+// The art, and below it its reflection: upside down, fading out over 67 px
+function drawCover(c) {
+    if (!c.isConnected) return;                  // its art came in after the page moved on
+    const W = 176, zoom = parseFloat(getComputedStyle(c.parentNode).zoom) || 1;       // the stage's, upright
+    const scale = PAGE_ZOOM * zoom * (window.devicePixelRatio || 1) * 1.09;           // in front it's drawn a bit larger
+    c.width = Math.round(W * scale);
+    c.height = Math.round(246 * scale);
+    const g = c.getContext('2d'), img = c._img, side = img && Math.min(img.naturalWidth, img.naturalHeight);
+    g.scale(c.width / W, c.height / 246);
+    const art = () => {
+        g.beginPath();
+        g.roundRect(0, 0, W, W, 4);
+        g.clip();
+        g.fillStyle = '#222';
+        g.fillRect(0, 0, W, W);
+        if (side) g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, W, W);
+    };
+    if (reflOn) {
+        g.save();
+        g.translate(0, 179 + W);
+        g.scale(1, -1);
+        art();
+        g.restore();
+        const fade = g.createLinearGradient(0, 179, 0, 246);
+        fade.addColorStop(0, 'rgba(0,0,0,0.22)');
+        fade.addColorStop(1, 'rgba(0,0,0,0)');
+        g.globalCompositeOperation = 'destination-in';
+        g.fillStyle = fade;
+        g.fillRect(0, 0, W, 246);
+        g.globalCompositeOperation = 'source-over';
+    }
+    art();
 }
 
 function placeFlow() {
@@ -2547,6 +2576,7 @@ window.addEventListener('resize', () => {
     fitPanel();
     fitFlowInfo();
     slideIdle();
+    flowCovers.forEach(drawCover);                           // turned upright they're larger
     if (recent.layout === 'columns') applyFlowColors();      // turned: the colors run the other way
 });
 </script>
