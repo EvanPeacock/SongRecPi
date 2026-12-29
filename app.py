@@ -971,6 +971,7 @@ FILTER_DEVICE = "alsa:plughw:CARD=%s,DEV=1" % micfilter.CARD
 mic_filter: Dict[str, Any] = {"on": False, "tones": [], "time": 0}    # time: calibrated (0: never)
 filter_proc: Optional[subprocess.Popen] = None
 filter_error = ""
+filter_changed = threading.Event()       # songrec was stopped for this, it didn't crash
 
 
 def load_filter():
@@ -989,6 +990,7 @@ def set_filter(**changes):
     _save_json("mic_filter.json", mic_filter)
     mic_test.set_filter(mic_filter["tones"] if mic_filter["on"] else None)
     log.info("Noise filter %s (%d tones).", "on" if mic_filter["on"] else "off", len(mic_filter["tones"]))
+    filter_changed.set()
     terminate_songrec()
 
 
@@ -1201,6 +1203,7 @@ def songrec_worker():
             stop_event.wait(1)   # let the new device settle
             continue
         started = time.monotonic()
+        filter_changed.clear()
         try:
             run_songrec_once()
         except Exception:
@@ -1208,6 +1211,10 @@ def songrec_worker():
         if stop_event.is_set():
             break
         if muted or mic_test.held():
+            continue
+        if filter_changed.is_set():
+            backoff = BACKOFF_MIN
+            stop_event.wait(0.5)
             continue
         if time.monotonic() - started > STABLE_RUN_SECS:
             backoff = BACKOFF_MIN
