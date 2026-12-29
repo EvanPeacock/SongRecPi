@@ -43,7 +43,7 @@ class Base(unittest.TestCase):
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
         app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", long_text="wrap", text_size=100, visual="off", visual_bg=False, visual_swap=False, clear_art=False,
                            progress=True, colors="art", dark_only=False, panel=True, flow_colors=False,
-                           flow_reflections=True, single_big=False, bold_text=False,
+                           flow_reflections=True, flow_albums=False, single_big=False, bold_text=False,
                            night="off", night_start="23:00", night_end="07:00")
         app.muted = False
 
@@ -950,6 +950,25 @@ class RecentAndStatsTests(Base):
         self.assertEqual(len(app.recent_items(now)), app.COVERFLOW_LATEST)
         app.display.update(range="all")
         self.assertEqual(len(app.recent_items(now)), app.COVERFLOW_MAX)
+
+    def test_recent_by_album(self):
+        now = 10_000_000
+        plays = [("Old", "Solo", "Else", "e.jpg"), ("One", "Tyler, The Creator", "IGOR", "i.jpg"),
+                 ("Medley", "Someone", "", ""), ("Two", "Tyler, The Creator & Pharrell", "Igor", "i.jpg"),
+                 ("One", "Tyler, The Creator", "IGOR", "i.jpg"), ("Three", "Tyler, The Creator", "", "i.jpg"),
+                 ("Hit", "Abba", "Gold", "a.jpg"), ("Hit", "Queen", "Gold", "q.jpg"), ("Hit 2", "Queen", "Gold", "q2.jpg")]
+        for i, (title, artist, album, art) in enumerate(plays):
+            app.history.append({"title": title, "artist": artist, "album": album, "time": now - 100 + i,
+                                "album_art": art and "https://example.com/" + art})
+        app.display.update(layout="coverflow", range="all", flow_albums=True)
+        self.assertEqual([(i["title"], i["artist"], i.get("songs")) for i in app.recent_items(now)],
+                         [("Gold", "Queen", 2), ("Hit", "Abba", None), ("IGOR", "Tyler, The Creator", 3),
+                          ("Medley", "Someone", None), ("Old", "Solo", None)])
+        app.display.update(layout="rows")                       # Cover Flow only
+        self.assertEqual(len(app.recent_items(now)), 8)
+        with mock.patch.object(app, "COVERFLOW_MAX", 3):        # albums past the limit are left out, their songs too
+            app.display.update(layout="coverflow")
+            self.assertEqual([i.get("songs") for i in app.recent_items(now)], [2, None, 3])
 
     def test_stats(self):
         now = time.time()

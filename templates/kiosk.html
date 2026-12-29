@@ -359,6 +359,9 @@ body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding-top
 .cf-info.out { opacity:0; }
 body.no-refl .cf-refl { display:none; }   /* Cover Flow without reflections (Display tab) */
 .cf-info .rh-t { font-size:1.35rem; font-weight:600; }
+.cf-album { display:flex; justify-content:center; gap:0.35em; }
+.cf-album span { flex:none; }
+.cf-album span:first-child { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .cf-info .rh-a { font-size:1rem; margin-top:3px; }
 /* Recently Heard in the songs' colors: two full-screen layers behind the songs take turns,
    the new one fading in over the old (opacity only, so the GPU does the fade). Each song's
@@ -1331,7 +1334,14 @@ function setFlowInfo() {
     if (!info || !recent.items.length) return;
     const item = recent.items[flowFront % recent.items.length];
     info.textContent = '';
-    info.appendChild(setTitle(el('div', 'rh-t'), item.title || ''));
+    const title = setTitle(el('div', 'rh-t'), item.title || '');
+    if (item.songs) {                       // an album: a long name is cut short, not the count
+        const line = el('div', 'cf-album');
+        line.appendChild(el('span', '', title.firstChild.textContent.trim()));
+        line.appendChild(el('span', '', '· ' + item.songs + ' songs'));
+        title.firstChild.replaceWith(line);
+    }
+    info.appendChild(title);
     info.appendChild(el('div', 'rh-a', item.artist || ''));
 }
 

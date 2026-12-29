@@ -116,7 +116,7 @@ LONG_TEXT = ("wrap", "loop", "bounce")   # song screen: long titles on more line
 SONG_LAYOUTS = ("standard", "big")
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
 DISPLAY_FLAGS = ("progress", "dark_only", "panel", "flow_colors", "flow_reflections",
-                 "single_big", "bold_text", "visual_bg", "visual_swap", "clear_art")   # the yes/no display settings
+                 "single_big", "bold_text", "visual_bg", "visual_swap", "clear_art", "flow_albums")   # the yes/no display settings
 # Fonts for the Pi's screen. The first seven are on Raspberry Pi OS already (install.sh adds any
 # Lite lacks); the rest of each of their stacks is for a phone previewing them on the settings
 # page. The others come with SongRecPi (fonts/, served from /fonts), so a phone shows them too.
@@ -204,6 +204,7 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "panel": True,        # album art colors: the dark see-through box behind the text
            "flow_colors": False,  # Recently Heard in the songs' colors (Shazam's or the art's)
            "flow_reflections": True,   # Cover Flow: the covers' reflections
+           "flow_albums": False,       # Cover Flow: one cover per album ("IGOR · 5 songs")
            "single_big": False,        # One at a time: the cover as tall as the screen
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
            "titles": "inline", "song_layout": "big", "long_text": "wrap", "visual": "off",
@@ -277,6 +278,7 @@ def load_persisted_state():
     display["visual_bg"] = state.get("visual_bg") is True
     display["visual_swap"] = state.get("visual_swap") is True
     display["clear_art"] = state.get("clear_art") is True
+    display["flow_albums"] = state.get("flow_albums") is True
     if state.get("text_size") in TEXT_SIZES:
         display["text_size"] = state["text_size"]
     if state.get("font") in FONTS:
@@ -1381,6 +1383,48 @@ def set_display(**changes) -> bool:
     return True
 
 
+def lead_artist(artist: str) -> str:
+    """"Tyler, The Creator & Pharrell Williams" and "Tyler, The Creator" -> "tyler"."""
+    return re.split(r",| & | feat\b| x ", artist or "", flags=re.I)[0].strip().casefold()
+
+
+class Albums:
+    """Songs (newest first) put together by album: the same name by the same artist, or the same
+    cover (older plays have no album name)."""
+
+    def __init__(self):
+        self.groups: List[List[Dict[str, Any]]] = []
+        self.by: Dict[Any, List[Dict[str, Any]]] = {}
+
+    def add(self, song: Dict[str, Any], limit: int):
+        """New albums stop at the limit; songs of the ones that are there still count."""
+        name = (song.get("album") or "").strip()
+        keys = ([(name.casefold(), lead_artist(song["artist"]))] if name else []) + \
+            ([song["album_art"]] if song.get("album_art") else [])
+        group = next((self.by[k] for k in keys if k in self.by), None)
+        if group is None:
+            if len(self.groups) >= limit:
+                return
+            group = []
+            self.groups.append(group)
+        group.append(song)
+        for k in keys:
+            self.by.setdefault(k, group)
+
+    def items(self) -> List[Dict[str, Any]]:
+        """The newest song of each (its cover is used), with the album's name, artist and number
+        of songs under "group" if there are several."""
+        out = []
+        for group in self.groups:
+            item = dict(next((s for s in group if s.get("album_art")), group[0]), time=group[0]["time"])
+            name = next((s["album"] for s in group if s.get("album")), "")
+            if len(group) > 1 and name:
+                artist = Counter(s["artist"] for s in group).most_common(1)[0][0]
+                item["group"] = {"title": name, "artist": artist, "songs": len(group)}
+            out.append(item)
+        return out
+
+
 def recent_items(now: float) -> List[Dict[str, Any]]:
     """Songs for the idle screen, newest first, each song once (its latest play)."""
     if display["layout"] == "off":
@@ -1390,7 +1434,8 @@ def recent_items(now: float) -> List[Dict[str, Any]]:
     latest = {"columns": 2, "coverflow": COVERFLOW_LATEST}.get(display["layout"], LATEST_COUNT)
     limit = latest if secs == 0 else (COVERFLOW_MAX if display["layout"] == "coverflow" else HISTORY_MAX)
     with track_lock:
-        items, seen = [], set()
+        items, seen, albums = [], set(), Albums()
+        by_album = display["flow_albums"] and display["layout"] == "coverflow"
         for h in reversed(history):
             if secs > 0 and now - h.get("time", 0) > secs:
                 break
@@ -1399,13 +1444,18 @@ def recent_items(now: float) -> List[Dict[str, Any]]:
                 continue
             seen.add(key)
             items.append({k: h.get(k, "") for k in ("title", "artist", "album", "album_art", "time", "joecolor")})
-            if len(items) >= limit:
+            if by_album:
+                albums.add(items[-1], limit)
+            elif len(items) >= limit:
                 break
+        if by_album:
+            items = albums.items()
     for item in items:
         if art_override(item):
             item["joecolor"] = {}   # Apple's palette is for Shazam's cover, not this one
         add_art_colors(item)
         item["album_art"] = shown_art(item)
+        item.update(item.pop("group", {}))      # last: covers are looked up by the song's own title
     return items
 
 
@@ -1819,7 +1869,7 @@ def current():
     # version picked in History, and every minute for a range that slides (Past hour...).
     slides = IDLE_RANGES.get(display["range"], 0) > 0
     data["idle"] = {"layout": display["layout"], "range": display["range"], "label": display["label"],
-                    "rev": "%s|%s|%d|%d|%d|%d" % (display["layout"], display["range"], count, last,
+                    "rev": "%s|%s|%d|%d|%d|%d|%d" % (display["layout"], display["range"], display["flow_albums"], count, last,
                                                   data_rev, int(now // 60) if slides else 0)}
     return jsonify(data)
 
@@ -1864,6 +1914,7 @@ def settings_display():
                      else f.get("dark_only") == "on", panel=f.get("panel") == "on",
                      flow_colors=f.get("flow_colors") == "on",
                      flow_reflections=f.get("flow_reflections") == "on",
+                     flow_albums=f.get("flow_albums") == "on",
                      single_big=f.get("single_big") == "on",
                      bold_text=f.get("bold_text") == "on",
                      night=f.get("night", display["night"]),

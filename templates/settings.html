@@ -448,6 +448,11 @@
                 </label>
                 {% elif value == "coverflow" %}
                 <label class="choice sub-choice">
+                    <input type="checkbox" name="flow_albums" {% if display.flow_albums %}checked{% endif %}>
+                    <span><b>Group by album</b>One cover per album, with how many of its songs were heard, like
+                        “IGOR · 5 songs”.</span>
+                </label>
+                <label class="choice sub-choice">
                     <input type="checkbox" name="flow_reflections" {% if display.flow_reflections %}checked{% endif %}>
                     <span><b>Reflections</b>A faded mirror image under the album art.</span>
                 </label>
