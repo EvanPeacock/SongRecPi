@@ -255,6 +255,38 @@ class MicTests(Base):
         app.mic["present"] = True
 
 
+class LeaveSetupTests(unittest.TestCase):
+    """Cancel in Wi-Fi setup rejoins a saved network, never the Pi's own hotspot."""
+    def run_cancel(self, failing=()):
+        ups = []
+
+        def nmcli(*args, sudo=False, timeout=60):
+            out, code = "", 0
+            if "UUID,TIMESTAMP" in args:
+                out = "u-old:100\nu-home:200\nu-hot:300\n"
+            elif "NAME,UUID,TYPE,ACTIVE" in args:
+                out = ("Old:u-old:802-11-wireless:no\nHome:u-home:802-11-wireless:no\n"
+                       "SongRecPi-Hotspot:u-hot:802-11-wireless:no\neth0:u-eth:802-3-ethernet:no\n")
+            elif "802-11-wireless.mode" in args:
+                out = "ap" if args[-1] == "u-hot" else "infrastructure"
+            elif "up" in args:
+                ups.append(args[-1])
+                code = 1 if args[-1] in failing else 0
+            self.assertNotEqual(args[:2], ("device", "connect"))
+            return mock.Mock(returncode=code, stdout=out, stderr="")
+
+        with mock.patch.object(wifi, "nmcli", nmcli), mock.patch.object(wifi, "clear_state"), \
+                mock.patch.object(wifi, "_sudo_systemctl"):
+            self.assertIsNone(wifi.cancel_setup())
+        return ups
+
+    def test_last_used_network_first(self):
+        self.assertEqual(self.run_cancel(), ["u-home"])
+
+    def test_tries_the_next_one_but_never_the_hotspot(self):
+        self.assertEqual(self.run_cancel(failing=("u-home", "u-old")), ["u-home", "u-old"])
+
+
 class AutoUpdateTests(Base):
     def test_next_is_tonight_or_tomorrow(self):
         import datetime as dt

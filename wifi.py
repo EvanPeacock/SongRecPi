@@ -232,12 +232,29 @@ def start_setup() -> Optional[str]:
     return None
 
 
+def rejoin_saved() -> bool:
+    """Join a saved network, the most recently used first. By name, not with `nmcli device
+    connect`: that picks the last profile used, which after setup is the Pi's own hotspot."""
+    used = {}
+    for line in nmcli("-t", "-f", "UUID,TIMESTAMP", "connection", "show", timeout=15).stdout.splitlines():
+        parts = split_nmcli(line)
+        if len(parts) >= 2 and parts[1].isdigit():
+            used[parts[0]] = int(parts[1])
+    saved = [n for n in saved_networks() if n["name"] != CONF["HOTSPOT_CON"]]
+    saved.sort(key=lambda n: -used.get(n["uuid"], 0))
+    for network in saved[:3]:   # the rest are left to NetworkManager's autoconnect
+        up = nmcli("--wait", "20", "connection", "up", "uuid", network["uuid"], sudo=True, timeout=30)
+        if up.returncode == 0:
+            return True
+    return False
+
+
 def cancel_setup() -> Optional[str]:
     """Leave setup: drop the hotspot so the Pi rejoins a saved network. Returns an error, or None."""
     _sudo_systemctl("stop", "wifi-portal.service")
     down = nmcli("connection", "down", CONF["HOTSPOT_CON"], sudo=True, timeout=20)
     clear_state()
-    nmcli("device", "connect", CONF["WIFI_IFACE"], sudo=True, timeout=30)   # best saved network
+    rejoin_saved()
     err = (down.stderr or "").strip()
     if down.returncode and "not an active" not in err and "unknown connection" not in err.lower():
         return "Couldn't leave Wi-Fi setup (%s)" % err
