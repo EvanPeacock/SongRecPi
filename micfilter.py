@@ -4,7 +4,9 @@ The mic's noise filter: takes steady tones (mains hum, a fan's or a power brick'
 what songrec hears, since a constant tone looks like part of a song to it.
 
 analyze() finds them in some seconds of silence. The filter is a high-pass at HIGHPASS (Shazam's
-fingerprints start at 250 Hz, so nothing below matters) and a narrow notch on each tone.
+fingerprints start at 250 Hz, so nothing below matters) and a narrow notch on each tone. Mains
+hum and a USB port's whine have too many overtones for that; each has a comb filter, which takes
+out every multiple of a frequency at once.
 
 songrec can only listen to an ALSA device, so app.py runs this file as a program between the
 mic and a virtual sound card (the kernel's snd-aloop):
@@ -29,6 +31,7 @@ import signal
 import subprocess
 import sys
 import threading
+from operator import mul
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 RATE = 16000
@@ -36,6 +39,8 @@ HIGHPASS = 220.0
 LOWEST, HIGHEST = 230.0, 5600.0      # where a tone matters
 NOTCH_WIDTH = 6.0                    # Hz
 MAX_NOTCHES = 12
+COMBS = (60, 50, 1000)               # Hz: mains hum (America; most other places), a USB port's whine
+COMB_WIDTH = 4.0                     # Hz, at each multiple
 FFT_SIZE = 16384                     # about 1 Hz apart
 TONE_RATIO = 12.0                    # a tone is this many times stronger than the sound around it
 CARD = "SongRecFilter"               # the virtual sound card's name
@@ -85,11 +90,12 @@ def spectra(samples: Sequence[int]) -> List[List[float]]:
     return out
 
 
-def analyze(samples: Sequence[int]) -> List[float]:
-    """The steady tones in some seconds of silence (Hz), the strongest first."""
+def analyze(samples: Sequence[int], combs: Sequence[int] = ()) -> Tuple[List[float], List[int]]:
+    """The steady tones in some seconds of silence (Hz), the strongest first, and the combs to use:
+    those given, and those for a hum that's there. The tones are what the combs leave."""
     stretches = spectra(samples)
     if not stretches:
-        return []
+        return [], list(combs)
     middle = (len(stretches) - 1) // 2
     # The middle value over time: a tone that's there throughout, not a cough or a car.
     power = [sorted(v)[middle] for v in zip(*stretches)]
@@ -105,11 +111,24 @@ def analyze(samples: Sequence[int]) -> List[float]:
             a, b, c = (math.log(max(v, 1e-9)) for v in (power[k - 1], p, power[k + 1]))
             shift = 0.5 * (a - c) / (a - 2 * b + c) if a - 2 * b + c else 0.0
             found.append((ratio, (k + shift) * step))
+
+    def overtone(freq: float, base: int) -> bool:
+        return abs(freq - round(freq / base) * base) < 3
+    use = list(combs)
+    # Overtones that only this hum has: 300 Hz could be either mains frequency's
+    count = {60: sum(overtone(f, 60) and not overtone(f, 300) for _, f in found),
+             50: sum(overtone(f, 50) and not overtone(f, 300) and not overtone(f, 1000) for _, f in found)}
+    if not set(use) & {50, 60} and max(count.values()) >= 5:
+        use.append(max(count, key=lambda b: count[b]))
+    if not set(use) & {50, 1000} and sum(overtone(f, 1000) and not overtone(f, 3000) for _, f in found) >= 3:
+        use.append(1000)
     tones: List[float] = []
     for _, freq in sorted(found, reverse=True):
+        if any(overtone(freq, base) for base in use):
+            continue
         if len(tones) < MAX_NOTCHES and all(abs(freq - t) > NOTCH_WIDTH for t in tones):
             tones.append(round(freq, 2))
-    return tones
+    return tones, use
 
 
 # ----- The filter ---------------------------------------------------------------------
@@ -133,7 +152,69 @@ def design(tones: Sequence[float]) -> List[Section]:
         [notch(t) for t in tones if LOWEST <= t <= HIGHEST][:MAX_NOTCHES]
 
 
-def make_filter(tones: Sequence[float]) -> Callable[[Sequence[int]], array.array]:
+class Comb:
+    """Takes out a frequency and all its multiples: what it leaves is the sound minus what repeats
+    from one turn of the wave to the next. The mains drifts by some hundredths of a Hz, which is
+    whole Hz at the higher multiples, so it's followed by how its phase moves."""
+
+    def __init__(self, base: int):
+        self.base, self.freq = base, float(base)
+        t = math.tan(math.pi * COMB_WIDTH / (2 * base))
+        self.keep = (1 - t) / (1 + t)
+        self.past = [0.0] * (RATE // base + 8)
+        turn = 2 * math.pi * base / RATE
+        self.cos = [math.cos(turn * i) for i in range(RATE // 10)]
+        self.sin = [math.sin(turn * i) for i in range(RATE // 10)]
+        self.tenth: List[float] = []             # the sound so far of this tenth of a second
+        self.phases: List[complex] = []          # the base frequency in each of the last 4 seconds' tenths
+        self.count = 0
+        self.tune()
+
+    def tune(self):
+        """One turn is rarely a whole number of samples: read between four of them (Lagrange)."""
+        turn = RATE / self.freq
+        self.back = int(turn) - 1
+        d = turn - self.back
+        self.mix = (-(d - 1) * (d - 2) * (d - 3) / 6, d * (d - 2) * (d - 3) / 2,
+                    -d * (d - 1) * (d - 3) / 2, d * (d - 1) * (d - 2) / 6)
+
+    def follow(self, samples: Sequence[float]):
+        self.tenth.extend(samples)
+        size = len(self.cos)
+        while len(self.tenth) >= size:
+            now, self.tenth = self.tenth[:size], self.tenth[size:]
+            self.phases = self.phases[-39:] + [complex(sum(map(mul, now, self.cos)), -sum(map(mul, now, self.sin)))]
+            self.count += 1
+            if self.count % 5 or len(self.phases) < 20:
+                continue
+            def drift(steps):                    # in Hz, and how sure (0..1)
+                turns = [b * a.conjugate() for a, b in zip(self.phases, self.phases[steps:])]
+                total = sum(turns)
+                return cmath.phase(total) / (2 * math.pi * steps / 10), abs(total) / (sum(map(abs, turns)) or 1)
+            rough, fine = drift(1), drift(len(self.phases) // 2)
+            # Not a bass note close to it: that's further off, which only the short steps can tell
+            if min(rough[1], fine[1]) > 0.9 and abs(rough[0]) < 0.25 and abs(fine[0]) < 0.2:
+                self.freq = self.base + fine[0]
+                self.tune()
+
+    def run(self, samples: Sequence[float]) -> List[float]:
+        if self.base < 100:
+            self.follow(samples)
+        out: List[float] = []
+        (c0, c1, c2, c3), keep, gain, back, past = self.mix, self.keep, (1 + self.keep) / 2, self.back, self.past
+        for i in range(0, len(samples), back):   # as much at a time as doesn't need its own result
+            now = samples[i:i + back]
+            p, n = len(past) - back, len(now)
+            old = [c0 * a + c1 * b + c2 * c + c3 * d for a, b, c, d in
+                   zip(past[p:p + n], past[p - 1:p - 1 + n], past[p - 2:p - 2 + n], past[p - 3:p - 3 + n])]
+            new = [x + keep * o for x, o in zip(now, old)]
+            out += [gain * (x - o) for x, o in zip(new, old)]
+            past = (past + new)[-(back + 8):]
+        self.past = past
+        return out
+
+
+def make_filter(tones: Sequence[float], combs: Sequence[int] = ()) -> Callable[[Sequence[int]], array.array]:
     """samples -> filtered samples, carrying on from one call to the next. The loop is written
     out for these sections (a third faster than looping over them for every sample)."""
     sections = design(tones)
@@ -150,8 +231,11 @@ def make_filter(tones: Sequence[float]) -> Callable[[Sequence[int]], array.array
     scope: Dict[str, Any] = {}
     exec("\n".join(lines), scope)            # only numbers worked out above go into it
     state = [(0.0,) * len(names)]
+    chain = [Comb(base) for base in combs if base in COMBS]
 
     def run(samples: Sequence[int]) -> array.array:
+        for comb in chain:
+            samples = comb.run(samples)
         out, state[0] = scope["run"](samples, state[0])
         return array.array("h", out)
     return run
@@ -287,11 +371,19 @@ class Meter:
         return [round(p * height / peak) for p in points]
 
 
-def room_levels(samples: array.array, tones: Sequence[float]) -> Dict[str, List[float]]:
-    """What each band is in some seconds of silence, with the filter on and off (Meter's zero)."""
+def setup_name(tones: Optional[Sequence[float]], combs: Sequence[int]) -> str:
+    """Which filters are on, for room_levels: "raw", "filtered", "filtered+60", "60"..."""
+    return "+".join(["filtered"] * (tones is not None) + [str(c) for c in sorted(combs)]) or "raw"
+
+
+def room_levels(samples: array.array, tones: Sequence[float], combs: Sequence[int] = ()) -> Dict[str, List[float]]:
+    """What each band is in some seconds of silence (Meter's zero), with these filters, without
+    the combs, and with none."""
     out = {}
-    for name, sound in (("filtered", make_filter(tones)(samples)), ("raw", samples)):
-        meter = Meter(name == "filtered")
+    for t, c in {setup_name(t, c): (t, c) for t, c in ((tones, combs), (tones, ()), (None, ()))}.values():
+        name = setup_name(t, c)
+        sound = samples if name == "raw" else make_filter(t or [], c)(samples)
+        meter = Meter(name != "raw")
         rows = []
         for i in range(RATE, len(sound) - METER_SIZE, BLOCK * 2):          # from 1 s: the filter settles
             meter.tail = array.array("h", sound[i:i + METER_SIZE])
@@ -303,7 +395,8 @@ def room_levels(samples: array.array, tones: Sequence[float]) -> Dict[str, List[
 # ----- The program: mic -> filter -> virtual sound card -------------------------------
 def main(argv: List[str]) -> int:
     device, tones = argv[1], json.loads(argv[2])
-    run = None if tones is None else make_filter([float(t) for t in tones])
+    combs = json.loads(argv[4]) if len(argv) > 4 else []
+    run = None if tones is None and not combs else make_filter([float(t) for t in tones or []], combs)
     zero = json.loads(argv[3]) if len(argv) > 3 else None
     meter, mode = Meter(filtered=run is not None, zero=zero), [""]
 

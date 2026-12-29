@@ -159,6 +159,7 @@ body.song-big #panel {
     padding:0; gap:16px; border-radius:0; justify-content:flex-start;
     background:transparent; backdrop-filter:none; -webkit-backdrop-filter:none;
 }
+body.clear-art #albumArt { opacity:0.8; }
 body.song-big #albumArt { height:100%; width:auto; border-radius:10px; }
 body.song-big .track-info { flex:1; padding-right:4px; }
 /* Album art colors with the dark box on: here the box goes around the text only. */
@@ -636,6 +637,7 @@ html, body, body * {
       <div class="diag-btns">
           <button id="micCal" type="button">Calibrate</button>
           <button id="micFilter" type="button">Filter: Off</button>
+          <button id="micHumCut" type="button">Hum: Off</button>
           <button id="micReset" type="button">Reset</button>
           <button id="micBack" type="button">Back</button>
       </div>
@@ -725,7 +727,7 @@ function applyView() {
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
         (flowColors.on ? ' flow-colors' : '') + (reflOn ? '' : ' no-refl') + (singleBig ? ' single-big' : '') +
         (boldText ? ' bold-text' : '') + (nightShown() ? ' night-' + night : '') +
-        ' song-' + songLayout + (visual === 'off' ? '' : ' vis-' + visual) + (visBg ? ' vis-bg' : '');
+        ' song-' + songLayout + (visual === 'off' ? '' : ' vis-' + visual) + (visBg ? ' vis-bg' : '') + (clearArt ? ' clear-art' : '');
     if (document.body.className !== cls) {                                 // every poll: only when it changes
         document.body.className = cls;
         runMarquees();
@@ -778,7 +780,7 @@ function applyFont(stack) {
     if (recent.items && recent.items.length) drawRecent(false);
 }
 
-let textScale = 1, visual = 'off', visBg = false;
+let textScale = 1, visual = 'off', visBg = false, visSwap = false, clearArt = false;
 let titleMode = 'inline', songLayout = 'standard';
 let reflOn = true, singleBig = false, boldText = false;   // Display tab, applied by applyView()
 function setTitle(elem, title) {
@@ -824,6 +826,8 @@ function render(data) {
         if (visBg && visKind) cutOver();
         visTimes = [];
     }
+    if (!!data.clear_art !== clearArt) { clearArt = !clearArt; applyView(); }
+    visSwap = visBg && !!data.visual_swap;       // part of trackId: the song is drawn again
     reflOn = data.flow_reflections !== false;
     if ((data.night || '') !== night) { night = data.night || ''; nightWakeUntil = 0; }
     singleBig = !!data.single_big;
@@ -912,7 +916,7 @@ function applyColors(data, art) {
     if (joe) {
         colorToken++;                        // drop any in-flight sampling of the cover
         let bg = joe.b, title = joe.p || '#ffffff', artist = joe.s || title;
-        if (data.dark_only && luminance(bg) > DARK_ONLY_LUM && luminance(title) < luminance(bg)) {
+        if (visSwap || (data.dark_only && luminance(bg) > DARK_ONLY_LUM && luminance(title) < luminance(bg))) {
             // The title color becomes the background; the old background the title, and the
             // artist a slightly softer version of it (Apple's other text colors are dark here).
             [bg, title, artist] = [title, bg, mixHex(bg, title, 0.2)];
@@ -926,13 +930,22 @@ function applyColors(data, art) {
         root.removeProperty('--bar');
         if (data.art_color) { colorToken++; setArtColors(data.art_color); }   // worked out before
         else if (art) extractAndApplyDominantColor(art, data.art_key);
-        else { colorToken++; setVisualColors('#ffffff', '#ffffff', '#202020'); setBackground(''); }
+        else {
+            colorToken++;
+            if (visSwap) setVisualColors('#202020', '#202020', '#ffffff'); else setVisualColors('#ffffff', '#ffffff', '#202020');
+            setBackground(visSwap ? '#ffffff' : '');
+        }
     }
     applyView();
 }
 
 function setArtColors(hex) {
     const c = hexColors(hex);
+    if (visSwap) {
+        setVisualColors(hex, mixHex(hex, c.p, 0.2), c.p);
+        setBackground(c.p);
+        return;
+    }
     setVisualColors(c.p, c.s, hex);
     setBackground(c.bg);
 }
@@ -981,7 +994,7 @@ function preloadArt(url) {
 function trackId(data) {
     // art_id, not album_art: the cover's link turning into its saved copy on the Pi isn't a new song.
     return (data.title || '-') + '|' + (data.artist || '-') + '|' + (data.art_id || data.album_art || '') + '|' + data.colors +
-           '|' + JSON.stringify(data.joecolor || {}) + '|' + data.dark_only + '|' + data.panel + '|' + titleMode + '|' + longText;
+           '|' + JSON.stringify(data.joecolor || {}) + '|' + data.dark_only + '|' + visSwap + '|' + data.panel + '|' + titleMode + '|' + longText;
 }
 function renderTrack(data) {
     const newId = trackId(data);
@@ -1081,10 +1094,12 @@ function drawVisual(t) {
 // "Show in background": #visOver is what's above the bars or the wave
 function cutOver() {
     const points = ['0 0', '100% 0'], at = (x, y) => points.push((x * 100).toFixed(2) + '% ' + (y * 100).toFixed(2) + '%');
+    // They stay clear of the progress bar (16px from the bottom), which is on one color then
+    const floor = progressOn ? 1 - 24 * PAGE_ZOOM / window.innerHeight : 0.97;
     if (visKind === 'bars') {
         const n = visNow.length || 1;
         for (let i = n - 1; i >= 0; i--) {
-            const y = 0.97 - 0.92 * (visNow[i] || 0);
+            const y = floor - (floor - 0.05) * (visNow[i] || 0);
             at((i + 1) / n, y);
             at(i / n, y);
         }
@@ -1096,7 +1111,7 @@ function cutOver() {
             for (const t of [2 / 3, 1 / 3]) {                    // a smooth curve through the points (Catmull-Rom)
                 const a = get(i - 2), b = get(i - 1), c = get(i), d = get(i + 1);
                 const y = b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
-                at((i - 1 + t) / last, 0.5 - 0.42 * Math.max(-1.15, Math.min(1.15, y)));
+                at((i - 1 + t) / last, Math.min(floor, 0.5 - 0.42 * Math.min(1.15, y)));
             }
         }
     }
@@ -1933,7 +1948,8 @@ function showMic(open) {
     pollMic();
 }
 // The noise filter: calibrate in a quiet room, then on or off, or reset (forgets the calibration).
-let micName = '', micNote = '', micFilterOn = false, micFilterSet = false;
+// The hum filter works without calibrating.
+let micName = '', micNote = '', micFilterOn = false, micFilterSet = false, micMains = 0;
 function micFilterState(f, calibrating) {
     const busy = calibrating !== null && calibrating !== undefined;
     micFilterOn = f.on; micFilterSet = f.time > 0;
@@ -1942,7 +1958,11 @@ function micFilterState(f, calibrating) {
     diagEl('micFilter').disabled = busy || !micFilterSet;
     diagEl('micFilter').textContent = 'Filter: ' + (f.on ? 'On' : 'Off');
     diagEl('micFilter').className = f.on ? 'on' : '';
-    diagEl('micReset').disabled = busy || !micFilterSet;
+    micMains = f.combs.find((hz) => hz < 100) || 0;
+    diagEl('micHumCut').disabled = busy;
+    diagEl('micHumCut').textContent = 'Hum: ' + (micMains ? micMains + ' Hz' : 'Off');
+    diagEl('micHumCut').className = micMains ? 'on' : '';
+    diagEl('micReset').disabled = busy || !(micFilterSet || f.combs.length);
 }
 async function micTap(target) {
     const b = target.closest('.diag-btns button');
@@ -1950,7 +1970,8 @@ async function micTap(target) {
     if (b.id === 'micBack') { showMic(false); return; }
     const action = {micCal: 'calibrate', micFilter: micFilterOn ? 'off' : 'on', micReset: 'reset'}[b.id];
     try {
-        const d = await diagPost('/api/device/mic-filter', {action: action});
+        const d = await diagPost('/api/device/mic-filter', action ? {action: action} :     // Off, 60 Hz, 50 Hz, Off...
+            {action: 'comb', hz: micMains ? 50 : 60, on: micMains !== 50});
         micNote = d.error || (action === 'reset' ? 'The filter is reset.' : '');
         micFilterState(d.filter, null);
     } catch (e) { micNote = 'That didn’t work. Try again.'; }
@@ -2012,7 +2033,7 @@ function drawMic() {
     bars(false, color);
     g.fillStyle = '#888';
     g.font = Math.round(11 * ratio) + 'px sans-serif';
-    g.fillText('Zoom ×' + micZoom + (micName ? '  ·  ' + micName : ''), 6 * ratio, 15 * ratio);
+    g.fillText('Magnified ×' + micZoom + (micName ? '  ·  ' + micName : ''), 6 * ratio, 15 * ratio);
     if (both) {                                       // legend, from the right
         let x = w - 6 * ratio;
         for (const [name, c] of [['Filtered', color], ['Raw', rawColor]]) {

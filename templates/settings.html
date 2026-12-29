@@ -267,6 +267,7 @@
         svg.mini .p { fill: #2a2a2a; }
         .choice:has(input:checked) svg.mini { border-color: #555; }
         .choice[hidden] { display: none; }
+        .choice.unavailable { opacity: 0.45; }
         .fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
         .night-times { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
         .night-times[hidden] { display: none; }
@@ -482,6 +483,7 @@
             <details class="sect" id="sect-song">
             <summary>Song Recognition<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
+            <h3>Album art</h3>
             {% for value, name, desc in [
                 ("standard", "Standard", "The album art and the song in a box in the middle of the screen."),
                 ("big", "Big art", "The album art as tall as the screen allows, on the left; the song beside it."),
@@ -492,6 +494,10 @@
                 <span><b>{{ name }}</b>{{ desc }}</span>
             </label>
             {% endfor %}
+            <label class="choice">
+                <input type="checkbox" name="clear_art" {% if display.clear_art %}checked{% endif %}>
+                <span><b>Transparent album art</b>Lets a little of the background show through the cover.</span>
+            </label>
             <h3>Progress bar</h3>
             <label class="choice">
                 <input type="checkbox" name="progress" {% if display.progress %}checked{% endif %}>
@@ -514,11 +520,27 @@
                 <span><b>Show in background</b>Fills the whole screen in the song's two colors, split along the bars or
                     the wave. The text switches color where they meet.</span>
             </label>
+            <label class="choice sub-choice" id="visualSwap">
+                <input type="checkbox" name="visual_swap" {% if display.visual_swap %}checked{% endif %}>
+                <span><b>Reverse colors</b>The text and background colors change places.</span>
+            </label>
             <script>
             (() => {
-                const sync = () => { document.getElementById('visualBg').hidden = document.querySelector('input[name="visual"]:checked').value === 'off'; };
-                document.querySelectorAll('input[name="visual"]').forEach(r => r.addEventListener('change', sync));
-                sync();
+                // "Dark backgrounds only" is off while the visualization is the background, and comes back as it was.
+                const box = document.getElementById('visualBg'), bg = box.querySelector('input');
+                let dark = null;
+                const sync = () => {
+                    const off = document.querySelector('input[name="visual"]:checked').value === 'off', full = !off && bg.checked;
+                    box.hidden = off;
+                    document.getElementById('visualSwap').hidden = !full;
+                    const only = document.querySelector('input[name="dark_only"]');
+                    if (full && dark === null) { dark = only.checked; only.checked = false; }
+                    if (!full && dark !== null) { only.checked = dark; dark = null; }
+                    only.disabled = full;
+                    only.closest('.choice').classList.toggle('unavailable', full);
+                };
+                document.querySelectorAll('input[name="visual"], input[name="visual_bg"]').forEach(r => r.addEventListener('change', sync));
+                document.addEventListener('DOMContentLoaded', sync);
             })();
             </script>
             <details class="sect" id="sect-colors">
@@ -526,7 +548,7 @@
             <div class="sect-in">
             {% for value, name, desc, flag, flag_name, flag_desc in [
                 ("shazam", "From Shazam", "Apple Music's palette for the album art: a background and matching text colors (falls back to the album art when a song has none).",
-                 "dark_only", "Dark backgrounds only", "When the background is light, it swaps with the text color."),
+                 "dark_only", "Dark backgrounds only", "When the background is light, it swaps with the text color. Not used while the visualization shows in the background."),
                 ("art", "From the album art", "The background is mixed from the album art's own colors.",
                  "panel", "Dark box behind the song", "A see-through dark box behind the cover and text (just the text with Big art)."),
             ] %}
@@ -656,7 +678,19 @@
                 <button type="button" class="secondary" id="filterReset" disabled>Reset</button>
             </div>
             <p>Takes a steady hum or whine out of what songs are matched from. To calibrate, keep the room quiet for
-                ten seconds with nothing playing. The sound visualization uses that silence as its zero.</p>
+                ten seconds with nothing playing. It also switches on the filters below that fit your noise, and the
+                sound visualization uses that silence as its zero.</p>
+            <br>
+            {% for hz, name, desc in [
+                (60, "60 Hz hum", "Mains buzz in the Americas, with all its overtones."),
+                (50, "50 Hz hum", "Mains buzz in most other places."),
+                (1000, "USB whine", "A 1 kHz whine that some USB mics pick up."),
+            ] %}
+            <label class="filter-row"><span><b>{{ name }}</b><small>{{ desc }}</small></span>
+                <input type="checkbox" class="switch comb" value="{{ hz }}"></label>
+            {% endfor %}
+            <p style="margin-top: 0">These work with or without calibrating. If you change one, calibrate again to keep the visualization's
+                zero right.</p>
             <p><b>Uses more CPU</b> while it's on, and could slow the {{ device }} down.</p>
         </div>
         <p>Keep the room quiet to judge the noise, then play music: the waves should grow.</p>
@@ -939,7 +973,7 @@
             });
             g.fillStyle = '#999';
             g.font = Math.round(11 * ratio) + 'px sans-serif';
-            g.fillText('Zoom ×' + zoom, 8 * ratio, 16 * ratio);
+            g.fillText('Magnified ×' + zoom, 8 * ratio, 16 * ratio);
             if (!both) return;
             var x = w - 8 * ratio;                                      // legend, from the right
             [['Filtered', color], ['Raw', rawColor]].forEach(function (item) {
@@ -958,22 +992,26 @@
             filterBusy = !!busy;
             el('filterOn').checked = f.on;
             el('filterOn').disabled = busy || !f.time;
-            el('filterReset').disabled = busy || !f.time;
+            el('filterReset').disabled = busy || !(f.time || f.combs.length);
+            document.querySelectorAll('.comb').forEach(function (b) { b.checked = f.combs.indexOf(+b.value) >= 0; b.disabled = !!busy; });
             el('filterCal').disabled = busy;
             el('filterCal').textContent = busy ? 'Listening…' : f.time ? 'Calibrate again' : 'Calibrate';
             el('filterInfo').textContent = f.error || (!f.time ? 'Not calibrated yet' :
                 (f.tones ? f.tones + (f.tones === 1 ? ' steady tone' : ' steady tones') + ' and low rumble' : 'Low rumble') + ' · calibrated ' +
                 new Date(f.time * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}));
         }
-        function filterAction(action) {
-            return post('/api/device/mic-filter', {action: action}).then(function (d) {
+        function filterAction(action, more) {
+            return post('/api/device/mic-filter', Object.assign({action: action}, more)).then(function (d) {
                 if (d.error && action !== 'calibrate') notice(d.error, false);
                 if (action !== 'calibrate') drawFilter(d.filter, false);
                 return d;
             }).catch(function () { notice('Couldn\'t save: is the {{ device }} still on the network?', false); refresh(); return {error: ''}; });
         }
         el('filterOn').addEventListener('change', function () { filterAction(this.checked ? 'on' : 'off'); });
-        el('filterReset').addEventListener('click', function () { if (confirm('Forget the calibration and turn the filter off?')) filterAction('reset'); });
+        document.querySelectorAll('.comb').forEach(function (b) {
+            b.addEventListener('change', function () { filterAction('comb', {hz: +b.value, on: b.checked}); });
+        });
+        el('filterReset').addEventListener('click', function () { if (confirm('Forget the calibration and turn the filters off?')) filterAction('reset'); });
         el('filterCal').addEventListener('click', function () {
             var tries = 0;
             if (!micRun) startMic();

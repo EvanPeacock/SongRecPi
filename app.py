@@ -115,7 +115,7 @@ LONG_TEXT = ("wrap", "loop", "bounce")   # song screen: long titles on more line
 SONG_LAYOUTS = ("standard", "big")
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
 DISPLAY_FLAGS = ("progress", "dark_only", "panel", "flow_colors", "flow_reflections",
-                 "single_big", "bold_text", "visual_bg")   # the yes/no display settings
+                 "single_big", "bold_text", "visual_bg", "visual_swap", "clear_art")   # the yes/no display settings
 # Fonts for the Pi's screen. The first seven are on Raspberry Pi OS already (install.sh adds any
 # Lite lacks); the rest of each of their stacks is for a phone previewing them on the settings
 # page. The others come with SongRecPi (fonts/, served from /fonts), so a phone shows them too.
@@ -205,7 +205,9 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "single_big": False,        # One at a time: the cover as tall as the screen
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
            "titles": "inline", "song_layout": "big", "long_text": "wrap", "visual": "off",
+           "clear_art": False,         # song screen: the cover slightly see-through
            "visual_bg": False,         # the visualization as the whole background, in two colors
+           "visual_swap": False,       # ...with the text and background colors changing places
            "text_size": 100,           # the song and artist on the song screen, in percent
            "night": "off", "night_start": "23:00", "night_end": "07:00"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam",   # settings page look, streaming links,
@@ -268,6 +270,8 @@ def load_persisted_state():
     if state.get("visual") in VISUALS:
         display["visual"] = state["visual"]
     display["visual_bg"] = state.get("visual_bg") is True
+    display["visual_swap"] = state.get("visual_swap") is True
+    display["clear_art"] = state.get("clear_art") is True
     if state.get("text_size") in TEXT_SIZES:
         display["text_size"] = state["text_size"]
     if state.get("font") in FONTS:
@@ -953,7 +957,7 @@ def terminate_songrec():
 # (snd-aloop) is loaded when it's first needed, at the end of the list so it's nobody's default.
 FILTER_MODULE = ["modprobe", "snd-aloop", "index=7", "id=" + micfilter.CARD, "pcm_substreams=1"]
 FILTER_DEVICE = "alsa:plughw:CARD=%s,DEV=1" % micfilter.CARD
-mic_filter: Dict[str, Any] = {"on": False, "tones": [], "time": 0, "quiet": {}}    # time: calibrated (0: never)
+mic_filter: Dict[str, Any] = {"on": False, "tones": [], "time": 0, "quiet": {}, "combs": []}    # time: calibrated (0: never); combs: hum filters
 filter_proc: Optional[subprocess.Popen] = None
 filter_error = ""
 filter_changed = threading.Event()       # songrec was stopped for this, it didn't crash
@@ -964,8 +968,13 @@ def load_filter():
     if isinstance(d, dict) and isinstance(d.get("tones"), list) and isinstance(d.get("time"), int):
         tones = [float(t) for t in d["tones"] if isinstance(t, (int, float))]
         mic_filter.update(on=d.get("on") is True and d["time"] > 0, tones=tones[:micfilter.MAX_NOTCHES], time=d["time"],
-                          quiet=d["quiet"] if isinstance(d.get("quiet"), dict) else {})
-    mic_test.set_filter(mic_filter["tones"] if mic_filter["on"] else None)
+                          quiet=d["quiet"] if isinstance(d.get("quiet"), dict) else {},
+                          combs=[c for c in micfilter.COMBS if c in (d.get("combs") or [])])
+    mic_test.set_filter(filter_tones(), mic_filter["combs"])
+
+
+def filter_tones() -> Optional[List[float]]:
+    return mic_filter["tones"] if mic_filter["on"] else None
 
 
 def set_filter(**changes):
@@ -974,20 +983,27 @@ def set_filter(**changes):
     filter_error = ""
     mic_filter.update(changes)
     _save_json("mic_filter.json", mic_filter)
-    mic_test.set_filter(mic_filter["tones"] if mic_filter["on"] else None)
-    log.info("Noise filter %s (%d tones).", "on" if mic_filter["on"] else "off", len(mic_filter["tones"]))
+    mic_test.set_filter(filter_tones(), mic_filter["combs"])
+    log.info("Noise filter %s (%d tones), hum filters: %s.", "on" if mic_filter["on"] else "off",
+             len(mic_filter["tones"]), ", ".join("%d Hz" % c for c in mic_filter["combs"]) or "none")
     filter_changed.set()
     terminate_songrec()
 
 
 def filter_state() -> Dict[str, Any]:
-    return {"on": mic_filter["on"], "time": mic_filter["time"], "tones": len(mic_filter["tones"]), "error": filter_error}
+    return {"on": mic_filter["on"], "time": mic_filter["time"], "tones": len(mic_filter["tones"]), "combs": mic_filter["combs"], "error": filter_error}
+
+
+def in_background() -> bool:
+    """Is the visualization the song screen's background? Its two colors are set by "Reverse colors"
+    then, so "Dark backgrounds only" doesn't count."""
+    return display["visual_bg"] and display["visual"] != "off"
 
 
 def relay_needed() -> bool:
     """Does micfilter.py run between the mic and songrec? For the filter, or for the levels the
     visualization shows (the mic can only be read by one program)."""
-    return bool(mic_filter["on"]) or display["visual"] != "off"
+    return bool(mic_filter["on"] or mic_filter["combs"]) or display["visual"] != "off"
 
 
 class Levels:
@@ -1058,8 +1074,9 @@ def start_filter() -> bool:
             return False
         time.sleep(0.5)
     filter_proc = subprocess.Popen([sys.executable, micfilter.__file__, "plughw:%d,%d" % mc[:2],
-                                    json.dumps(mic_filter["tones"] if mic_filter["on"] else None),
-                                    json.dumps(mic_filter["quiet"].get("filtered" if mic_filter["on"] else "raw"))],
+                                    json.dumps(filter_tones()),
+                                    json.dumps(mic_filter["quiet"].get(micfilter.setup_name(filter_tones(), mic_filter["combs"]))),
+                                    json.dumps(mic_filter["combs"])],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     threading.Thread(target=levels.read, args=(filter_proc,), name="levels", daemon=True).start()
     levels.ask()
@@ -1757,7 +1774,7 @@ def current():
     data["mic_filter"] = filter_state()
     data["mic_busy"] = mic_test_from["by"] if mic_test.held() else ""   # songrec is paused for it
     data["colors"] = display["colors"]
-    data["dark_only"] = display["dark_only"]
+    data["dark_only"] = display["dark_only"] and not in_background()
     data["panel"] = display["panel"]
     data["flow_colors"] = display["flow_colors"]
     data["flow_reflections"] = display["flow_reflections"]
@@ -1768,6 +1785,7 @@ def current():
     data["song_layout"] = display["song_layout"]
     data["long_text"] = display["long_text"]
     data["visual"], data["visual_bg"] = display["visual"], display["visual_bg"]
+    data["visual_swap"], data["clear_art"] = display["visual_swap"], display["clear_art"]
     data["text_size"] = display["text_size"]
     data["night"] = night_now(now)
     if request.args.get("kiosk") and from_this_pi():
@@ -1826,9 +1844,12 @@ def settings_display():
                      song_layout=f.get("song_layout", display["song_layout"]),
                      long_text=f.get("long_text", display["long_text"]),
                      visual=f.get("visual", display["visual"]), visual_bg=f.get("visual_bg") == "on",
+                     visual_swap=f.get("visual_swap") == "on", clear_art=f.get("clear_art") == "on",
                      text_size=f.get("text_size", display["text_size"], type=int),
                      progress=f.get("progress") == "on",
-                     dark_only=f.get("dark_only") == "on", panel=f.get("panel") == "on",
+                     # (the form leaves it out while the visualization is the background)
+                     dark_only=display["dark_only"] if f.get("visual_bg") == "on" and f.get("visual", "off") != "off"
+                     else f.get("dark_only") == "on", panel=f.get("panel") == "on",
                      flow_colors=f.get("flow_colors") == "on",
                      flow_reflections=f.get("flow_reflections") == "on",
                      single_big=f.get("single_big") == "on",
@@ -2523,12 +2544,13 @@ def api_device_mic():
     return jsonify(out)
 
 
-mic_test.on_calibrated = lambda tones, quiet: set_filter(on=True, tones=tones, time=int(time.time()), quiet=quiet)
+mic_test.on_calibrated = lambda tones, combs, quiet: set_filter(on=True, tones=tones, combs=combs, time=int(time.time()), quiet=quiet)
 
 
 @app.route("/api/device/mic-filter", methods=["POST"])
 def api_device_mic_filter():
-    """{"action": "calibrate" (while the Mic Test is open) | "on" | "off" | "reset"}."""
+    """{"action": "calibrate" (while the Mic Test is open) | "on" | "off" | "reset"}, or
+    {"action": "comb", "hz": 60 | 50 | 1000, "on": true}: a hum filter, which needs no calibration."""
     _settings_only()
     body = request.get_json(silent=True)
     action = body.get("action") if isinstance(body, dict) else None
@@ -2543,9 +2565,16 @@ def api_device_mic_filter():
             error = "Calibrate it first."
     elif action == "off":
         set_filter(on=False)
+    elif action == "comb":
+        hz = body.get("hz")
+        if hz not in micfilter.COMBS:
+            abort(400)
+        drop = {60: (50, 60), 50: (50, 60)}.get(hz, (hz,))       # nobody has both kinds of mains
+        combs = [c for c in mic_filter["combs"] if c not in drop] + ([hz] if body.get("on") is True else [])
+        set_filter(combs=[c for c in micfilter.COMBS if c in combs])
     elif action == "reset":
         mic_test.message = ""
-        set_filter(on=False, tones=[], time=0, quiet={})
+        set_filter(on=False, tones=[], time=0, quiet={}, combs=[])
     else:
         abort(400)
     return jsonify({"error": error, "filter": filter_state()})

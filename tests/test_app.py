@@ -41,7 +41,7 @@ class Base(unittest.TestCase):
         app.art_colors.clear()
         app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
-        app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", long_text="wrap", text_size=100, visual="off", visual_bg=False,
+        app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", long_text="wrap", text_size=100, visual="off", visual_bg=False, visual_swap=False, clear_art=False,
                            progress=True, colors="art", dark_only=False, panel=True, flow_colors=False,
                            flow_reflections=True, single_big=False, bold_text=False,
                            night="off", night_start="23:00", night_end="07:00")
@@ -442,15 +442,16 @@ class NoiseFilterTests(Base):
         return array.array("h", (int(v) for v in out))
 
     def tearDown(self):
-        app.mic_filter.update(on=False, tones=[], time=0, quiet={})
+        app.mic_filter.update(on=False, tones=[], time=0, quiet={}, combs=[])
         app.mic_test.set_filter(None)
 
     def test_finds_steady_tones_only(self):
-        found = micfilter.analyze(self.sound([(60, 900), (300, 80), (779.95, 40)]))
+        found, combs = micfilter.analyze(self.sound([(60, 900), (300, 80), (779.95, 40)]))
+        self.assertEqual(combs, [])
         self.assertEqual(sorted(round(f) for f in found), [300, 780])     # 60 Hz: the high-pass's job
-        self.assertEqual(micfilter.analyze(self.sound([])), [])
+        self.assertEqual(micfilter.analyze(self.sound([])), ([], []))
         half = self.sound([(500, 80)], secs=4) + self.sound([], secs=6)   # not there throughout
-        self.assertEqual(micfilter.analyze(half), [])
+        self.assertEqual(micfilter.analyze(half), ([], []))
 
     def test_filter_removes_them_and_keeps_the_rest(self):
         run = micfilter.make_filter([300.0])
@@ -463,10 +464,51 @@ class NoiseFilterTests(Base):
         for freq in (330, 1000, 4000):
             self.assertGreater(level(freq), -1.5)
 
+    def test_hum_filters(self):
+        def level(x):
+            return mictest.db(mictest.block_stats(x)[2])
+        def run(combs, x, size=320):
+            f, out = micfilter.make_filter([], combs), []
+            for i in range(0, len(x), size):
+                out.extend(f(x[i:i + size]))
+            return out[-micfilter.RATE * 2:]                                # settled
+        for mains, real in ((60, 60.03), (50, 49.98)):                      # it's never exact
+            hum = self.sound([(real * k, 60) for k in (1, 4, 5, 7, 11, 13, 17, 23, 31, 41, 53)], secs=9, noise=2)
+            self.assertLess(level(run([mains], hum)), level(run([], hum)) - 15, mains)
+            tones, combs = micfilter.analyze(hum)
+            self.assertEqual((tones, combs), ([], [mains]))
+            extra = micfilter.analyze(self.sound([(real * k, 60) for k in (4, 5, 7, 11, 13, 17, 23)] + [(333, 80)]))
+            self.assertEqual(([round(f) for f in extra[0]], extra[1]), ([333], [mains]))
+        whine = self.sound([(1000, 60), (2000, 60), (4000, 60), (5000, 60)])
+        self.assertEqual(micfilter.analyze(whine), ([], [1000]))
+        self.assertLess(level(run([1000], whine)), level(run([], whine)) - 10)
+        for freq in (330, 1030, 2550):                                      # music stays
+            x = self.sound([(freq, 3000)], secs=4, noise=0)
+            self.assertGreater(level(run([60, 1000], x)) - level(x[-32000:]), -1)
+        comb = micfilter.Comb(60)                                           # a bass note isn't the mains
+        comb.run(self.sound([(61.5, 3000)], secs=6, noise=0))
+        self.assertEqual(comb.freq, 60)
+
+    def test_hum_switches(self):
+        with mock.patch.object(app, "terminate_songrec"), mock.patch.object(app, "_save_json"):
+            def put(**body):
+                r = app.app.test_client().post("/api/device/mic-filter", json=dict(body, action="comb"))
+                return r.get_json()["filter"]["combs"] if r.status_code == 200 else r.status_code
+            self.assertEqual(put(hz=60, on=True), [60])                     # without a calibration
+            self.assertTrue(app.relay_needed())
+            self.assertEqual(app.mic_test.combs, [60])
+            self.assertEqual(put(hz=1000, on=True), [60, 1000])
+            self.assertEqual(put(hz=50, on=True), [50, 1000])               # one kind of mains
+            self.assertEqual(put(hz=50, on=False), [1000])
+            self.assertEqual(put(hz=70, on=True), 400)
+        self.assertEqual([micfilter.setup_name(*a) for a in ((None, []), ([], []), ([1.0], [60]), (None, [50]))],
+                         ["raw", "filtered", "filtered+60", "50"])
+        self.assertEqual(set(micfilter.room_levels(self.sound([], secs=2), [], [60])), {"filtered+60", "filtered", "raw"})
+
     def test_calibration(self):
         test = mictest.MicTest()
         got = []
-        test.on_calibrated = lambda tones, quiet: got.append(tones) or levels.append(quiet)
+        test.on_calibrated = lambda tones, combs, quiet: got.append(tones) or levels.append(quiet)
         levels = []
         test._calibrated(self.sound([(300, 80)]))
         self.assertEqual([round(t) for t in got[0]], [300])
@@ -601,10 +643,21 @@ class NoiseFilterTests(Base):
             app.set_display(visual="wave", visual_bg=True)
             now = c.get("/current").get_json()
             self.assertEqual((now["visual"], now["visual_bg"]), ("wave", True))
+            app.display["dark_only"] = True                          # doesn't count in the background
+            self.assertFalse(app.app.test_client().get("/current").get_json()["dark_only"])
+            app.display["visual"] = "off"
+            self.assertTrue(app.app.test_client().get("/current").get_json()["dark_only"])
+            app.app.test_client().post("/settings/display", data={"visual": "bars", "visual_bg": "on", "visual_swap": "on", "clear_art": "on"})
+            self.assertTrue(app.app.test_client().get("/current").get_json()["clear_art"])
+            self.assertTrue(app.display["dark_only"] and app.display["visual_swap"])       # kept for later
+            app.app.test_client().post("/settings/display", data={"visual": "wave"})
+            self.assertFalse(app.display["dark_only"] or app.display["visual_swap"])
+            app.set_display(visual="wave", visual_bg=True)
+            restart.reset_mock()
             app.display["visual_bg"] = False
             app.load_persisted_state()
             self.assertTrue(app.display["visual_bg"])
-            self.assertEqual(restart.call_count, 1)
+            restart.assert_not_called()
             proc = mock.Mock(stdout=["[1]\n", "[42]\n"])
             with mock.patch.object(app, "filter_proc", proc):
                 stream = app.levels.watch()
@@ -617,7 +670,7 @@ class NoiseFilterTests(Base):
             self.assertEqual(app.levels.watchers, 0)
             app.mic_filter["on"] = True
             app.set_display(visual="off")
-            self.assertEqual(restart.call_count, 1)              # the filter still needs it
+            restart.assert_not_called()                          # the filter still needs it
         app.filter_changed.clear()
 
     def test_on_off_reset(self):
@@ -626,11 +679,11 @@ class NoiseFilterTests(Base):
             return c.post("/api/device/mic-filter", json={"action": action}).get_json()
         with mock.patch.object(app, "terminate_songrec") as restart:
             self.assertIn("Calibrate", do("on")["error"])
-            app.mic_test.on_calibrated([300.0], {"raw": [40.0]})
+            app.mic_test.on_calibrated([300.0], [], {"raw": [40.0]})
             self.assertTrue(app.mic_filter["on"])
             self.assertFalse(do("off")["filter"]["on"])
             self.assertTrue(do("on")["filter"]["on"])
-            app.mic_filter.update(on=False, tones=[], time=0, quiet={})
+            app.mic_filter.update(on=False, tones=[], time=0, quiet={}, combs=[])
             app.load_filter()                    # as after a restart
             self.assertEqual((app.mic_filter["on"], app.mic_filter["tones"]), (True, [300.0]))
             self.assertEqual(app.mic_filter["quiet"], {"raw": [40.0]})
@@ -954,14 +1007,14 @@ class RouteTests(Base):
     def test_pages(self):
         app.history.append({"title": "A", "artist": "X", "genre": "Rock", "time": int(time.time())})
         for url in ("/", "/history", "/stats?range=all", "/current", "/api/recent"):
-            self.assertEqual(self.c.get(url).status_code, 200, url)
+            self.assertEqual(app.app.test_client().get(url).status_code, 200, url)
 
     def test_bundled_fonts(self):
-        css = self.c.get("/fonts/fonts.css")
+        css = app.app.test_client().get("/fonts/fonts.css")
         self.assertEqual((css.status_code, css.mimetype), (200, "text/css"))
         text = css.get_data(as_text=True)
         for f in __import__("re").findall(r"/fonts/([a-z0-9-]+\.woff2)", text):
-            r = self.c.get("/fonts/" + f)
+            r = app.app.test_client().get("/fonts/" + f)
             self.assertEqual((r.status_code, r.mimetype), (200, "font/woff2"), f)
             self.assertTrue(r.data.startswith(b"wOF2"), f)
         for name, stack in app.FONTS.values():
@@ -969,26 +1022,26 @@ class RouteTests(Base):
             if "Variable" in first or first == "'Bebas Neue'":
                 self.assertIn("font-family: %s;" % first, text, name)
         self.assertEqual(len(app.FONTS) % 2, 0)   # two to a row on the settings page
-        self.assertEqual(self.c.get("/fonts/..%2Fapp.py").status_code, 404)
-        self.assertEqual(self.c.get("/fonts/x.py").status_code, 404)
+        self.assertEqual(app.app.test_client().get("/fonts/..%2Fapp.py").status_code, 404)
+        self.assertEqual(app.app.test_client().get("/fonts/x.py").status_code, 404)
 
     def test_wrong_host(self):
-        self.assertEqual(self.c.get("/", headers={"Host": "evil.com"}).status_code, 421)
+        self.assertEqual(app.app.test_client().get("/", headers={"Host": "evil.com"}).status_code, 421)
 
     def test_screen_only(self):
-        r = self.c.post("/api/device/fix-wifi", json={}, environ_base={"REMOTE_ADDR": "192.168.1.9"})
+        r = app.app.test_client().post("/api/device/fix-wifi", json={}, environ_base={"REMOTE_ADDR": "192.168.1.9"})
         self.assertEqual(r.status_code, 403)
-        r = self.c.post("/api/device/fix-wifi", data={"x": "1"})
+        r = app.app.test_client().post("/api/device/fix-wifi", data={"x": "1"})
         self.assertEqual(r.status_code, 403)
 
     def test_reboot_from_the_site(self):
         away = {"REMOTE_ADDR": "192.168.1.9"}
         with mock.patch.object(app.wifi, "reboot", return_value=None) as reboot:
-            self.assertEqual(self.c.post("/api/device/reboot", data={"x": "1"}, environ_base=away).status_code, 403)
+            self.assertEqual(app.app.test_client().post("/api/device/reboot", data={"x": "1"}, environ_base=away).status_code, 403)
             with mock.patch.object(app.wifi, "in_setup", return_value=True):
-                self.assertEqual(self.c.post("/api/device/reboot", json={}, environ_base=away).status_code, 403)
+                self.assertEqual(app.app.test_client().post("/api/device/reboot", json={}, environ_base=away).status_code, 403)
             reboot.assert_not_called()
-            self.assertEqual(self.c.post("/api/device/reboot", json={}, environ_base=away).get_json(), {"ok": True})
+            self.assertEqual(app.app.test_client().post("/api/device/reboot", json={}, environ_base=away).get_json(), {"ok": True})
             reboot.assert_called_once()
 
     def test_called_pi_only_on_a_pi(self):
@@ -1005,7 +1058,7 @@ class RouteTests(Base):
         import re
         for name, other in (("device", "Pi"), ("Pi", "device")):
             with mock.patch.object(app.wifi, "DEVICE", name):
-                page = self.c.get("/").get_data(as_text=True)
+                page = app.app.test_client().get("/").get_data(as_text=True)
             seen = re.sub(r"(?m)^\s*(//|/\*).*$|\s//\s.*$", "", page)
             self.assertIn("Restarts the " + name, seen)
             self.assertNotRegex(seen, r"[Tt]he %s\b" % other)
@@ -1033,38 +1086,38 @@ class ArtTests(Base):
             self.assertTrue(app.cache_art(url))   # once
         self.assertEqual(fetch.call_count, 1)
         app.accept_track(app.parse_track(shazam_line("Song", "X")))
-        d = self.c.get("/current").get_json()
+        d = app.app.test_client().get("/current").get_json()
         self.assertEqual(d["album_art"], "/art/" + app.art_name(url))
         self.assertEqual(d["art_id"], url)   # the kiosk sees the same song, not a new one
-        r = self.c.get(d["album_art"])
+        r = app.app.test_client().get(d["album_art"])
         self.assertEqual((r.status_code, r.mimetype, r.data), (200, "image/jpeg", JPEG))
-        self.assertEqual(self.c.get("/api/recent").get_json()["items"][0]["album_art"], d["album_art"])
-        self.assertEqual(self.c.get("/art/../app.py").status_code, 404)
+        self.assertEqual(app.app.test_client().get("/api/recent").get_json()["items"][0]["album_art"], d["album_art"])
+        self.assertEqual(app.app.test_client().get("/art/../app.py").status_code, 404)
 
     def test_failed_download_keeps_link(self):
         with mock.patch.object(app, "fetch_image", side_effect=OSError("offline")):
             self.assertFalse(app.cache_art("https://example.com/1.jpg"))
         app.accept_track(app.parse_track(shazam_line("Song", "X")))
-        self.assertEqual(self.c.get("/current").get_json()["album_art"], "https://example.com/1.jpg")
+        self.assertEqual(app.app.test_client().get("/current").get_json()["album_art"], "https://example.com/1.jpg")
 
     def test_own_cover_upload_and_reset(self):
         app.accept_track(app.parse_track(shazam_line("Song", "X")), now=1000)
         h = {"X-Requested-With": "fetch"}
-        bad = self.c.post("/history/art", headers=h, data={"time": "1000", "title": "Song",
+        bad = app.app.test_client().post("/history/art", headers=h, data={"time": "1000", "title": "Song",
                           "image": (io.BytesIO(b"not an image"), "x.txt")})
         self.assertFalse(bad.get_json()["ok"])
-        r = self.c.post("/history/art", headers=h, data={"time": "1000", "title": "Song",
+        r = app.app.test_client().post("/history/art", headers=h, data={"time": "1000", "title": "Song",
                         "image": (io.BytesIO(PNG), "cover.png")})
         self.assertTrue(r.get_json()["ok"])
-        d = self.c.get("/current").get_json()
+        d = app.app.test_client().get("/current").get_json()
         self.assertTrue(d["album_art"].startswith("/art/c"))
         self.assertEqual(d["joecolor"], {})
-        self.assertEqual(self.c.get(d["album_art"]).mimetype, "image/png")
-        html = self.c.get("/history").get_data(as_text=True)
+        self.assertEqual(app.app.test_client().get(d["album_art"]).mimetype, "image/png")
+        html = app.app.test_client().get("/history").get_data(as_text=True)
         self.assertIn(d["album_art"], html)
         self.assertIn("Use Shazam's Album Art", html)
-        self.c.post("/history/art", headers=h, data={"time": "1000", "title": "Song", "action": "reset"})
-        self.assertEqual(self.c.get("/current").get_json()["album_art"], "https://example.com/1.jpg")
+        app.app.test_client().post("/history/art", headers=h, data={"time": "1000", "title": "Song", "action": "reset"})
+        self.assertEqual(app.app.test_client().get("/current").get_json()["album_art"], "https://example.com/1.jpg")
         self.assertFalse(os.path.exists(os.path.join(app.ART_DIR, d["album_art"][5:])))
 
     def test_versions_kept_and_picked(self):
@@ -1073,9 +1126,9 @@ class ArtTests(Base):
         app.accept_track(app.parse_track(shazam_line("Song", "Band", key="1")), now=1020)
         self.assertEqual(len(app.history), 1)
         self.assertEqual([v["key"] for v in app.history[0]["versions"]], ["2"])
-        html = self.c.get("/history").get_data(as_text=True)
+        html = app.app.test_client().get("/history").get_data(as_text=True)
         self.assertIn("Album Art &amp; Version", html)
-        r = self.c.post("/history/version", headers={"X-Requested-With": "fetch"},
+        r = app.app.test_client().post("/history/version", headers={"X-Requested-With": "fetch"},
                         data={"time": "1000", "title": "Song", "index": "0"})
         self.assertTrue(r.get_json()["ok"])
         e = app.history[0]
@@ -1131,7 +1184,7 @@ class RecentRevTests(Base):
 
     def rev(self, now):
         with mock.patch.object(app.time, "time", return_value=now):
-            return self.c.get("/current").get_json()["idle"]["rev"]
+            return app.app.test_client().get("/current").get_json()["idle"]["rev"]
 
     def test_minute_tick_only_for_sliding_ranges(self):
         self.assertEqual(self.rev(1000), self.rev(1100))   # latest: nothing slides
@@ -1256,8 +1309,8 @@ class CoverSuggestTests(Base):
         t["album_art"] = "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/a.jpg/400x400cc.jpg"
         app.accept_track(t, now=1000)
         with mock.patch.object(app, "_get_json", side_effect=self.answers) as get:
-            d = self.c.get("/history/art/suggest?time=1000&title=Song").get_json()
-            self.c.get("/history/art/suggest?time=1000&title=Song")   # kept for an hour
+            d = app.app.test_client().get("/history/art/suggest?time=1000&title=Song").get_json()
+            app.app.test_client().get("/history/art/suggest?time=1000&title=Song")   # kept for an hour
         self.assertEqual(get.call_count, 3)
         self.assertTrue(d["ok"])
         # The cover showing (the same image as Apple's lookup) is left out; one each otherwise.
@@ -1267,14 +1320,14 @@ class CoverSuggestTests(Base):
                          "https://is2-ssl.mzstatic.com/image/thumb/Music/v4/bb/b.jpg/600x600bb.jpg")
         self.assertEqual(d["covers"][0]["thumb"],
                          "https://is2-ssl.mzstatic.com/image/thumb/Music/v4/bb/b.jpg/200x200bb.jpg")
-        self.assertFalse(self.c.get("/history/art/suggest?time=5&title=Song").get_json()["ok"])
-        html = self.c.get("/history").get_data(as_text=True)
+        self.assertFalse(app.app.test_client().get("/history/art/suggest?time=5&title=Song").get_json()["ok"])
+        html = app.app.test_client().get("/history").get_data(as_text=True)
         self.assertIn('class="suggest" data-time="1000"', html)
 
     def test_suggestions_offline(self):
         app.accept_track(app.parse_track(shazam_line("Song", "Band")), now=1000)
         with mock.patch.object(app, "_get_json", side_effect=OSError("offline")):
-            d = self.c.get("/history/art/suggest?time=1000&title=Song").get_json()
+            d = app.app.test_client().get("/history/art/suggest?time=1000&title=Song").get_json()
         self.assertEqual(d, {"ok": True, "covers": []})
 
 

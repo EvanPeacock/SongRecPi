@@ -17,7 +17,7 @@ import threading
 import time
 from collections import deque
 from operator import mul
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import micfilter
 
@@ -95,7 +95,9 @@ class MicTest:
         self.last_read = -math.inf
         self.thread: Optional[threading.Thread] = None
         self.tones: Optional[List[float]] = None         # the noise filter's (None: off)
-        self.on_calibrated: Callable[[List[float], Dict[str, List[float]]], None] = lambda tones, quiet: None
+        self.combs: List[int] = []                       # ...and its hum filters
+        self.on_calibrated: Callable[[List[float], List[int], Dict[str, List[float]]], None] = \
+            lambda tones, combs, quiet: None
         self.message = ""                                # how the last calibration went
         self._reset()
 
@@ -111,9 +113,9 @@ class MicTest:
         self.analyzing = False
         self.message = ""
 
-    def set_filter(self, tones: Optional[List[float]]):
+    def set_filter(self, tones: Optional[List[float]], combs: Sequence[int] = ()):
         """The noise filter to hear the mic through (None: as it is). The noise starts over."""
-        self.tones = None if tones is None else list(tones)
+        self.tones, self.combs = None if tones is None else list(tones), list(combs)
         self.levels.clear()
         self.peaks.clear()
 
@@ -140,13 +142,15 @@ class MicTest:
             if levels[len(levels) * 9 // 10] - levels[len(levels) // 10] > STEADY_DB:
                 self.message = "It wasn't quiet enough. Try again without music or talking."
                 return
-            tones = micfilter.analyze(samples)
+            tones, combs = micfilter.analyze(samples, self.combs)
             before = db(block_stats(samples[RATE:])[2])
-            after = db(block_stats(micfilter.make_filter(tones)(samples)[RATE:])[2])
+            after = db(block_stats(micfilter.make_filter(tones, combs)(samples)[RATE * 3:])[2])
+            what = ["low rumble"] + [{1000: "USB whine"}.get(c, "%d Hz hum" % c) for c in combs]
+            if tones:
+                what.append("%d steady tone%s" % (len(tones), "" if len(tones) == 1 else "s"))
             self.message = "Removed %s: noise went from %d to %d dB." % (
-                "low rumble" if not tones else "low rumble and %d steady tone%s" % (len(tones), "" if len(tones) == 1 else "s"),
-                round(before), round(after))
-            self.on_calibrated(tones, micfilter.room_levels(samples, tones))
+                " and ".join([", ".join(what[:-1]), what[-1]] if len(what) > 1 else what), round(before), round(after))
+            self.on_calibrated(tones, combs, micfilter.room_levels(samples, tones, combs))
         except Exception as e:
             self.message = "The calibration didn't work (%s)." % e
         finally:
@@ -214,7 +218,7 @@ class MicTest:
                 return
             self.error = ""
             second: List[int] = []
-            tones, run = None, None
+            setup, run = (None, []), None
             while len(data) == BLOCK * 2 and time.monotonic() - self.last_read < HOLD_SECS:
                 samples = array.array("h")
                 samples.frombytes(data)
@@ -227,9 +231,9 @@ class MicTest:
                         self.analyzing, self.recording = True, None
                         threading.Thread(target=self._calibrated, args=(recording,), name="calibrate",
                                          daemon=True).start()
-                if self.tones != tones:
-                    tones = self.tones
-                    run = None if tones is None else micfilter.make_filter(tones)
+                if (self.tones, self.combs) != setup:
+                    setup = tones, combs = self.tones, self.combs
+                    run = None if tones is None and not combs else micfilter.make_filter(tones or [], combs)
                 raw = samples if run else None
                 if run:
                     samples = run(samples)
