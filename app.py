@@ -1014,7 +1014,7 @@ def start_filter() -> bool:
             problem = str(e)
         if problem:
             log.warning("Noise filter: no virtual sound card: %s", problem)
-            filter_error = "The filter couldn't start its virtual sound card. Run update.sh on the Pi once."
+            filter_error = "The filter couldn't start its virtual sound card. Run update.sh on the %s once." % wifi.DEVICE
             return False
         time.sleep(0.5)
     filter_proc = subprocess.Popen([sys.executable, micfilter.__file__, "plughw:%d,%d" % mc[:2],
@@ -1505,8 +1505,8 @@ def update_start() -> Optional[str]:
     except (subprocess.TimeoutExpired, OSError) as e:
         return "Couldn't start the update (%s)." % e
     if proc.returncode:
-        return ("Couldn't start the update. Run update.sh on the Pi once to allow it. (%s)"
-                % (proc.stderr.strip() or proc.returncode))
+        return ("Couldn't start the update. Run update.sh on the %s once to allow it. (%s)"
+                % (wifi.DEVICE, proc.stderr.strip() or proc.returncode))
     return None
 
 
@@ -1607,7 +1607,7 @@ def host_ok(host_header: Optional[str], hostname: Optional[str] = None) -> bool:
 def check_host():
     # During Wi-Fi setup every name leads here on purpose (the captive portal).
     if not host_ok(request.host) and not wifi.in_setup():
-        return Response("Unexpected host name. Open the Pi by its name or address.\n", 421,
+        return Response("Unexpected host name. Open the %s by its name or address.\n" % wifi.DEVICE, 421,
                         mimetype="text/plain")
     return None
 
@@ -2019,7 +2019,7 @@ def history_art():
         write_art(name, data)
     except OSError:
         log.exception("Couldn't save a cover")
-        return saved("Couldn't save the Album Art on the Pi.", False, "history")
+        return saved("Couldn't save the Album Art on the %s." % wifi.DEVICE, False, "history")
     set_override(song, name)
     log.info("Own cover set: %s - %s", song["artist"], song["title"])
     return saved("New Album Art saved for “%s”." % song["title"], True, "history")
@@ -2241,7 +2241,7 @@ def settings_login():
         session.clear()
         session.permanent = True
         session["user"] = username
-        flash("Login saved. This page now asks for it (the Pi's own screen never does).", "ok")
+        flash("Login saved. This page now asks for it (the %s's own screen never does)." % wifi.DEVICE, "ok")
     return redirect(url_for("index") + "#login", code=303)
 
 
@@ -2342,7 +2342,7 @@ def logout():
 
 @app.context_processor
 def site_vars():
-    return {"accent": site["accent"], "accent_text": accent_text(site["accent"]),
+    return {"device": wifi.DEVICE, "accent": site["accent"], "accent_text": accent_text(site["accent"]),
             "services": SERVICES, "service": site["service"], "fonts": FONTS,
             "auto_update": site["auto_update"], "auto_update_hour": AUTO_UPDATE_HOUR,
             "auto_update_last": auto_update_last,
@@ -2354,7 +2354,7 @@ def site_vars():
 def wifi_add():
     error = wifi.add_network(request.form.get("ssid", ""), request.form.get("password", ""),
                              request.form.get("hidden") == "on")
-    flash(error or "Saved. The Pi will use it whenever it's in range.", "error" if error else "ok")
+    flash(error or "Saved. The %s will use it whenever it's in range." % wifi.DEVICE, "error" if error else "ok")
     return redirect(url_for("index") + "#wifi", code=303)
 
 
@@ -2496,7 +2496,8 @@ def api_device_fix_wifi():
 
 @app.route("/api/device/reboot", methods=["POST"])
 def api_device_reboot():
-    _screen_only()
+    _settings_only()
+    log.info("Reboot asked for from %s.", "the screen" if from_this_pi() else "the settings page")
     error = wifi.reboot()
     return jsonify({"error": error}) if error else jsonify({"ok": True})
 

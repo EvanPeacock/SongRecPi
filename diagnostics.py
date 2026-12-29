@@ -30,12 +30,12 @@ EVENTS_MAX = 12
 # (id, what it means, pattern). Specific on purpose: a healthy connection also logs words like
 # "timeout" ("beginning transaction (timeout in 45 seconds)") and "disconnected".
 EVENTS = [
-    ("dhcp", "The router didn't give the Pi an address",
+    ("dhcp", "The router didn't give the %s an address" % wifi.DEVICE,
      r"dhcp4 \(\w+\): (request timed out|state changed (\S+ -> )?timeout)|ip-config-unavailable"),
     ("password", "Wi-Fi password not accepted",
      r"pre-shared key may be incorrect|WRONG_KEY|reason 'no-secrets'"),
     ("notfound", "The saved Wi-Fi network wasn't found", r"reason 'ssid-not-found'"),
-    ("refused", "The router refused or didn't answer the Pi",
+    ("refused", "The router refused or didn't answer the %s" % wifi.DEVICE,
      r"CTRL-EVENT-(ASSOC|AUTH)-REJECT|reason 'supplicant-(timeout|disconnect|failed)'|association took too long"),
     ("dropped", "The Wi-Fi connection was dropped",
      r"CTRL-EVENT-DISCONNECTED (?!.*locally_generated=1)"),
@@ -45,7 +45,7 @@ EVENTS = [
     ("sdcard", "SD card errors",
      r"mmc\d: .*(error|timeout)|I/O error, dev mmcblk|EXT4-fs error|[Rr]emounting filesystem read-only"),
     ("memory", "Ran out of memory", r"Out of memory: Killed process"),
-    ("ratelimit", "Shazam asked the Pi to slow down", r"Your IP has been rate-limited"),
+    ("ratelimit", "Shazam asked the %s to slow down" % wifi.DEVICE, r"Your IP has been rate-limited"),
 ]
 _EVENTS = [(key, text, re.compile(pattern)) for key, text, pattern in EVENTS]
 
@@ -246,7 +246,7 @@ def verdict(checks: List[Dict[str, str]], events: List[Dict[str, Any]]) -> Dict[
     if bad("sdcard"):
         return {"status": "bad", "text": "The SD card is failing", "hint": "It needs a new SD card."}
     if status.get("power") == "bad":
-        return {"status": "bad", "text": "The Pi isn't getting enough power",
+        return {"status": "bad", "text": "The %s isn't getting enough power" % wifi.DEVICE,
                 "hint": "Use another power brick and cable (5V 3A)."}
     if bad("wifi"):
         if "password" in recent:
@@ -261,11 +261,11 @@ def verdict(checks: List[Dict[str, str]], events: List[Dict[str, Any]]) -> Dict[
         return {"status": "bad", "text": "Joined, but the router gave it no address",
                 "hint": "Tap Fix Wi-Fi, then restart the router."}
     if bad("router"):
-        return {"status": "bad", "text": "The router doesn't answer the Pi",
+        return {"status": "bad", "text": "The router doesn't answer the %s" % wifi.DEVICE,
                 "hint": "Tap Fix Wi-Fi, then restart the router."}
     if bad("internet"):
         return {"status": "bad", "text": "On your Wi-Fi, but it gets no internet",
-                "hint": "Check that the router isn't pausing or blocking the Pi."}
+                "hint": "Check that the router isn't pausing or blocking the %s." % wifi.DEVICE}
     if bad("names"):
         return {"status": "bad", "text": "Internet works, but name lookup (DNS) fails",
                 "hint": "Restart the router, or check its DNS setting."}

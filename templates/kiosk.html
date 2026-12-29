@@ -691,7 +691,7 @@ function applyView() {
             kind === 'nomic' ? '<span>' + MIC_OFF + 'No Mic Found</span>' :
             kind === 'busy-site' ? '<span>' + MIC_OFF + 'Mic in use on the website</span>' :
             kind === 'busy-screen' ? '<span>' + MIC_OFF + 'Mic Test is open</span>' :
-            kind === 'lost' ? '<span>' + WIFI_OFF + 'Can’t reach the Pi</span>' :
+            kind === 'lost' ? '<span>' + WIFI_OFF + 'Can’t reach the {{ device }}</span>' :
             kind === 'offline' ? '<span>' + WIFI_OFF + 'No Internet</span>' : '<span>Listening…</span>';
     }
 }
@@ -1549,16 +1549,16 @@ async function showUpdateResult() {
         if (!holdable()) return;
         await openSettingsQr();
         updateMsg(st.message);
-    } catch (e) { /* not on the Pi's own screen */ }
+    } catch (e) { /* not on the {{ device }}'s own screen */ }
 }
 
 // Wi-Fi Setup and Reboot: tap twice (the first tap says what will happen).
 const DEVICE = {
     setup:  {btn: 'setupBtn', label: 'Wi-Fi Setup', url: '/api/device/setup',
-             confirm: 'Tap Wi-Fi Setup again to start the setup network. The Pi leaves its current Wi-Fi until you pick one (or tap Cancel).',
+             confirm: 'Tap Wi-Fi Setup again to start the setup network. The {{ device }} leaves its current Wi-Fi until you pick one (or tap Cancel).',
              going: 'Starting Wi-Fi setup…'},
     reboot: {btn: 'rebootBtn', label: 'Reboot', url: '/api/device/reboot',
-             confirm: 'Tap Reboot again to restart the Pi. It takes about half a minute.',
+             confirm: 'Tap Reboot again to restart the {{ device }}. It takes about half a minute.',
              going: 'Rebooting…'},
 };
 let deviceArmed = '', deviceTimer = 0;

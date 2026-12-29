@@ -26,6 +26,18 @@ SUDO = [] if os.geteuid() == 0 or os.environ.get("NMCLI_NO_SUDO") else ["sudo", 
 connect_lock = threading.Lock()
 
 
+def device_name(model_file: str = "/proc/device-tree/model") -> str:
+    """What to call this machine in messages: "Pi" on a Raspberry Pi, "device" on anything else."""
+    try:
+        with open(model_file, encoding="utf-8", errors="replace") as f:
+            return "Pi" if "Raspberry Pi" in f.read() else "device"
+    except OSError:
+        return "device"
+
+
+DEVICE = device_name()
+
+
 def load_conf(path: str) -> Dict[str, str]:
     """Read the shared KEY="value" config (also sourced by wifi-portal-start.sh)."""
     conf = {"HOTSPOT_SSID": "SongRecPi", "HOTSPOT_PASSWORD": "songrecpi",
@@ -150,7 +162,7 @@ def forget_network(uuid: str) -> Optional[str]:
     if not match:
         return "That network isn't saved."
     if match[0]["active"]:
-        return "That's the network the Pi is using right now, so it can't be forgotten from here."
+        return "That's the network the %s is using right now, so it can't be forgotten from here." % DEVICE
     result = nmcli("connection", "delete", "uuid", uuid, sudo=True)
     if result.returncode != 0:
         return (result.stderr or result.stdout).strip() or "nmcli failed"

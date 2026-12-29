@@ -878,10 +878,39 @@ class RouteTests(Base):
         self.assertEqual(self.c.get("/", headers={"Host": "evil.com"}).status_code, 421)
 
     def test_screen_only(self):
-        r = self.c.post("/api/device/reboot", json={}, environ_base={"REMOTE_ADDR": "192.168.1.9"})
+        r = self.c.post("/api/device/fix-wifi", json={}, environ_base={"REMOTE_ADDR": "192.168.1.9"})
         self.assertEqual(r.status_code, 403)
-        r = self.c.post("/api/device/reboot", data={"x": "1"})
+        r = self.c.post("/api/device/fix-wifi", data={"x": "1"})
         self.assertEqual(r.status_code, 403)
+
+    def test_reboot_from_the_site(self):
+        away = {"REMOTE_ADDR": "192.168.1.9"}
+        with mock.patch.object(app.wifi, "reboot", return_value=None) as reboot:
+            self.assertEqual(self.c.post("/api/device/reboot", data={"x": "1"}, environ_base=away).status_code, 403)
+            with mock.patch.object(app.wifi, "in_setup", return_value=True):
+                self.assertEqual(self.c.post("/api/device/reboot", json={}, environ_base=away).status_code, 403)
+            reboot.assert_not_called()
+            self.assertEqual(self.c.post("/api/device/reboot", json={}, environ_base=away).get_json(), {"ok": True})
+            reboot.assert_called_once()
+
+    def test_called_pi_only_on_a_pi(self):
+        with tempfile.NamedTemporaryFile("w", suffix="model") as f:
+            f.write("Raspberry Pi Compute Module 4 Rev 1.1\0")
+            f.flush()
+            self.assertEqual(app.wifi.device_name(f.name), "Pi")
+            f.seek(0)
+            f.truncate()
+            f.write("Radxa ROCK 5B")
+            f.flush()
+            self.assertEqual(app.wifi.device_name(f.name), "device")
+        self.assertEqual(app.wifi.device_name("/nonexistent"), "device")
+        import re
+        for name, other in (("device", "Pi"), ("Pi", "device")):
+            with mock.patch.object(app.wifi, "DEVICE", name):
+                page = self.c.get("/").get_data(as_text=True)
+            seen = re.sub(r"(?m)^\s*(//|/\*).*$|\s//\s.*$", "", page)
+            self.assertIn("Restarts the " + name, seen)
+            self.assertNotRegex(seen, r"[Tt]he %s\b" % other)
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 40

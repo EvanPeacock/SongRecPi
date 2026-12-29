@@ -309,7 +309,7 @@
     <nav id="tabbar" aria-label="Sections">
         <a href="#history" data-group="songs">{{ icon("music") }}Songs</a>
         <a href="#display" data-group="display">{{ icon("screen") }}Screen</a>
-        <a href="#menu" data-group="pi">{{ icon("pi") }}Pi</a>
+        <a href="#menu" data-group="pi">{{ icon("pi") }}{{ device|replace("d", "D", 1) }}</a>
     </nav>
 
     <div id="shell">
@@ -321,10 +321,10 @@
             {{ item("history", "music", "History", "%d saved"|format(hist.total)) }}
             {{ item("stats", "stats", "Stats", "Plays, artists, genres") }}
         </div>
-        <h3>Pi</h3>
+        <h3>{{ device|replace("d", "D", 1) }}</h3>
         <div class="group">
-            {{ item("display", "screen", "Pi screen", "", True) }}
-            <a href="/display">{{ icon("expand") }}<span>Use as a display</span><small>Show the Pi's screen here</small></a>
+            {{ item("display", "screen", device|replace("d", "D", 1) ~ " screen", "", True) }}
+            <a href="/display">{{ icon("expand") }}<span>Use as a display</span><small>Song Recognition on this screen</small></a>
             {{ item("mic", "mic", "Microphone", "") }}
             {{ item("wifi", "wifi", "Wi-Fi", active_net or "Not in use") }}
         </div>
@@ -334,6 +334,7 @@
             {{ item("updates", "download", "Updates", "Automatic" if auto_update else "Manual") }}
             {{ item("look", "sliders", "Site look and links", services[service]) }}
             {{ item("login", "lock", "Login", "On" if login_on else "Off") }}
+            <a href="#menu" role="button" id="reboot">{{ icon("power") }}<span>Reboot</span><small>Restarts the {{ device }}</small></a>
         </div>
     </nav>
     <main>
@@ -389,8 +390,8 @@
 </svg>
 {%- endmacro %}
     <section class="panel" id="panel-display">
-        {{ title("Pi screen") }}
-        <a class="link-btn" href="/display">{{ icon("expand") }}Show the Pi's screen on this device</a>
+        {{ title(device|replace("d", "D", 1) ~ " screen") }}
+        <a class="link-btn" href="/display">{{ icon("expand") }}Show the Song Recognition screen on this device</a>
         <form method="POST" action="/settings/display" id="displayForm">
             <details class="sect" id="sect-recent" open>
             <summary>Recently Heard<small></small>{{ icon("down") }}</summary>
@@ -417,7 +418,7 @@
                     <input type="checkbox" name="flow_colors" {% if display.flow_colors %}checked{% endif %}>
                     {{ mini("flow_colors") }}
                     <span><b>In the songs' colors</b>The background and text match the songs on screen, from the
-                        same source as the song screen (Song colors, below). With several songs on screen
+                        same source as Song Recognition (Song colors, below). With several songs on screen
                         the background blends from one song's color to the next.</span>
                 </label>
                 {% endif %}
@@ -462,7 +463,7 @@
             </div>
             </details>
             <details class="sect" id="sect-song">
-            <summary>Song screen<small></small>{{ icon("down") }}</summary>
+            <summary>Song Recognition<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
             {% for value, name, desc in [
                 ("standard", "Standard", "The album art and the song in a box in the middle of the screen."),
@@ -477,7 +478,7 @@
             <h3>Progress bar</h3>
             <label class="choice">
                 <input type="checkbox" name="progress" {% if display.progress %}checked{% endif %}>
-                <span><b>Show a progress bar</b>Along the bottom of the song screen, when the song's length is known.</span>
+                <span><b>Show a progress bar</b>Along the bottom of the Song Recognition screen, when the song's length is known.</span>
             </label>
             </div>
             </details>
@@ -516,7 +517,7 @@
             <summary>Text<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
             <h3>Font</h3>
-            <p>For everything on the Pi's screen. For the first few, your phone shows the closest font it has.</p>
+            <p>For everything on the {{ device }}'s screen. For the first few, your phone shows the closest font it has.</p>
             <div class="fonts">
                 {% for value, (name, stack) in fonts.items() %}
                 <label class="choice font-choice">
@@ -577,12 +578,12 @@
                         {% for t in night_times %}<option {% if display.night_end == t %}selected{% endif %}>{{ t }}</option>{% endfor %}
                     </select>
                 </label>
-                <p>By the Pi's clock (it says {{ pi_clock }} now). A tap on the screen brings it back for a
+                <p>By the {{ device }}'s clock (it says {{ pi_clock }} now). A tap on the screen brings it back for a
                    minute; the settings screen and Wi-Fi setup always show. Screen off also switches the backlight off.</p>
             </div>
             </div>
             </details>
-            <p>Tip: hold the Pi's screen for a second to show this page's QR code, Check for Updates,
+            <p>Tip: hold the {{ device }}'s screen for a second to show this page's QR code, Check for Updates,
                Wi-Fi Setup, Diagnostics, Mic Test and Reboot.</p>
             <button type="submit" class="secondary" id="displaySave">Save</button>
         </form>
@@ -619,7 +620,7 @@
             <button type="button" class="secondary" id="diagLog" disabled>Log</button>
             <button type="button" class="secondary" id="diagAgain">Test again</button>
         </div>
-        <p>Fix Wi-Fi is only on the Pi's own screen, since it drops the connection this page uses: hold the
+        <p>Fix Wi-Fi is only on the {{ device }}'s own screen, since it drops the connection this page uses: hold the
             screen for a second, then tap Diagnostics.</p>
     </section>
 
@@ -643,7 +644,7 @@
         </div>
         <form method="POST" action="/wifi/add">
             <h3>Add a network</h3>
-            <p>It's saved and used automatically whenever it's in range, e.g. if you move the Pi.</p>
+            <p>It's saved and used automatically whenever it's in range, e.g. if you move the {{ device }}.</p>
             <input type="text" name="ssid" list="visible" placeholder="Network name" autocapitalize="none" autocorrect="off" required>
             <datalist id="visible">{% for n in visible %}<option value="{{ n.ssid }}">{% endfor %}</datalist>
             <input type="password" name="password" placeholder="Password (empty if open)">
@@ -704,9 +705,9 @@
         <form method="POST" action="/settings/updates" id="updatesForm">
             <label class="choice">
                 <input type="checkbox" name="auto_update" {% if auto_update %}checked{% endif %}>
-                <span><b>Install updates automatically</b>Every night around {{ auto_update_hour }}:00 the Pi checks
+                <span><b>Install updates automatically</b>Every night around {{ auto_update_hour }}:00 the {{ device }} checks
                     for a newer version of SongRecPi and installs it (later if a song is playing). Off: use
-                    the button above, or Check for Updates on the Pi's screen.{% if auto_update_last %} Last check: {{ auto_update_last.result }}.{% endif %}</span>
+                    the button above, or Check for Updates on the {{ device }}'s screen.{% if auto_update_last %} Last check: {{ auto_update_last.result }}.{% endif %}</span>
             </label>
         </form>
 
@@ -716,7 +717,7 @@
         {{ title("Login") }}
         <form method="POST" action="/settings/login" autocomplete="off">
             {% if login_on %}
-            <p>On: this page asks for a username and password. The Pi's own screen never does.</p>
+            <p>On: this page asks for a username and password. The {{ device }}'s own screen never does.</p>
             {% else %}
             <p>Off: anyone on your network can open this page. Set a username and password to require them.</p>
             {% endif %}
@@ -857,7 +858,7 @@
                 if (d.filter) drawFilter(d.filter, busy);
                 drawMic();
             }).catch(function () {
-                if (micRun === run) verdict('micVerdict', 'bad', 'Lost touch with the Pi', 'Trying again…');
+                if (micRun === run) verdict('micVerdict', 'bad', 'Lost touch with the {{ device }}', 'Trying again…');
             }).then(function () { setTimeout(function () { pollMic(run, started); }, 120); });
         }
         function drawMic() {
@@ -919,7 +920,7 @@
                 if (d.error && action !== 'calibrate') notice(d.error, false);
                 if (action !== 'calibrate') drawFilter(d.filter, false);
                 return d;
-            }).catch(function () { notice('Couldn\'t save: is the Pi still on the network?', false); refresh(); return {error: ''}; });
+            }).catch(function () { notice('Couldn\'t save: is the {{ device }} still on the network?', false); refresh(); return {error: ''}; });
         }
         el('filterOn').addEventListener('change', function () { filterAction(this.checked ? 'on' : 'off'); });
         el('filterReset').addEventListener('click', function () { if (confirm('Forget the calibration and turn the filter off?')) filterAction('reset'); });
@@ -998,14 +999,14 @@
                 else if (c.behind > 0) updateInfo('warn', c.behind + (c.behind === 1 ? ' new change' : ' new changes'),
                     'Latest: ' + c.latest.subject + (c.dirty ? ' (this copy has local edits, which may block it)' : ''));
                 else updateInfo('ok', 'Up to date', 'Version ' + c.current);
-            }).catch(function () { updateInfo('bad', 'Couldn\'t check for updates', 'Is the Pi still on the network?'); })
+            }).catch(function () { updateInfo('bad', 'Couldn\'t check for updates', 'Is the {{ device }} still on the network?'); })
               .then(function () { b.disabled = false; b.textContent = 'Check for updates'; });
         });
         el('updateInstall').addEventListener('click', function () {
-            if (!confirm('Install the update now? The Pi\'s screen and this site restart.')) return;
+            if (!confirm('Install the update now? The {{ device }}\'s screen and this site restart.')) return;
             var started = Date.now(), first = null;
             function buttons(off) { el('updateCheck').disabled = el('updateInstall').disabled = off; }
-            function failed(text) { buttons(false); updateInfo('bad', text, 'Check again, or restart the Pi.'); }
+            function failed(text) { buttons(false); updateInfo('bad', text, 'Check again, or restart the {{ device }}.'); }
             function watch() {
                 if (Date.now() - started > 600000) { failed('The update is taking too long'); return; }
                 fetch('/api/update', {cache: 'no-store'}).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (d) {
@@ -1013,18 +1014,42 @@
                     if (!st || st.time === first) return true;               // the last update's result: ours hasn't begun
                     if (st.state === 'failed') { failed(st.message); return false; }
                     if (st.state === 'done') { location.reload(); return false; }
-                    updateInfo('warn', st.message, 'Keep the Pi plugged in.');
+                    updateInfo('warn', st.message, 'Keep the {{ device }} plugged in.');
                     return true;
                 }).catch(function () { return true; })                       // the app restarts on the way
                   .then(function (again) { if (again) setTimeout(watch, 2000); });
             }
             buttons(true);
-            updateInfo('warn', 'Starting the update…', 'Keep the Pi plugged in.');
+            updateInfo('warn', 'Starting the update…', 'Keep the {{ device }} plugged in.');
             fetch('/api/update', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (d) {
                 first = d.status ? d.status.time : null;
                 return post('/api/update/install');
             }).then(function (d) { if (d.error) failed(d.error); else watch(); })
               .catch(function () { failed('Couldn\'t start the update'); });
+        });
+        // Reboot: ask, then wait for it to go away and come back
+        var rebooting = false;
+        el('reboot').addEventListener('click', function (e) {
+            e.preventDefault();
+            if (rebooting || !confirm('Reboot the {{ device }} now? Songs aren\'t recognized until it\'s back, in about a minute.')) return;
+            rebooting = true;
+            var info = el('reboot').querySelector('small'), started = Date.now(), gone = false;
+            function done(text, message) { rebooting = false; info.textContent = text; if (message) notice(message, false); }
+            function watch() {
+                if (!gone && Date.now() - started > 60000) { done('Restarts the {{ device }}', 'The {{ device }} didn\'t reboot. Try again.'); return; }
+                if (Date.now() - started > 300000) { done('Not back yet', 'The {{ device }} isn\'t back yet. Check its screen and power.'); return; }
+                var stop = window.AbortController ? new AbortController() : null;
+                var late = setTimeout(function () { if (stop) stop.abort(); }, 4000);      // a machine that's off never answers
+                fetch('/current', {cache: 'no-store', signal: stop ? stop.signal : undefined}).then(function (r) {
+                    if (!r.ok) throw 0;
+                    if (gone) { location.reload(); return; }
+                    setTimeout(watch, 1000);
+                }).catch(function () { gone = true; info.textContent = 'Starting up…'; setTimeout(watch, 2000); })
+                  .then(function () { clearTimeout(late); });
+            }
+            info.textContent = 'Rebooting…';
+            post('/api/device/reboot').then(function (d) { if (d.error) done('Restarts the {{ device }}', d.error); else watch(); })
+                .catch(function () { done('Restarts the {{ device }}', 'Couldn\'t reboot: is the {{ device }} still on the network?'); });
         });
         el('diagAgain').addEventListener('click', runDiag);
         el('diagLog').addEventListener('click', function () { diagShowLog = !diagShowLog; renderDiag(); });
@@ -1078,7 +1103,7 @@
             return fetch(form.action, {method: 'POST', body: body, headers: {'X-Requested-With': 'fetch'}})
                 .then(function (r) { if (!r.ok) throw 0; return r.json(); })
                 .then(function (d) { notice(d.message, d.ok); return d; })
-                .catch(function () { notice('Couldn\'t save: is the Pi still on the network?', false); return {ok: false}; });
+                .catch(function () { notice('Couldn\'t save: is the {{ device }} still on the network?', false); return {ok: false}; });
         }
         // Re-render History (and the Blocked list), keeping the same days open. A day is known by its
         // label ("Yesterday", "Mon, Dec 8"), not the whole heading: its song count changes on Block.
@@ -1153,7 +1178,7 @@
                 return fetch(f.action, {method: 'POST', body: body, headers: {'X-Requested-With': 'fetch'}});
             }).then(function (r) { if (!r.ok) throw r.status; return r.json(); })
               .then(function (d) { notice(d.message, d.ok); if (d.ok) { reloadHistory(); reloadStats(); refresh(); } })
-              .catch(function (s) { notice(s === 413 ? 'That image is too big (10 MB at most).' : 'Couldn\'t save: is the Pi still on the network?', false); });
+              .catch(function (s) { notice(s === 413 ? 'That image is too big (10 MB at most).' : 'Couldn\'t save: is the {{ device }} still on the network?', false); });
         });
         function submitForm(form) {   // like form.submit(), but through the handler above
             if (form.requestSubmit) form.requestSubmit(); else form.submit();
@@ -1197,7 +1222,7 @@
                 fetch('/history/art', {method: 'POST', body: body, headers: {'X-Requested-With': 'fetch'}})
                     .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
                     .then(function (d) { notice(d.message, d.ok); if (d.ok) { reloadHistory(); reloadStats(); refresh(); } })
-                    .catch(function () { notice('Couldn\'t save: is the Pi still on the network?', false); })
+                    .catch(function () { notice('Couldn\'t save: is the {{ device }} still on the network?', false); })
                     .then(function () { sg.querySelectorAll('.covers button').forEach(function (b) { b.disabled = false; }); });
                 return;
             }
@@ -1282,7 +1307,7 @@
                         if (!grid.children.length) say('No other Album Art found. You can still use your own below.');
                     });
                 })
-                .catch(function () { delete sg.dataset.loaded; say('Couldn\'t look for Album Art just now (is the Pi online?).'); });
+                .catch(function () { delete sg.dataset.loaded; say('Couldn\'t look for Album Art just now (is the {{ device }} online?).'); });
         }
         document.getElementById('historyList').addEventListener('change', function (e) {
             if (e.target.matches('.file-pick input')) {
