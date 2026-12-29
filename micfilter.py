@@ -190,9 +190,13 @@ class Meter:
     What comes out starts with how likely it is that anything is playing (from the overall level,
     against the quietest it has been); the screen fades with it, unless songrec has just heard the
     song: a quiet track can be hard to tell from a cheap mic's noise. For that, one block a second
-    is measured even when no screen is watching."""
+    is measured even when no screen is watching.
 
-    def __init__(self, filtered: bool = False):
+    `zero` is what each band is in the quiet room, from the calibration (room_levels): with it,
+    silence is known instead of guessed."""
+
+    def __init__(self, filtered: bool = False, zero: Optional[Sequence[float]] = None):
+        self.zero = list(zero) if zero and len(zero) == BANDS else None
         # The waveform never has the lowest sounds: with mains hum in them it would always be the
         # same wave, two turns of it.
         self.clean = None if filtered else make_filter([])
@@ -218,8 +222,20 @@ class Meter:
         if mode == "wave":
             if self.clean:
                 self.clean_tail = (self.clean_tail + self.clean(samples))[-METER_SIZE:]
-            return [playing] + self.wave(self.clean_tail if self.clean else self.tail)
-        return [playing] + [round(100 * self.scaled(d, self.usual[i], self.loud[i])) for i, d in enumerate(dbs)]
+            wave = self.wave(self.clean_tail if self.clean else self.tail)
+            if self.zero:
+                share = self.over(sum(dbs) / BANDS, sum(self.zero) / BANDS, 0.5, 3)
+                wave = [round(v * share) for v in wave]
+            return [playing] + wave
+        bands = [self.scaled(d, u, l) for d, u, l in zip(dbs, self.usual, self.loud)]
+        if self.zero:
+            bands = [v * self.over(d, z, 1, 6) for v, d, z in zip(bands, dbs, self.zero)]
+        return [playing] + [round(100 * v) for v in bands]
+
+    @staticmethod
+    def over(now: float, zero: float, start: float, full: float) -> float:
+        """0..1: how far something is above silence, from `start` dB over it to `full`."""
+        return max(0.0, min(1.0, (now - zero - start) / (full - start)))
 
     def spectrum(self) -> List[float]:
         """The strength of each band, in dB."""
@@ -237,7 +253,8 @@ class Meter:
         now = sum(dbs) / len(dbs)
         if not self.usual:
             self.usual, self.loud = list(dbs), [d + 10 for d in dbs]
-            self.level, self.quiet = now, now - 3                  # it may have started mid-song
+            self.level = now
+            self.quiet = sum(self.zero) / BANDS if self.zero else now - 3      # it may have started mid-song
         slow = 1 - math.exp(-secs / 3)
         self.usual = [u + (d - u) * slow for u, d in zip(self.usual, dbs)]
         self.loud = [max(d, u + 10 + (l - u - 10) * math.exp(-secs / 6)) for d, l, u in zip(dbs, self.loud, self.usual)]
@@ -270,11 +287,25 @@ class Meter:
         return [round(p * height / peak) for p in points]
 
 
+def room_levels(samples: array.array, tones: Sequence[float]) -> Dict[str, List[float]]:
+    """What each band is in some seconds of silence, with the filter on and off (Meter's zero)."""
+    out = {}
+    for name, sound in (("filtered", make_filter(tones)(samples)), ("raw", samples)):
+        meter = Meter(name == "filtered")
+        rows = []
+        for i in range(RATE, len(sound) - METER_SIZE, BLOCK * 2):          # from 1 s: the filter settles
+            meter.tail = array.array("h", sound[i:i + METER_SIZE])
+            rows.append(meter.spectrum())
+        out[name] = [round(sum(v) / len(v), 1) for v in zip(*rows)]
+    return out
+
+
 # ----- The program: mic -> filter -> virtual sound card -------------------------------
 def main(argv: List[str]) -> int:
     device, tones = argv[1], json.loads(argv[2])
     run = None if tones is None else make_filter([float(t) for t in tones])
-    meter, mode = Meter(filtered=run is not None), [""]
+    zero = json.loads(argv[3]) if len(argv) > 3 else None
+    meter, mode = Meter(filtered=run is not None, zero=zero), [""]
 
     def listen():                                   # what app.py asks for
         for line in sys.stdin:

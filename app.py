@@ -953,7 +953,7 @@ def terminate_songrec():
 # (snd-aloop) is loaded when it's first needed, at the end of the list so it's nobody's default.
 FILTER_MODULE = ["modprobe", "snd-aloop", "index=7", "id=" + micfilter.CARD, "pcm_substreams=1"]
 FILTER_DEVICE = "alsa:plughw:CARD=%s,DEV=1" % micfilter.CARD
-mic_filter: Dict[str, Any] = {"on": False, "tones": [], "time": 0}    # time: calibrated (0: never)
+mic_filter: Dict[str, Any] = {"on": False, "tones": [], "time": 0, "quiet": {}}    # time: calibrated (0: never)
 filter_proc: Optional[subprocess.Popen] = None
 filter_error = ""
 filter_changed = threading.Event()       # songrec was stopped for this, it didn't crash
@@ -963,7 +963,8 @@ def load_filter():
     d = _load_json("mic_filter.json", {})
     if isinstance(d, dict) and isinstance(d.get("tones"), list) and isinstance(d.get("time"), int):
         tones = [float(t) for t in d["tones"] if isinstance(t, (int, float))]
-        mic_filter.update(on=d.get("on") is True and d["time"] > 0, tones=tones[:micfilter.MAX_NOTCHES], time=d["time"])
+        mic_filter.update(on=d.get("on") is True and d["time"] > 0, tones=tones[:micfilter.MAX_NOTCHES], time=d["time"],
+                          quiet=d["quiet"] if isinstance(d.get("quiet"), dict) else {})
     mic_test.set_filter(mic_filter["tones"] if mic_filter["on"] else None)
 
 
@@ -1057,7 +1058,8 @@ def start_filter() -> bool:
             return False
         time.sleep(0.5)
     filter_proc = subprocess.Popen([sys.executable, micfilter.__file__, "plughw:%d,%d" % mc[:2],
-                                    json.dumps(mic_filter["tones"] if mic_filter["on"] else None)],
+                                    json.dumps(mic_filter["tones"] if mic_filter["on"] else None),
+                                    json.dumps(mic_filter["quiet"].get("filtered" if mic_filter["on"] else "raw"))],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     threading.Thread(target=levels.read, args=(filter_proc,), name="levels", daemon=True).start()
     levels.ask()
@@ -2521,7 +2523,7 @@ def api_device_mic():
     return jsonify(out)
 
 
-mic_test.on_calibrated = lambda tones: set_filter(on=True, tones=tones, time=int(time.time()))
+mic_test.on_calibrated = lambda tones, quiet: set_filter(on=True, tones=tones, time=int(time.time()), quiet=quiet)
 
 
 @app.route("/api/device/mic-filter", methods=["POST"])
@@ -2543,7 +2545,7 @@ def api_device_mic_filter():
         set_filter(on=False)
     elif action == "reset":
         mic_test.message = ""
-        set_filter(on=False, tones=[], time=0)
+        set_filter(on=False, tones=[], time=0, quiet={})
     else:
         abort(400)
     return jsonify({"error": error, "filter": filter_state()})

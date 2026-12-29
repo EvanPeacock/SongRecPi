@@ -95,7 +95,7 @@ class MicTest:
         self.last_read = -math.inf
         self.thread: Optional[threading.Thread] = None
         self.tones: Optional[List[float]] = None         # the noise filter's (None: off)
-        self.on_calibrated: Callable[[List[float]], None] = lambda tones: None
+        self.on_calibrated: Callable[[List[float], Dict[str, List[float]]], None] = lambda tones, quiet: None
         self.message = ""                                # how the last calibration went
         self._reset()
 
@@ -146,7 +146,7 @@ class MicTest:
             self.message = "Removed %s: noise went from %d to %d dB." % (
                 "low rumble" if not tones else "low rumble and %d steady tone%s" % (len(tones), "" if len(tones) == 1 else "s"),
                 round(before), round(after))
-            self.on_calibrated(tones)
+            self.on_calibrated(tones, micfilter.room_levels(samples, tones))
         except Exception as e:
             self.message = "The calibration didn't work (%s)." % e
         finally:

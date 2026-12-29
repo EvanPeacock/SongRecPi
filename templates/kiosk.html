@@ -201,6 +201,8 @@ body.vis-bars .track-info, body.vis-wave .track-info { backdrop-filter:none !imp
 }
 body.vis-bg #visOver { display:flex; }
 body.vis-bg.view-song #visOver { opacity:1; }
+/* Layers of their own: a new edge then only cuts them, instead of painting text and cover again */
+#visOver #panel, #visOver #progress { will-change:transform; }
 body.vis-bg #vis { display:none; }
 body.has-progress #visOver { padding-bottom:28px; }      /* as body's */
 body.song-big #visOver { padding:10px; }
@@ -820,6 +822,7 @@ function render(data) {
         resetLayoutAllowances();       // without the dark box there's more room
         fitPanel();
         if (visBg && visKind) cutOver();
+        visTimes = [];
     }
     reflOn = data.flow_reflections !== false;
     if ((data.night || '') !== night) { night = data.night || ''; nightWakeUntil = 0; }
@@ -1033,6 +1036,7 @@ function swapTrack(data, newId) {
 let visSource = null, visKind = '', visTarget = [], visNow = [], visFrame = 0, visLast = 0, visColor = '#fff';
 let visHeard = false;            // songrec matched the song within the last VIS_HEARD_SECS
 const VIS_HEARD_SECS = 60;
+let visTimes = [];               // of the first frames, to report how smoothly they draw (null: done)
 function runVisual() {
     const kind = visual !== 'off' && view === 'song' && !qrOpen && !document.hidden && !(night === 'blank' && nightShown()) ? visual : '';
     if (kind) visColor = getComputedStyle(document.getElementById('trackTitle')).color;     // it changes with the song
@@ -1043,6 +1047,7 @@ function runVisual() {
     visKind = kind;
     visTarget = visTarget.map(() => 0);
     if (!kind) return;
+    visTimes = [];
     if (visBg) cutOver();
     visSource = new EventSource('/api/levels');
     visSource.onmessage = (e) => {
@@ -1060,6 +1065,7 @@ function drawVisual(t) {
     if (!visKind) return;
     const dt = Math.min(100, Math.max(0, t - visLast));
     visLast = t;
+    if (visTimes && visTimes.push(t) > 240) { reportFrames(visTimes.slice(60)); visTimes = null; }
     if (visNow.length !== visTarget.length) visNow = visTarget.map(() => 0);
     const up = 1 - Math.exp(-dt / (visBg ? 60 : 35)), down = 1 - Math.exp(-dt / (visBg ? 260 : 130));   // calmer full screen
     let moving = false;
@@ -1070,6 +1076,7 @@ function drawVisual(t) {
     });
     if (visBg) cutOver(); else drawCanvas();
     if (moving) visFrame = requestAnimationFrame(drawVisual);         // else the next levels start it again
+    else if (visTimes) visTimes = [];
 }
 // "Show in background": #visOver is what's above the bars or the wave
 function cutOver() {
@@ -1468,7 +1475,7 @@ function applyFlowColors() {
     });
 }
 
-// How smoothly a glide drew, for /api/kiosk/frames: frames, rate, the slowest frame, and how
+// How smoothly a glide (or a visualization) drew, for /api/kiosk/frames: frames, rate, the slowest frame, and how
 // many frames took over 1.5 refreshes (each one is a visible hitch).
 function reportFrames(times) {
     if (MIRROR || times.length < 3) return;

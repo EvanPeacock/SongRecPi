@@ -442,7 +442,7 @@ class NoiseFilterTests(Base):
         return array.array("h", (int(v) for v in out))
 
     def tearDown(self):
-        app.mic_filter.update(on=False, tones=[], time=0)
+        app.mic_filter.update(on=False, tones=[], time=0, quiet={})
         app.mic_test.set_filter(None)
 
     def test_finds_steady_tones_only(self):
@@ -466,10 +466,12 @@ class NoiseFilterTests(Base):
     def test_calibration(self):
         test = mictest.MicTest()
         got = []
-        test.on_calibrated = got.append
+        test.on_calibrated = lambda tones, quiet: got.append(tones) or levels.append(quiet)
+        levels = []
         test._calibrated(self.sound([(300, 80)]))
         self.assertEqual([round(t) for t in got[0]], [300])
         self.assertIn("1 steady tone:", test.message)
+        self.assertEqual([len(levels[0][k]) for k in ("filtered", "raw")], [micfilter.BANDS] * 2)
         test._calibrated(self.sound([], secs=5) + self.sound([(700, 6000)], secs=5))
         self.assertEqual(len(got), 1)
         self.assertIn("quiet", test.message)
@@ -555,6 +557,23 @@ class NoiseFilterTests(Base):
             self.assertIn(turns, (15, 16, 17))                   # the 1 kHz tone, not the 60 Hz hum
         self.assertGreaterEqual(micfilter.Meter(True).edges[0] * micfilter.RATE / micfilter.METER_SIZE, 215)
 
+    def test_calibrated_zero(self):
+        def blocks(sound):
+            return [sound[i:i + 800] for i in range(0, len(sound) - 799, 800)]
+        room = self.sound([(60, 900), (300, 300)], secs=6)
+        beat = self.sound([(60, 900), (300, 300), (1000, 2000)], secs=0.15) + room[:5600]
+        zero = micfilter.room_levels(room, [300.0])
+        for filtered in (False, True):
+            run = micfilter.make_filter([300.0]) if filtered else lambda b: b
+            for mode in ("bars", "wave"):
+                meter = micfilter.Meter(filtered, zero["filtered" if filtered else "raw"])
+                got = [meter.measure(mode, run(b)) for b in blocks(room)][100:]
+                still = [abs(v) for row in got for v in row[1:]]
+                self.assertLess(sum(still) / len(still), 4, mode)            # silence is flat, whatever the screen thinks
+                self.assertLess(max(row[0] for row in got), 40)
+                got = [meter.measure(mode, run(b)) for b in blocks(beat) * 6]
+                self.assertGreater(max(max(row[1:]) for row in got), 70, mode)
+
     def test_levels_come_out_when_asked_for(self):
         import subprocess
         with tempfile.TemporaryDirectory() as d:
@@ -607,13 +626,14 @@ class NoiseFilterTests(Base):
             return c.post("/api/device/mic-filter", json={"action": action}).get_json()
         with mock.patch.object(app, "terminate_songrec") as restart:
             self.assertIn("Calibrate", do("on")["error"])
-            app.mic_test.on_calibrated([300.0])
+            app.mic_test.on_calibrated([300.0], {"raw": [40.0]})
             self.assertTrue(app.mic_filter["on"])
             self.assertFalse(do("off")["filter"]["on"])
             self.assertTrue(do("on")["filter"]["on"])
-            app.mic_filter.update(on=False, tones=[], time=0)
+            app.mic_filter.update(on=False, tones=[], time=0, quiet={})
             app.load_filter()                    # as after a restart
             self.assertEqual((app.mic_filter["on"], app.mic_filter["tones"]), (True, [300.0]))
+            self.assertEqual(app.mic_filter["quiet"], {"raw": [40.0]})
             self.assertEqual(do("reset")["filter"]["time"], 0)
             self.assertEqual(restart.call_count, 4)
         self.assertEqual(c.post("/api/device/mic-filter", json={"action": "x"}).status_code, 400)
