@@ -15,8 +15,8 @@ mic and a virtual sound card (the kernel's snd-aloop):
 
 The same program works out the sound levels for the song screen's visualization (Meter): of the
 filtered sound, or with the filter off of the sound as it is, which it then passes on unchanged
-(tones: null). app.py writes what to work out to its stdin, a line each time ("bars", "wave" or
-nothing), and reads the levels from its stdout.
+(tones: null). app.py writes what to work out to its stdin, a line each time
+("wave", any other kind for the bands, or nothing), and reads the levels from its stdout.
 
 In silence (Silence) it passes on nothing but zeros: songrec asks Shazam nothing while its last 12
 seconds are all zeros. It tells app.py when a silence begins and ends (a line with a JSON object;

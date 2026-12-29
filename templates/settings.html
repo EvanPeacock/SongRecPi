@@ -546,6 +546,9 @@
             {% for value, name, desc in [
                 ("off", "Off", ""),
                 ("bars", "Bars", "A row of bars behind the song, bass on the left and treble on the right."),
+                ("mirror", "Mirrored bars", "Bars growing up and down from a center line. In the background, in from the top and the bottom."),
+                ("hills", "Hills", "The bars as one smooth shape."),
+                ("dots", "Dots", "A meter of dots, lit up to each frequency's level. In the background they shrink away to nothing."),
                 ("wave", "Waveform", "One moving line behind the song."),
             ] %}
             <label class="choice">
@@ -555,8 +558,8 @@
             {% endfor %}
             <label class="choice" id="visualBg">
                 <input type="checkbox" name="visual_bg" {% if display.visual_bg %}checked{% endif %}>
-                <span><b>Show in background</b>Fills the whole screen in the song's two colors, split along the bars or
-                    the wave. The text switches color where they meet.</span>
+                <span><b>Show in background</b>Fills the whole screen in the song's two colors, split along the bars,
+                    the dots, the hills or the wave. The text switches color where they meet.</span>
             </label>
             <label class="choice sub-choice" id="visualSwap">
                 <input type="checkbox" name="visual_swap" {% if display.visual_swap %}checked{% endif %}>

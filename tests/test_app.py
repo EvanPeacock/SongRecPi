@@ -785,6 +785,8 @@ class NoiseFilterTests(Base):
                 proc.stdin.write.assert_called_with("\n")        # nobody's watching
             self.assertEqual(app.levels.watchers, 0)
             app.mic_filter["on"] = True
+            for kind in ("mirror", "hills", "dots"):
+                self.assertTrue(app.set_display(visual=kind))
             app.set_display(visual="off")
             restart.assert_not_called()                          # the filter still needs it
         app.filter_changed.clear()
