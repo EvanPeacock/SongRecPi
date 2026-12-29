@@ -43,7 +43,7 @@ class Base(unittest.TestCase):
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
         app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", long_text="wrap", text_size=100, visual="off", visual_bg=False, visual_swap=False, clear_art=False,
                            progress=True, colors="art", dark_only=False, panel=True, flow_colors=False,
-                           flow_reflections=True, flow_albums=False, single_big=False, bold_text=False,
+                           flow_reflections=True, flow_albums=False, flow_shuffle=False, single_big=False, bold_text=False,
                            night="off", night_start="23:00", night_end="07:00")
         app.muted = False
 
@@ -949,7 +949,19 @@ class RecentAndStatsTests(Base):
         app.display.update(layout="coverflow", range="latest")
         self.assertEqual(len(app.recent_items(now)), app.COVERFLOW_LATEST)
         app.display.update(range="all")
-        self.assertEqual(len(app.recent_items(now)), app.COVERFLOW_MAX)
+        self.assertEqual(len(app.recent_items(now)), 60)              # no limit
+
+    def test_shuffle_setting(self):
+        c = app.app.test_client()
+        app.display.update(layout="coverflow")
+        self.assertFalse(c.get("/api/recent").get_json()["shuffle"])
+        rev = c.get("/current").get_json()["idle"]["rev"]
+        c.post("/settings/display", data={"layout": "coverflow", "flow_shuffle": "on"})
+        self.assertTrue(c.get("/api/recent").get_json()["shuffle"])
+        self.assertNotEqual(c.get("/current").get_json()["idle"]["rev"], rev)       # the screen fetches it again
+        app.display["flow_shuffle"] = False
+        app.load_persisted_state()
+        self.assertTrue(app.display["flow_shuffle"])
 
     def test_recent_by_album(self):
         now = 10_000_000
@@ -966,8 +978,8 @@ class RecentAndStatsTests(Base):
                           ("Medley", "Someone", None), ("Old", "Solo", None)])
         app.display.update(layout="rows")                       # Cover Flow only
         self.assertEqual(len(app.recent_items(now)), 8)
-        with mock.patch.object(app, "COVERFLOW_MAX", 3):        # albums past the limit are left out, their songs too
-            app.display.update(layout="coverflow")
+        with mock.patch.object(app, "COVERFLOW_LATEST", 3):     # albums past the limit are left out, their songs too
+            app.display.update(layout="coverflow", range="latest")
             self.assertEqual([i.get("songs") for i in app.recent_items(now)], [2, None, 3])
 
     def test_stats(self):

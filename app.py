@@ -97,7 +97,6 @@ MATCH_LAG = float(os.environ.get("MATCH_LAG", "14"))
 # Idle screen ("Recently Heard"): layout -> songs per page, and how far back to cycle.
 IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "coverflow": 1, "off": 1}
 COVERFLOW_LATEST = 12   # Cover Flow on "latest": enough covers for a good loop
-COVERFLOW_MAX = 40      # ...and at most this many on longer ranges (the Pi animates them all)
 IDLE_LABELS = ("center", "bottom")   # "Listening..." when Recently Heard is off
 # Night: between two times (the Pi's clock) the screen dims or goes dark; a tap brings it back
 # for a minute.
@@ -116,7 +115,7 @@ LONG_TEXT = ("wrap", "loop", "bounce")   # song screen: long titles on more line
 SONG_LAYOUTS = ("standard", "big")
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
 DISPLAY_FLAGS = ("progress", "dark_only", "panel", "flow_colors", "flow_reflections",
-                 "single_big", "bold_text", "visual_bg", "visual_swap", "clear_art", "flow_albums")   # the yes/no display settings
+                 "single_big", "bold_text", "visual_bg", "visual_swap", "clear_art", "flow_albums", "flow_shuffle")   # the yes/no display settings
 # Fonts for the Pi's screen. The first seven are on Raspberry Pi OS already (install.sh adds any
 # Lite lacks); the rest of each of their stacks is for a phone previewing them on the settings
 # page. The others come with SongRecPi (fonts/, served from /fonts), so a phone shows them too.
@@ -205,6 +204,7 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "flow_colors": False,  # Recently Heard in the songs' colors (Shazam's or the art's)
            "flow_reflections": True,   # Cover Flow: the covers' reflections
            "flow_albums": False,       # Cover Flow: one cover per album ("IGOR · 5 songs")
+           "flow_shuffle": False,      # Cover Flow: in random order, not newest first
            "single_big": False,        # One at a time: the cover as tall as the screen
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
            "titles": "inline", "song_layout": "big", "long_text": "wrap", "visual": "off",
@@ -279,6 +279,7 @@ def load_persisted_state():
     display["visual_swap"] = state.get("visual_swap") is True
     display["clear_art"] = state.get("clear_art") is True
     display["flow_albums"] = state.get("flow_albums") is True
+    display["flow_shuffle"] = state.get("flow_shuffle") is True
     if state.get("text_size") in TEXT_SIZES:
         display["text_size"] = state["text_size"]
     if state.get("font") in FONTS:
@@ -1432,7 +1433,7 @@ def recent_items(now: float) -> List[Dict[str, Any]]:
     secs = IDLE_RANGES[display["range"]]
     # "latest": one screenful (3 rows, 2 columns), or 3 songs taking turns in the single layout
     latest = {"columns": 2, "coverflow": COVERFLOW_LATEST}.get(display["layout"], LATEST_COUNT)
-    limit = latest if secs == 0 else (COVERFLOW_MAX if display["layout"] == "coverflow" else HISTORY_MAX)
+    limit = latest if secs == 0 else HISTORY_MAX
     with track_lock:
         items, seen, albums = [], set(), Albums()
         by_album = display["flow_albums"] and display["layout"] == "coverflow"
@@ -1869,7 +1870,8 @@ def current():
     # version picked in History, and every minute for a range that slides (Past hour...).
     slides = IDLE_RANGES.get(display["range"], 0) > 0
     data["idle"] = {"layout": display["layout"], "range": display["range"], "label": display["label"],
-                    "rev": "%s|%s|%d|%d|%d|%d|%d" % (display["layout"], display["range"], display["flow_albums"], count, last,
+                    "rev": "%s|%s|%d|%d|%d|%d|%d|%d" % (display["layout"], display["range"], display["flow_albums"],
+                                                  display["flow_shuffle"], count, last,
                                                   data_rev, int(now // 60) if slides else 0)}
     return jsonify(data)
 
@@ -1884,7 +1886,7 @@ def api_levels():
 
 @app.route("/api/recent")
 def api_recent():
-    return jsonify({"layout": display["layout"], "range": display["range"],
+    return jsonify({"layout": display["layout"], "range": display["range"], "shuffle": display["flow_shuffle"],
                     "per_page": IDLE_LAYOUTS[display["layout"]], "items": recent_items(time.time())})
 
 
@@ -1914,7 +1916,7 @@ def settings_display():
                      else f.get("dark_only") == "on", panel=f.get("panel") == "on",
                      flow_colors=f.get("flow_colors") == "on",
                      flow_reflections=f.get("flow_reflections") == "on",
-                     flow_albums=f.get("flow_albums") == "on",
+                     flow_albums=f.get("flow_albums") == "on", flow_shuffle=f.get("flow_shuffle") == "on",
                      single_big=f.get("single_big") == "on",
                      bold_text=f.get("bold_text") == "on",
                      night=f.get("night", display["night"]),

@@ -692,7 +692,6 @@ let recentPage = 0;
 let recentTimer = 0;
 const PAGE_SECS = 10;          // each page of Recently Heard stays this long
 const FLOW_SECS = 8;           // Cover Flow: each cover stays in front this long (the glide included)
-const FLOW_MIN = 9;            // ...and the loop repeats short lists up to this many covers (the wrap stays out of sight)
 
 let lastAnswer = Date.now();
 const LOST_MS = 15000;         // another device: say so when the Pi stops answering
@@ -1151,6 +1150,22 @@ const RANGE_LABELS = {latest: '', hour: 'Past hour', day: 'Past day', week: 'Pas
                       month: 'Past month', all: 'All time'};
 
 let recentText = '', recentLoading = false;   // the last /api/recent answer, as sent
+// "Shuffle" (Cover Flow): by a number worked out from each song and flowSeed, so a refresh doesn't
+// change the order and a new song just gets its own place in it.
+let flowSeed = Math.random();
+const sameItem = (a, b) => a.title === b.title && a.artist === b.artist;
+function shuffleItems(items) {
+    const seed = Math.floor(flowSeed * 2 ** 32);
+    const rank = (text) => {                      // FNV-1a, then mixed once more
+        let h = 0x811c9dc5 ^ seed;
+        for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+        h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+        return (h ^ (h >>> 13)) >>> 0;
+    };
+    const ranks = new Map(items.map((i) => [i, rank(i.title + '|' + i.artist)]));
+    items.sort((a, b) => ranks.get(a) - ranks.get(b));
+}
+
 async function loadRecent(rev) {
     if (recentLoading) return;   // the poll asks every second; one fetch at a time
     recentLoading = true;
@@ -1165,6 +1180,15 @@ async function loadRecent(rev) {
         recentText = text;
         const next = JSON.parse(text);
         const sameLayout = next.layout === recent.layout && next.range === recent.range;
+        const shown = ['listening', 'quiet', 'muted'].includes(view);
+        const front = shown && recent.items[recentPage];
+        if (next.layout === 'coverflow') {
+            // While it's on screen the same cover stays in front; each time it comes back it starts
+            // over, from the newest or in another order.
+            if (!shown) flowSeed = Math.random();
+            if (next.shuffle) shuffleItems(next.items);
+            recentPage = front ? Math.max(0, next.items.findIndex((i) => sameItem(i, front))) : 0;
+        }
         recent = next;
         hasRecent = recent.items.length > 0;
         if (!sameLayout) recentPage = 0;
@@ -1288,23 +1312,44 @@ function drawRecent(fade) {
 // turn, depth and stacking order. A glide animates flowPos one step, frame by frame, so the
 // stacking always matches where the covers are: the incoming cover passes in front of the
 // outgoing one exactly when it's the nearer to the middle, as in Apple's Cover Flow.
-// Short lists are repeated so the loop has enough covers; the wrap point is out of sight.
 const FLOW_FIRST = 150;   // px from the middle to the first side cover: a gap around the front one
 const FLOW_STEP = 38;     // px between the side covers
 const FLOW_ANGLE = 62;    // degrees a side cover is turned
 const FLOW_GLIDE_MS = 1800;
-let flowCovers = [], flowFront = 0, flowPos = 0, flowAnim = 0;
+let flowCovers = new Map(), flowFront = 0, flowPos = 0, flowAnim = 0;
 
-function flowOffset(i, pos) {
-    const n = flowCovers.length;
-    let o = ((i - pos) % n + n) % n;
-    if (o > n / 2) o -= n;
-    return o;
+// Only the covers around the middle exist, by their place along an endless line of the songs over
+// and over; so the list can be any length. New ones are made between glides, out of sight, with
+// their picture decoded ahead so it doesn't hold up a frame.
+const FLOW_AROUND = 5;
+const flowItem = (place) => recent.items[(place % recent.items.length + recent.items.length) % recent.items.length];
+
+function stockFlow() {
+    const stage = document.querySelector('.cf-stage');
+    if (!stage || !recent.items.length) return;
+    for (const [place, c] of flowCovers) {
+        if (Math.abs(place - flowFront) > FLOW_AROUND) { c.remove(); flowCovers.delete(place); }
+    }
+    for (let place = flowFront - FLOW_AROUND; place <= flowFront + FLOW_AROUND; place++) {
+        if (flowCovers.has(place)) continue;
+        const item = flowItem(place), url = item.album_art && sizedArt(item.album_art, 176);
+        const c = artEl(Object.assign({}, item, {album_art: url}));
+        c.className = 'cf-cover';
+        c.appendChild(el('div', 'cf-refl'));
+        if (url) {
+            c._img = new Image();                // kept with the cover, so it stays decoded
+            c._img.src = url;
+            c._img.decode().catch(() => {});
+        }
+        stage.appendChild(c);
+        flowCovers.set(place, c);
+    }
+    placeFlow();
 }
 
 function placeFlow() {
     flowCovers.forEach((c, i) => {
-        const o = flowOffset(i, flowPos), a = Math.abs(o), side = Math.sign(o);
+        const o = i - flowPos, a = Math.abs(o), side = Math.sign(o);
         if (a > 4) {
             if (!c._culled) { c.style.display = 'none'; c._culled = true; }
             return;
@@ -1323,16 +1368,10 @@ function placeFlow() {
     });
 }
 
-function flowItems() {
-    let items = recent.items.slice();
-    while (items.length && items.length < FLOW_MIN) items = items.concat(recent.items);
-    return items;
-}
-
 function setFlowInfo() {
     const info = document.getElementById('cfInfo');
     if (!info || !recent.items.length) return;
-    const item = recent.items[flowFront % recent.items.length];
+    const item = flowItem(flowFront);
     info.textContent = '';
     const title = setTitle(el('div', 'rh-t'), item.title || '');
     if (item.songs) {                       // an album: a long name is cut short, not the count
@@ -1360,20 +1399,14 @@ function buildFlow(page) {
     if (label.childNodes.length > 1) label.lastChild.remove();
     page.appendChild(label);
     const stage = el('div', 'cf-stage');
-    flowCovers = flowItems().map(item => {
-        const c = artEl(item.album_art ? Object.assign({}, item, {album_art: sizedArt(item.album_art, 176)}) : item);
-        c.className = 'cf-cover';
-        c.appendChild(el('div', 'cf-refl'));
-        stage.appendChild(c);
-        return c;
-    });
+    flowCovers.clear();
     cancelAnimationFrame(flowAnim);
-    flowFront = recentPage % Math.max(1, flowCovers.length);
+    flowFront = recentPage;
     flowPos = flowFront;
     page.appendChild(stage);
     page.appendChild(el('div', 'cf-info'));
     page.lastChild.id = 'cfInfo';
-    placeFlow();
+    stockFlow();
     setFlowInfo();
     applyFlowColors();
 }
@@ -1426,7 +1459,7 @@ function itemColors(item) {
 }
 function shownItems() {
     if (!recent.items || !recent.items.length) return [];
-    if (recent.layout === 'coverflow') return [recent.items[flowFront % recent.items.length]];
+    if (recent.layout === 'coverflow') return [flowItem(flowFront)];
     return recent.items.slice(recentPage * recent.per_page, (recentPage + 1) * recent.per_page);
 }
 // Several songs on screen: each song's color solid behind its own row or card (from the screen's
@@ -1516,10 +1549,10 @@ function reportFrames(times) {
 }
 
 function advanceFlow() {
-    if (!flowCovers.length) return drawRecent(false);
+    if (!flowCovers.size) return drawRecent(false);
     cancelAnimationFrame(flowAnim);
     const from = flowFront, start = performance.now();
-    flowFront = (flowFront + 1) % flowCovers.length;
+    flowFront++;
     // Slow on purpose: the SPI panel shows only so many frames a second, and a longer glide
     // moves each cover less between them.
     const ease = (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -1530,7 +1563,7 @@ function advanceFlow() {
         flowPos = from + ease(t);
         placeFlow();
         if (t < 1) flowAnim = requestAnimationFrame(step);
-        else { flowPos = flowFront; reportFrames(times); }
+        else { flowPos = flowFront; reportFrames(times); stockFlow(); }
     };
     flowAnim = requestAnimationFrame(step);
     const info = document.getElementById('cfInfo');
@@ -1539,7 +1572,7 @@ function advanceFlow() {
 }
 
 function preloadNextPage() {
-    if (recent.layout === 'coverflow') return;   // every cover is already on the stage
+    if (recent.layout === 'coverflow') return;   // stockFlow() does
     const start = ((recentPage + 1) % pageCount()) * recent.per_page;
     for (const item of recent.items.slice(start, start + recent.per_page)) {
         if (item.album_art) new Image().src = item.album_art;
