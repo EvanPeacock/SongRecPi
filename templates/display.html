@@ -11,6 +11,7 @@
     <style>
         html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: -apple-system, system-ui, sans-serif; }
         iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; }
+        #safe { position: fixed; visibility: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
         body:not(.awake) { cursor: none; }
         #bar { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; border-radius: 16px; background: rgba(24,24,24,0.94); opacity: 0; visibility: hidden; transition: opacity .25s, visibility .25s; }
         .awake #bar { opacity: 1; visibility: visible; }
@@ -24,6 +25,7 @@
 </head>
 <body>
     <iframe id="screen" src="/kiosk?mirror=1" title="Song Recognition" tabindex="-1"></iframe>
+    <div id="safe"></div>
     <div id="bar">
         <a href="/#display">{{ icon("back") }}Settings</a>
         <button type="button" id="mute">{{ icon("mic") }}<span>Mute</span></button>
@@ -32,17 +34,24 @@
     <script>
         // The page is laid out as on the Pi (320 pixels high), then the frame is scaled up to the
         // window: the same lines and proportions on any size. A window that's taller than wide
-        // gets the Pi's 5:3 shape across its middle.
-        var screenFrame = document.getElementById('screen');
+        // gets a layout of its own (in kiosk.html), 320 pixels wide.
+        var screenFrame = document.getElementById('screen'), safe = document.getElementById('safe');
         function fit() {
-            var W = window.innerWidth, H = window.innerHeight, ratio = W / H, h = 320;
-            var w = Math.round(ratio < 1 ? h * 5 / 3 : Math.max(480, h * ratio));
-            var scale = Math.min(W / w, H / h);
+            var W = window.innerWidth, H = window.innerHeight, ratio = W / H;
+            var w = ratio < 1 ? 320 : Math.round(Math.max(480, 320 * ratio)), h = ratio < 1 ? Math.round(320 / ratio) : 320;
+            var scale = Math.min(W / w, H / h), x = (W - w * scale) / 2, y = (H - h * scale) / 2;
             screenFrame.style.width = w + 'px';
             screenFrame.style.height = h + 'px';
-            screenFrame.style.transform = 'translate(' + (W - w * scale) / 2 + 'px,' + (H - h * scale) / 2 + 'px) scale(' + scale + ')';
+            screenFrame.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+            // The page fills the window to its edges, but keeps what matters clear of the notch.
+            var inset = getComputedStyle(safe), side = function (name, gap) {
+                return Math.round(Math.max(0, (parseFloat(inset[name]) || 0) - gap) / scale);
+            };
+            var page = screenFrame.contentWindow;
+            if (page && page.setInsets) page.setInsets(side('paddingTop', y), side('paddingRight', x), side('paddingBottom', y), side('paddingLeft', x));
         }
-        window.addEventListener('resize', fit);
+        screenFrame.addEventListener('load', fit);
+        window.addEventListener('resize', function () { fit(); setTimeout(fit, 400); });   // turned: the safe areas come a little later
         fit();
 
         // A tap or a moving mouse brings up the buttons for a few seconds.

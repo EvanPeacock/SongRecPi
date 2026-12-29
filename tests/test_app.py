@@ -803,6 +803,10 @@ class DisplayPageTests(Base):
         self.assertIn("MIRROR = true", c.get("/kiosk?mirror=1").get_data(as_text=True))
         self.assertIn("MIRROR = true", c.get("/kiosk", environ_base=self.PHONE).get_data(as_text=True))
         self.assertIn('src="/kiosk?mirror=1"', c.get("/display", environ_base=self.PHONE).get_data(as_text=True))
+        with self.assertLogs(app.log, "WARNING") as got:          # what goes wrong there lands in the log
+            self.assertEqual(c.post("/api/page-error", json={"error": "x is not a function\nfake line"},
+                                    environ_base=self.PHONE).status_code, 204)
+        self.assertIn("x is not a function\\nfake line", got.output[0])
         with mock.patch.dict(app.auth, {"username": "a", "hash": "x"}), mock.patch.object(app, "load_auth"):
             r = c.get("/display", environ_base=self.PHONE)
             self.assertEqual(r.status_code, 302)

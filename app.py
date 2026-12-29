@@ -1787,6 +1787,14 @@ def display_page():
     return render_template("display.html")
 
 
+@app.route("/api/page-error", methods=["POST"])
+def api_page_error():
+    """Something went wrong in the page on a phone: into the log, where it can be found."""
+    text = str((request.get_json(silent=True) or {}).get("error", ""))[:400]
+    log.warning("Page error on another device: %r (%.150r)", text, request.headers.get("User-Agent", ""))
+    return "", 204
+
+
 kiosk_frames: Dict[str, Any] = {}   # the kiosk's last Cover Flow glide, as it measured it
 
 
