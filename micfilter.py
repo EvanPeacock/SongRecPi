@@ -11,6 +11,11 @@ mic and a virtual sound card (the kernel's snd-aloop):
 
     arecord (mic) -> filter -> aplay (Loopback, device 0) ~> songrec (Loopback, device 1)
 
+The same program works out the sound levels for the song screen's visualization (Meter), from the
+sound before the filter: songrec's copy has no bass. With the filter off it then passes the sound
+on as it is (tones: null). app.py writes what to work out to its stdin, a line each time ("bars",
+"wave", "glow" or nothing), and reads the levels from its stdout.
+
 It's a process of its own to keep the work (some 15% of one core) out of the web server's way.
 Plain Python: there's no numpy on the Pi.
 """
@@ -23,7 +28,8 @@ import os
 import signal
 import subprocess
 import sys
-from typing import Any, Callable, Dict, List, Sequence, Tuple
+import threading
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 RATE = 16000
 HIGHPASS = 220.0
@@ -151,14 +157,107 @@ def make_filter(tones: Sequence[float]) -> Callable[[Sequence[int]], array.array
     return run
 
 
+# ----- Sound levels for the visualization ----------------------------------------------
+BLOCK = RATE // 20                   # 50 ms: how often the levels are worked out
+METER_SIZE = 1024                    # samples per spectrum (64 ms; 16 Hz apart)
+BANDS = 24                           # from 50 Hz to 7 kHz, about a third of an octave each
+BASS_BANDS = 6                       # the lowest ones, for the glow
+WAVE_POINTS, WAVE_STEP = 64, 8       # the waveform: 32 ms, each point the mean of 8 samples
+_turns = {n: [cmath.exp(-2j * math.pi * k / n) for k in range(n // 2)] for n in (2 ** i for i in range(1, 11))}
+
+
+def quick_fft(x: List[complex]) -> List[complex]:
+    """Recursive, a list at a time: a few times faster than fft() for short stretches."""
+    n = len(x)
+    if n == 1:
+        return x
+    even, odd = quick_fft(x[::2]), [w * v for w, v in zip(_turns[n], quick_fft(x[1::2]))]
+    return [a + b for a, b in zip(even, odd)] + [a - b for a, b in zip(even, odd)]
+
+
+def band_edges() -> List[int]:
+    """BANDS + 1 places in the spectrum, evenly spaced to the ear; each band has at least one."""
+    edges = [round(50 * METER_SIZE / RATE)]
+    for i in range(1, BANDS + 1):
+        edges.append(max(edges[-1] + 1, round(50 * 140 ** (i / BANDS) * METER_SIZE / RATE)))
+    return edges
+
+
+class Meter:
+    """Levels for the screen, 0..100, that fit themselves to the room: each band is measured
+    between its own quiet (so a steady hum is nothing) and loud lately."""
+
+    def __init__(self):
+        self.tail = array.array("h", bytes(METER_SIZE * 2))
+        self.window = [0.5 - 0.5 * math.cos(2 * math.pi * i / METER_SIZE) for i in range(METER_SIZE)]
+        self.edges = band_edges()
+        self.quiet: List[float] = []
+        self.loud: List[float] = []
+        self.wave_peak = 0.0
+
+    def measure(self, mode: str, samples: array.array) -> Optional[List[int]]:
+        self.tail = (self.tail + samples)[-METER_SIZE:]
+        if mode == "wave":
+            return self.wave()
+        if mode == "bars":
+            return self.bands()
+        if mode == "glow":
+            low = self.bands()[:BASS_BANDS]
+            return [round(sum(low) / len(low))]
+        return None
+
+    def bands(self) -> List[int]:
+        x = [s * w for s, w in zip(self.tail, self.window)]
+        half = METER_SIZE // 2
+        z = quick_fft(list(map(complex, x[::2], x[1::2])))       # two real halves in one FFT
+        power = [0.0] * half
+        for k in range(self.edges[0], self.edges[-1]):
+            a, b = z[k], z[half - k].conjugate()
+            power[k] = abs((a + b) - 1j * _turns[METER_SIZE][k] * (a - b)) ** 2
+        dbs = [10 * math.log10(sum(power[a:b]) + 1e4) for a, b in zip(self.edges, self.edges[1:])]
+        if not self.quiet:
+            self.quiet, self.loud = [d - 6 for d in dbs], [d + 12 for d in dbs]
+        out = []
+        top = max(self.loud)
+        for i, d in enumerate(dbs):
+            q, l = self.quiet[i], self.loud[i]
+            self.quiet[i] = q = q + (d - q) * 0.3 if d < q else q + 0.025          # up by 0.5 dB a second
+            self.loud[i] = l = l + (d - l) * 0.5 if d > l else max(q + 24, l - 0.1)
+            # A band much weaker than the strongest one stays lower, so the shape is the music's
+            low, high = q + 8, max(l, top - 18)
+            out.append(max(0, min(100, round(100 * (d - low) / max(16.0, high - low)))))
+        return out
+
+    def wave(self) -> List[int]:
+        """-100..100, from where the line crosses zero upwards, so it doesn't jump about."""
+        t = self.tail
+        points = [sum(t[i:i + WAVE_STEP]) / WAVE_STEP for i in range(0, METER_SIZE, WAVE_STEP)]
+        mean = sum(points) / len(points)
+        points = [p - mean for p in points]
+        points = [(a + 2 * b + c) / 4 for a, b, c in zip(points[:1] + points, points, points[1:] + points[-1:])]
+        start = next((i for i in range(1, len(points) - WAVE_POINTS) if points[i - 1] < 0 <= points[i]), 0)
+        points = points[start:start + WAVE_POINTS]
+        peak = max(max(points), -min(points))
+        self.wave_peak = max(peak, self.wave_peak * 0.95)
+        scale = 100 / max(self.wave_peak, 150.0)                 # a quiet room stays a flat line
+        return [round(p * scale) for p in points]
+
+
 # ----- The program: mic -> filter -> virtual sound card -------------------------------
 def main(argv: List[str]) -> int:
     device, tones = argv[1], json.loads(argv[2])
-    run = make_filter([float(t) for t in tones])
+    run = None if tones is None else make_filter([float(t) for t in tones])
+    meter, mode = Meter(), [""]
+
+    def listen():                                   # what app.py asks for
+        for line in sys.stdin:
+            mode[0] = line.strip()
+    threading.Thread(target=listen, daemon=True).start()
     fmt = ["-f", "S16_LE", "-r", str(RATE), "-c", "1", "-t", "raw"]
-    mic = subprocess.Popen(["arecord", "-q", "-D", device, "--buffer-time=500000"] + fmt, stdout=subprocess.PIPE)
+    mic = subprocess.Popen(["arecord", "-q", "-D", device, "--buffer-time=500000", "--period-time=50000"] + fmt,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
     card = subprocess.Popen(["aplay", "-q", "-D", "plughw:CARD=%s,DEV=0" % CARD, "--buffer-time=300000"] + fmt,
-                            stdin=subprocess.PIPE)
+                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
 
     def stop(*_):
         # Not sys.exit(): Python drops that exception if the signal lands inside a callback
@@ -170,18 +269,23 @@ def main(argv: List[str]) -> int:
     assert mic.stdout and card.stdin
     try:
         while True:
-            data = mic.stdout.read(RATE // 10 * 2)      # 0.1 s
-            if len(data) < RATE // 10 * 2:
+            data = mic.stdout.read(BLOCK * 2)
+            if len(data) < BLOCK * 2:
                 return 1                                # the mic went away: app.py starts over
             samples = array.array("h")
             samples.frombytes(data)
             if sys.byteorder == "big":
                 samples.byteswap()
-            out = run(samples)
-            if sys.byteorder == "big":
-                out.byteswap()
-            card.stdin.write(out.tobytes())
+            if run:
+                out = run(samples)
+                if sys.byteorder == "big":
+                    out.byteswap()
+                data = out.tobytes()
+            card.stdin.write(data)
             card.stdin.flush()
+            levels = meter.measure(mode[0], samples) if mode[0] else None
+            if levels is not None:
+                print(json.dumps(levels, separators=(",", ":")), flush=True)
     except (BrokenPipeError, OSError):
         return 1
     finally:

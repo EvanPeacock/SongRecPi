@@ -109,6 +109,7 @@ LATEST_COUNT = 3
 # line without the brackets, on its own line in smaller, subtitle-style text, or left out.
 TITLE_MODES = ("inline", "newline", "subtitle", "hidden")
 TEXT_SIZES = range(70, 201, 10)   # percent
+VISUALS = ("off", "bars", "wave", "glow")   # sound visualization on the song screen
 LONG_TEXT = ("wrap", "loop", "bounce")   # song screen: long titles on more lines, or scrolling on one
 # The song screen: cover and text in a box in the middle, or the cover as tall as the screen.
 SONG_LAYOUTS = ("standard", "big")
@@ -203,7 +204,7 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "flow_reflections": True,   # Cover Flow: the covers' reflections
            "single_big": False,        # One at a time: the cover as tall as the screen
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
-           "titles": "inline", "song_layout": "big", "long_text": "wrap",
+           "titles": "inline", "song_layout": "big", "long_text": "wrap", "visual": "off",
            "text_size": 100,           # the song and artist on the song screen, in percent
            "night": "off", "night_start": "23:00", "night_end": "07:00"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam",   # settings page look, streaming links,
@@ -263,6 +264,8 @@ def load_persisted_state():
         display["titles"] = state["titles"]
     if state.get("long_text") in LONG_TEXT:
         display["long_text"] = state["long_text"]
+    if state.get("visual") in VISUALS:
+        display["visual"] = state["visual"]
     if state.get("text_size") in TEXT_SIZES:
         display["text_size"] = state["text_size"]
     if state.get("font") in FONTS:
@@ -978,13 +981,67 @@ def filter_state() -> Dict[str, Any]:
     return {"on": mic_filter["on"], "time": mic_filter["time"], "tones": len(mic_filter["tones"]), "error": filter_error}
 
 
+def relay_needed() -> bool:
+    """Does micfilter.py run between the mic and songrec? For the filter, or for the levels the
+    visualization shows (the mic can only be read by one program)."""
+    return bool(mic_filter["on"]) or display["visual"] != "off"
+
+
+class Levels:
+    """The sound levels for the song screen's visualization: micfilter.py works them out while a
+    screen is watching (/api/levels), and every watcher gets the latest."""
+
+    def __init__(self):
+        self.changed = threading.Condition()
+        self.line, self.seq, self.watchers = "", 0, 0
+
+    def ask(self):
+        """Tell micfilter.py what to work out now."""
+        with self.changed:
+            proc = filter_proc
+            if proc and proc.stdin:
+                try:
+                    proc.stdin.write((display["visual"] if self.watchers and display["visual"] != "off" else "") + "\n")
+                    proc.stdin.flush()
+                except (OSError, ValueError):
+                    pass                 # it stopped: mic_worker sees to it
+
+    def read(self, proc):
+        """Runs in a thread as long as that micfilter.py does."""
+        for line in proc.stdout:
+            with self.changed:
+                self.line, self.seq = line.strip(), self.seq + 1
+                self.changed.notify_all()
+
+    def watch(self):
+        """The levels as server-sent events, until the watcher leaves or it's switched off."""
+        with self.changed:
+            self.watchers += 1
+            seen = self.seq
+        try:
+            self.ask()
+            yield ": hello\n\n"
+            while not stop_event.is_set() and display["visual"] != "off":
+                with self.changed:
+                    self.changed.wait_for(lambda: self.seq != seen, timeout=3)
+                    new, seen, line = self.seq != seen, self.seq, self.line
+                yield "data: %s\n\n" % line if new else ":\n\n"      # writing is how we notice they left
+        finally:
+            with self.changed:
+                self.watchers -= 1
+            self.ask()
+
+
+levels = Levels()
+
+
 def start_filter() -> bool:
-    """The filter running between the mic and its virtual card, if it's on. False: songrec
+    """micfilter.py running between the mic and its virtual card, if it's needed. False: songrec
     listens to the mic itself (filter_error says why, if that isn't what was asked for)."""
     global filter_proc, filter_error
     stop_filter()
     mc = mic_card()
-    if not mic_filter["on"] or not mc:
+    if not relay_needed() or not mc:
         return False
     if not os.path.isdir(os.path.join(ASOUND_DIR, micfilter.CARD)):
         try:
@@ -994,11 +1051,14 @@ def start_filter() -> bool:
             problem = str(e)
         if problem:
             log.warning("Noise filter: no virtual sound card: %s", problem)
-            filter_error = "The filter couldn't start its virtual sound card. Run update.sh on the %s once." % wifi.DEVICE
+            filter_error = "Couldn't start the virtual sound card. Run update.sh on the %s once." % wifi.DEVICE
             return False
         time.sleep(0.5)
     filter_proc = subprocess.Popen([sys.executable, micfilter.__file__, "plughw:%d,%d" % mc[:2],
-                                    json.dumps(mic_filter["tones"])])
+                                    json.dumps(mic_filter["tones"] if mic_filter["on"] else None)],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    threading.Thread(target=levels.read, args=(filter_proc,), name="levels", daemon=True).start()
+    levels.ask()
     return True
 
 
@@ -1264,7 +1324,8 @@ def unblock_song(index: int) -> bool:
 
 DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
                    "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES,
-                   "song_layout": SONG_LAYOUTS, "long_text": LONG_TEXT, "text_size": TEXT_SIZES, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
+                   "song_layout": SONG_LAYOUTS, "long_text": LONG_TEXT, "text_size": TEXT_SIZES,
+                   "visual": VISUALS, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
                    "night_end": NIGHT_TIMES}
 
 
@@ -1276,8 +1337,13 @@ def set_display(**changes) -> bool:
             return False
         if k not in DISPLAY_CHOICES and k not in DISPLAY_FLAGS:
             return False
+    relayed = relay_needed()
     display.update({k: (bool(v) if k in DISPLAY_FLAGS else v) for k, v in changes.items()})
     save_state()
+    if relay_needed() != relayed:        # songrec's sound comes another way now
+        filter_changed.set()
+        terminate_songrec()
+    levels.ask()
     log.info("Display settings: %s", ", ".join("%s=%s" % kv for kv in sorted(display.items())))
     return True
 
@@ -1624,6 +1690,7 @@ def kiosk():
     return render_template(
         "kiosk.html",
         mirror=not from_this_pi() or "mirror" in request.args,
+        vis_bars=micfilter.BANDS, vis_points=micfilter.WAVE_POINTS,
         poll_ms=POLL_INTERVAL_MS,
         hotspot_info="%s / %s" % (CONF["HOTSPOT_SSID"], CONF["HOTSPOT_PASSWORD"]),
         portal_url=PORTAL_URL.replace("http://", "").rstrip("/"),
@@ -1696,6 +1763,7 @@ def current():
     data["titles"] = display["titles"]
     data["song_layout"] = display["song_layout"]
     data["long_text"] = display["long_text"]
+    data["visual"] = display["visual"]
     data["text_size"] = display["text_size"]
     data["night"] = night_now(now)
     if request.args.get("kiosk") and from_this_pi():
@@ -1722,6 +1790,14 @@ def current():
     return jsonify(data)
 
 
+@app.route("/api/levels")
+def api_levels():
+    """The sound levels, some 20 times a second, for the visualization (micfilter.Meter)."""
+    if display["visual"] == "off":
+        abort(404)
+    return Response(levels.watch(), mimetype="text/event-stream", headers={"Cache-Control": "no-store"})
+
+
 @app.route("/api/recent")
 def api_recent():
     return jsonify({"layout": display["layout"], "range": display["range"],
@@ -1745,6 +1821,7 @@ def settings_display():
                      font=f.get("font", display["font"]), titles=f.get("titles", display["titles"]),
                      song_layout=f.get("song_layout", display["song_layout"]),
                      long_text=f.get("long_text", display["long_text"]),
+                     visual=f.get("visual", display["visual"]),
                      text_size=f.get("text_size", display["text_size"], type=int),
                      progress=f.get("progress") == "on",
                      dark_only=f.get("dark_only") == "on", panel=f.get("panel") == "on",

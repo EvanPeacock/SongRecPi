@@ -41,7 +41,7 @@ class Base(unittest.TestCase):
         app.art_colors.clear()
         app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
-        app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", long_text="wrap", text_size=100,
+        app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", long_text="wrap", text_size=100, visual="off",
                            progress=True, colors="art", dark_only=False, panel=True, flow_colors=False,
                            flow_reflections=True, single_big=False, bold_text=False,
                            night="off", night_start="23:00", night_end="07:00")
@@ -513,6 +513,70 @@ class NoiseFilterTests(Base):
             for pid in pids:                     # nothing left holding the mic
                 with self.assertRaises(ProcessLookupError):
                     os.kill(int(pid), 0)
+
+    def test_meter(self):
+        def last(mode, *parts):
+            meter = micfilter.Meter()
+            for part in parts:
+                for i in range(0, len(part) - 799, 800):
+                    got = meter.measure(mode, part[i:i + 800])
+            return got
+        quiet, tone = self.sound([], secs=2), self.sound([(1000, 4000)], secs=0.3)
+        bands = last("bars", quiet, tone)
+        self.assertEqual(len(bands), micfilter.BANDS)
+        lit = [i for i, v in enumerate(bands) if v > 60]
+        edges = [e * micfilter.RATE / micfilter.METER_SIZE for e in micfilter.band_edges()]
+        self.assertTrue(any(edges[i] <= 1010 and edges[i + 1] >= 990 for i in lit))
+        self.assertLessEqual(len(lit), 4)
+        self.assertLess(max(last("bars", self.sound([(60, 900), (300, 300)], secs=20))), 30)      # a steady hum
+        self.assertGreater(last("glow", quiet, self.sound([(90, 4000)], secs=0.3))[0], 25)
+        self.assertLess(last("glow", quiet, tone)[0], 15)
+        wave = last("wave", quiet, self.sound([(200, 4000)], secs=0.5))
+        self.assertEqual(len(wave), micfilter.WAVE_POINTS)
+        self.assertGreater(max(wave), 80)
+        self.assertLess(max(last("wave", quiet)), 30)
+        self.assertIsNone(micfilter.Meter().measure("", quiet[:800]))
+
+    def test_levels_come_out_when_asked_for(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            for name, does in (("arecord", "while :; do head -c 1600 /dev/zero; sleep 0.02; done"), ("aplay", "cat > /dev/null")):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write("#!/bin/sh\n%s\n" % does)
+                os.chmod(os.path.join(d, name), 0o755)
+            p = subprocess.Popen([sys.executable, micfilter.__file__, "x", "null"], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, text=True, env=dict(os.environ, PATH=d + ":" + os.environ["PATH"]))
+            try:
+                p.stdin.write("bars\n")
+                p.stdin.flush()
+                self.assertEqual(len(json.loads(p.stdout.readline())), micfilter.BANDS)
+            finally:
+                p.terminate()
+                p.communicate(timeout=3)
+
+    def test_visual_setting_and_stream(self):
+        c = app.app.test_client()
+        self.assertEqual(c.get("/api/levels").status_code, 404)
+        with mock.patch.object(app, "terminate_songrec") as restart:
+            self.assertFalse(app.set_display(visual="disco"))
+            self.assertTrue(app.set_display(visual="bars"))
+            self.assertEqual(restart.call_count, 1)              # the sound goes through micfilter.py now
+            app.set_display(visual="glow")
+            self.assertEqual(restart.call_count, 1)
+            proc = mock.Mock(stdout=["[1]\n", "[42]\n"])
+            with mock.patch.object(app, "filter_proc", proc):
+                stream = app.levels.watch()
+                self.assertTrue(next(stream).startswith(":"))
+                proc.stdin.write.assert_called_with("glow\n")
+                app.levels.read(proc)
+                self.assertEqual(next(stream), "data: [42]\n\n")
+                stream.close()
+                proc.stdin.write.assert_called_with("\n")        # nobody's watching
+            self.assertEqual(app.levels.watchers, 0)
+            app.mic_filter["on"] = True
+            app.set_display(visual="off")
+            self.assertEqual(restart.call_count, 1)              # the filter still needs it
+        app.filter_changed.clear()
 
     def test_on_off_reset(self):
         c = app.app.test_client()

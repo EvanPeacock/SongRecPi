@@ -497,6 +497,19 @@
                 <input type="checkbox" name="progress" {% if display.progress %}checked{% endif %}>
                 <span><b>Show a progress bar</b>Along the bottom of the Song Recognition screen, when the song's length is known.</span>
             </label>
+            <h3>Sound visualization</h3>
+            <p>Moves with the sound the mic hears. <b>Uses more CPU</b> and could slow the {{ device }} down; if it does, switch it off.</p>
+            {% for value, name, desc in [
+                ("off", "Off", ""),
+                ("bars", "Bars", "A row of bars behind the song, bass on the left and treble on the right."),
+                ("wave", "Waveform", "One moving line behind the song."),
+                ("glow", "Glow", "A glow around the album art that pulses with the bass."),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="visual" value="{{ value }}" {% if display.visual == value %}checked{% endif %}>
+                <span><b>{{ name }}</b>{{ desc }}</span>
+            </label>
+            {% endfor %}
             <details class="sect" id="sect-colors">
             <summary>Colors<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
@@ -633,6 +646,7 @@
             </div>
             <p>Takes a steady hum or whine out of what songs are matched from. To calibrate, keep the room quiet for
                 ten seconds with nothing playing.</p>
+            <p><b>Uses more CPU</b> while it's on, and could slow the {{ device }} down.</p>
         </div>
         <p>Keep the room quiet to judge the noise, then play music: the waves should grow.</p>
     </section>
