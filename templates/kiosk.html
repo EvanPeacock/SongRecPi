@@ -1585,7 +1585,6 @@ function setFlowInfo() {
     if (!item.songs && item.album) info.appendChild(el('div', 'rh-al', item.album));
     oneLines(info);
     fitFlowInfo();
-    slideIdle();
 }
 // The covers never move for the text: it gets smaller instead when it's taller than the room under them.
 function fitFlowInfo() {
@@ -1792,7 +1791,11 @@ function advanceFlow() {
     idleSlides.forEach((m) => m.pause());       // nothing else moves during the glide
     const info = document.getElementById('cfInfo');
     info.classList.add('out');                  // the old title fades as the covers move...
-    setTimeout(() => { setFlowInfo(); info.classList.remove('out'); }, FLOW_GLIDE_MS - 400);   // ...the new one as they settle
+    setTimeout(() => {                          // ...the new one appears as they settle, and slides once they have
+        setFlowInfo();
+        info.classList.remove('out');
+        setTimeout(slideIdle, 450);
+    }, FLOW_GLIDE_MS - 400);
 }
 
 function preloadNextPage() {
