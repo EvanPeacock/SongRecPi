@@ -1799,22 +1799,44 @@ function drawMic() {
     const g = c.getContext('2d');
     g.clearRect(0, 0, w, h);
     let top = 0;
-    for (const [lo, hi] of micCols) top = Math.max(top, hi, -lo);
+    // With the noise filter on, a column also has the raw sound: [low, high, raw low, raw high]
+    for (const m of micCols) top = Math.max(top, m[1], -m[0], m[3] || 0, -m[2] || 0);
+    const both = micCols.some((m) => m.length > 2);
     const fit = [1, 2, 4, 8, 16, 32].filter((z) => top * z <= 0.95).pop() || 1;   // quiet sound is magnified
     micZoom = fit;
     const mid = h / 2, step = w / MIC_COLUMNS, x0 = w - micCols.length * step;
     g.fillStyle = '#333';
     g.fillRect(0, mid, w, 1);
-    g.beginPath();
-    micCols.forEach(([lo, hi], i) => {
-        const y1 = mid - Math.min(1, hi * micZoom) * mid, y2 = mid - Math.max(-1, lo * micZoom) * mid;
-        g.rect(x0 + i * step, y1, Math.max(1, step * 0.8), Math.max(1, y2 - y1));
-    });
-    g.fillStyle = top >= 0.99 ? '#ff6b6b' : '#5fd068';
-    g.fill();
+    const bars = (raw, color) => {
+        g.beginPath();
+        micCols.forEach((m, i) => {
+            if (!raw && both && m.length < 4) return;     // from before the filter was on: only raw
+            const at = raw && m.length > 2 ? 2 : 0;
+            const y1 = mid - Math.min(1, m[at + 1] * micZoom) * mid, y2 = mid - Math.max(-1, m[at] * micZoom) * mid;
+            g.rect(x0 + i * step, y1, Math.max(1, step * 0.8), Math.max(1, y2 - y1));
+        });
+        g.fillStyle = color;
+        g.fill();
+    };
+    const clipped = top >= 0.99, rawColor = clipped ? '#ff6b6b' : '#e08a2c';
+    const color = clipped && !both ? '#ff6b6b' : '#5fd068';
+    if (both) bars(true, rawColor);
+    bars(false, color);
     g.fillStyle = '#888';
     g.font = Math.round(11 * ratio) + 'px sans-serif';
     g.fillText('Zoom ×' + micZoom + (micName ? '  ·  ' + micName : ''), 6 * ratio, 15 * ratio);
+    if (both) {                                       // legend, from the right
+        let x = w - 6 * ratio;
+        for (const [name, c] of [['Filtered', color], ['Raw', rawColor]]) {
+            x -= g.measureText(name).width;
+            g.fillStyle = '#ccc';
+            g.fillText(name, x, 15 * ratio);
+            x -= 13 * ratio;
+            g.fillStyle = c;
+            g.fillRect(x, 6 * ratio, 9 * ratio, 9 * ratio);
+            x -= 12 * ratio;
+        }
+    }
 }
 
 function closeSettingsQr() {

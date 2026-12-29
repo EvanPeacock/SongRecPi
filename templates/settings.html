@@ -866,18 +866,40 @@
             if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
             var g = c.getContext('2d'), top = 0, zoom = 1, mid = h / 2, step = w / MIC_COLUMNS;
             g.clearRect(0, 0, w, h);
-            micCols.forEach(function (m) { top = Math.max(top, m[1], -m[0]); });
+            // With the noise filter on, a column also has the raw sound: [low, high, raw low, raw high]
+            var both = micCols.some(function (m) { return m.length > 2; });
+            micCols.forEach(function (m) { top = Math.max(top, m[1], -m[0], m[3] || 0, -m[2] || 0); });
             while (zoom < 32 && top * zoom * 2 <= 0.95) zoom *= 2;      // quiet sound is magnified
             g.fillStyle = '#333';
             g.fillRect(0, mid, w, 1);
-            g.fillStyle = top >= 0.99 ? '#ff6b6b' : getComputedStyle(document.documentElement).getPropertyValue('--accent');
-            micCols.forEach(function (m, i) {
-                var y1 = mid - Math.min(1, m[1] * zoom) * mid, y2 = mid - Math.max(-1, m[0] * zoom) * mid;
-                g.fillRect(w - (micCols.length - i) * step, y1, Math.max(1, step * 0.8), Math.max(1, y2 - y1));
+            var accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+            var rgb = [1, 3, 5].map(function (i) { return parseInt(accent.substr(i, 2), 16); });
+            var warm = rgb[0] > 150 && rgb[2] < 130 && rgb[0] > rgb[1];     // red to yellow: orange wouldn't stand out
+            var clipped = top >= 0.99, rawColor = clipped ? '#ff6b6b' : warm ? '#4a9eff' : '#e08a2c';
+            var color = clipped && !both ? '#ff6b6b' : accent;
+            (both ? [true, false] : [false]).forEach(function (raw) {   // raw behind, filtered in front
+                g.fillStyle = raw ? rawColor : color;
+                micCols.forEach(function (m, i) {
+                    if (!raw && both && m.length < 4) return;   // from before the filter was on: only raw
+                    var at = raw && m.length > 2 ? 2 : 0;
+                    var y1 = mid - Math.min(1, m[at + 1] * zoom) * mid, y2 = mid - Math.max(-1, m[at] * zoom) * mid;
+                    g.fillRect(w - (micCols.length - i) * step, y1, Math.max(1, step * 0.8), Math.max(1, y2 - y1));
+                });
             });
             g.fillStyle = '#999';
             g.font = Math.round(11 * ratio) + 'px sans-serif';
             g.fillText('Zoom ×' + zoom, 8 * ratio, 16 * ratio);
+            if (!both) return;
+            var x = w - 8 * ratio;                                      // legend, from the right
+            [['Filtered', color], ['Raw', rawColor]].forEach(function (item) {
+                x -= g.measureText(item[0]).width;
+                g.fillStyle = '#ccc';
+                g.fillText(item[0], x, 16 * ratio);
+                x -= 13 * ratio;
+                g.fillStyle = item[1];
+                g.fillRect(x, 7 * ratio, 9 * ratio, 9 * ratio);
+                x -= 12 * ratio;
+            });
         }
         // The noise filter. Calibrating needs the mic, so it starts the live view first.
         var filterBusy = false;

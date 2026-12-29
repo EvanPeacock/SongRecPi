@@ -101,9 +101,10 @@ class MicTest:
 
     def _reset(self):
         self.seq = 0
-        self.columns = deque(maxlen=300)                 # (seq, low, high)
+        self.columns = deque(maxlen=300)                 # (seq, low, high[, low, high before the filter])
         self.levels = deque(maxlen=NOISE_WINDOW)         # loudness of each block, in dB
         self.peaks = deque(maxlen=100)                   # 2 s
+        self.raw_peaks = deque(maxlen=100)               # before the filter: clipping happens in the mic
         self.hum = (60, 0.0)
         self.error = ""
         self.recording: Optional[array.array] = None     # calibrating: the sound so far
@@ -172,10 +173,10 @@ class MicTest:
         noise = sorted(levels)[len(levels) // 10] if ready else None
         peak = max(peaks) if peaks else 0.0
         hz, share = self.hum
-        result = {"seq": self.seq, "columns": [[round(lo, 4), round(hi, 4)] for _, lo, hi in columns],
+        result = {"seq": self.seq, "columns": [[round(v, 4) for v in c[1:]] for c in columns],
                   "level": levels[-1] if levels else None, "noise": noise, "peak": db(peak) if peaks else None,
                   "hum": {"hz": hz, "share": round(share, 2)},
-                  "verdict": judge(peak, noise, max(levels) if levels else -100.0, share, hz)}
+                  "verdict": judge(max(list(self.raw_peaks), default=0.0), noise, max(levels) if levels else -100.0, share, hz)}
         percent = self.progress()
         result["calibrating"], result["message"] = percent, self.message
         if percent is not None:
@@ -185,9 +186,12 @@ class MicTest:
             result["verdict"] = {"status": "bad", "text": "Couldn't listen to the mic", "hint": self.error}
         return result
 
-    def add(self, samples):
+    def add(self, samples, raw=None):
+        """One block of sound; `raw` is the same block before the noise filter, if it's on."""
         low, high, loudness = block_stats(samples)
-        self.columns.append((self.seq + 1, low, high))
+        before = block_stats(raw)[:2] if raw is not None else ()
+        self.columns.append((self.seq + 1, low, high) + before)
+        self.raw_peaks.append(max(-before[0], before[1]) if before else max(-low, high))
         self.seq += 1
         self.levels.append(db(loudness))
         self.peaks.append(max(-low, high))
@@ -226,9 +230,10 @@ class MicTest:
                 if self.tones != tones:
                     tones = self.tones
                     run = None if tones is None else micfilter.make_filter(tones)
+                raw = samples if run else None
                 if run:
                     samples = run(samples)
-                self.add(samples)
+                self.add(samples, raw)
                 second.extend(samples)
                 if len(second) >= RATE:
                     self.hum = hum(second)

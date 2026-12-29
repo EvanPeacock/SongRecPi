@@ -464,6 +464,20 @@ class NoiseFilterTests(Base):
         self.assertIn("quiet", test.message)
         self.assertFalse(test.calibrate())       # nothing is recording
 
+    def test_waveform_has_both(self):
+        test = mictest.MicTest()
+        raw = self.sound([(60, 3000)], secs=0.02, noise=0)
+        test.add(self.sound([], secs=0.02, noise=0), raw)
+        test.add(raw)
+        test.thread = mock.Mock(is_alive=lambda: True)
+        columns = test.read(0, "x", None)["columns"]
+        self.assertEqual([len(c) for c in columns], [4, 2])
+        self.assertEqual(columns[0][:2], [0, 0])
+        self.assertGreater(columns[0][3], 0.05)
+        loud = mictest.array.array("h", [32767, -32768] * 160)
+        test.add(self.sound([], secs=0.02, noise=0), loud)       # the filter doesn't hide clipping
+        self.assertIn("clipping", test.read(0, "x", None)["verdict"]["text"])
+
     def test_on_off_reset(self):
         c = app.app.test_client()
         def do(action):
