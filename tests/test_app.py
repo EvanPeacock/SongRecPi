@@ -41,7 +41,7 @@ class Base(unittest.TestCase):
         app.art_colors.clear()
         app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
-        app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", long_text="wrap", text_size=100, visual="off",
+        app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", long_text="wrap", text_size=100, visual="off", visual_bg=False,
                            progress=True, colors="art", dark_only=False, panel=True, flow_colors=False,
                            flow_reflections=True, single_big=False, bold_text=False,
                            night="off", night_start="23:00", night_end="07:00")
@@ -579,7 +579,12 @@ class NoiseFilterTests(Base):
             self.assertFalse(app.set_display(visual="disco"))
             self.assertTrue(app.set_display(visual="bars"))
             self.assertEqual(restart.call_count, 1)              # the sound goes through micfilter.py now
-            app.set_display(visual="wave")
+            app.set_display(visual="wave", visual_bg=True)
+            now = c.get("/current").get_json()
+            self.assertEqual((now["visual"], now["visual_bg"]), ("wave", True))
+            app.display["visual_bg"] = False
+            app.load_persisted_state()
+            self.assertTrue(app.display["visual_bg"])
             self.assertEqual(restart.call_count, 1)
             proc = mock.Mock(stdout=["[1]\n", "[42]\n"])
             with mock.patch.object(app, "filter_proc", proc):

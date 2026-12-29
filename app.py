@@ -115,7 +115,7 @@ LONG_TEXT = ("wrap", "loop", "bounce")   # song screen: long titles on more line
 SONG_LAYOUTS = ("standard", "big")
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
 DISPLAY_FLAGS = ("progress", "dark_only", "panel", "flow_colors", "flow_reflections",
-                 "single_big", "bold_text")   # the yes/no display settings
+                 "single_big", "bold_text", "visual_bg")   # the yes/no display settings
 # Fonts for the Pi's screen. The first seven are on Raspberry Pi OS already (install.sh adds any
 # Lite lacks); the rest of each of their stacks is for a phone previewing them on the settings
 # page. The others come with SongRecPi (fonts/, served from /fonts), so a phone shows them too.
@@ -205,6 +205,7 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "single_big": False,        # One at a time: the cover as tall as the screen
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
            "titles": "inline", "song_layout": "big", "long_text": "wrap", "visual": "off",
+           "visual_bg": False,         # the visualization as the whole background, in two colors
            "text_size": 100,           # the song and artist on the song screen, in percent
            "night": "off", "night_start": "23:00", "night_end": "07:00"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam",   # settings page look, streaming links,
@@ -266,6 +267,7 @@ def load_persisted_state():
         display["long_text"] = state["long_text"]
     if state.get("visual") in VISUALS:
         display["visual"] = state["visual"]
+    display["visual_bg"] = state.get("visual_bg") is True
     if state.get("text_size") in TEXT_SIZES:
         display["text_size"] = state["text_size"]
     if state.get("font") in FONTS:
@@ -1763,7 +1765,7 @@ def current():
     data["titles"] = display["titles"]
     data["song_layout"] = display["song_layout"]
     data["long_text"] = display["long_text"]
-    data["visual"] = display["visual"]
+    data["visual"], data["visual_bg"] = display["visual"], display["visual_bg"]
     data["text_size"] = display["text_size"]
     data["night"] = night_now(now)
     if request.args.get("kiosk") and from_this_pi():
@@ -1821,7 +1823,7 @@ def settings_display():
                      font=f.get("font", display["font"]), titles=f.get("titles", display["titles"]),
                      song_layout=f.get("song_layout", display["song_layout"]),
                      long_text=f.get("long_text", display["long_text"]),
-                     visual=f.get("visual", display["visual"]),
+                     visual=f.get("visual", display["visual"]), visual_bg=f.get("visual_bg") == "on",
                      text_size=f.get("text_size", display["text_size"], type=int),
                      progress=f.get("progress") == "on",
                      dark_only=f.get("dark_only") == "on", panel=f.get("panel") == "on",

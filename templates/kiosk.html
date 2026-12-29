@@ -189,6 +189,30 @@ body.vis-bars.view-song #vis, body.vis-wave.view-song #vis { opacity:.45; }
 body.vis-bars #panel, body.vis-wave #panel,
 body.vis-bars .track-info, body.vis-wave .track-info { backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
 
+/* "Show in background": the screen is drawn twice, in opposite colors. Below, the song as always in
+   the text color (--vis-p) on the background; on top, #visOver: copies of the panel and the progress
+   bar in the background color (--vis-b) on the text color, cut off along the bars or the wave. So
+   whatever crosses the edge changes color right there. The copies keep their ids (for these styles;
+   getElementById finds the originals, which come first) and are made by copyToOver(). */
+#visOver {
+    position:fixed; inset:0; box-sizing:border-box; padding:5px; pointer-events:none;
+    display:none; align-items:center; justify-content:center;
+    background:var(--vis-p, #fff); opacity:0; transition:opacity 1.5s ease, background-color .8s ease;
+}
+body.vis-bg #visOver { display:flex; }
+body.vis-bg.view-song #visOver { opacity:1; }
+body.vis-bg #vis { display:none; }
+body.has-progress #visOver { padding-bottom:28px; }      /* as body's */
+body.song-big #visOver { padding:10px; }
+body.song-big.has-progress #visOver { padding-bottom:34px; }
+body.vis-bg #panel .track-title { color:var(--vis-p, #fff); }
+body.vis-bg #panel .track-artist { color:var(--vis-s, #fff); }
+body.vis-bg #visOver .track-title, body.vis-bg #visOver .track-artist { color:var(--vis-b, #202020); }
+body.vis-bg #progress { background:color-mix(in srgb, var(--vis-p, #fff) 25%, transparent); }
+body.vis-bg #progress span { background:var(--vis-p, #fff); }
+body.vis-bg #visOver #progress { background:color-mix(in srgb, var(--vis-b, #202020) 25%, transparent); }
+body.vis-bg #visOver #progress span { background:var(--vis-b, #202020); }
+
 /* A new song fades in: the panel fades out, the cover loads, the panel fades back in, and the
    old background (a copy in #bgFade, above the new one) fades away. */
 #panel.swap-out { opacity:0 !important; transition:opacity .35s ease !important; }
@@ -559,6 +583,7 @@ html, body, body * {
       </div>
   </div>
   <div id="progress"><span></span></div>
+  <div id="visOver" aria-hidden="true"></div>
   <div id="flowBg"><i></i><i></i></div>
   <div id="recent">
       <div id="recentPage"></div>
@@ -694,11 +719,11 @@ function applyView() {
     const cls = 'view-' + view + (qrOpen ? ' qr-open' : '') + (qrOpen && diagOpen ? ' diag-open' : '') +
         (qrOpen && micOpen ? ' mic-open' : '') + (off ? ' offline' : '') +
         (noMic ? ' no-mic' : '') + (micBusy ? ' mic-busy' : '') +
-        (joeOn ? ' joe' : '') + (panelOff ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
+        (joeOn ? ' joe' : '') + (panelOff || visBg ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
         (flowColors.on ? ' flow-colors' : '') + (reflOn ? '' : ' no-refl') + (singleBig ? ' single-big' : '') +
         (boldText ? ' bold-text' : '') + (nightShown() ? ' night-' + night : '') +
-        ' song-' + songLayout + (visual === 'off' ? '' : ' vis-' + visual);
+        ' song-' + songLayout + (visual === 'off' ? '' : ' vis-' + visual) + (visBg ? ' vis-bg' : '');
     if (document.body.className !== cls) {                                 // every poll: only when it changes
         document.body.className = cls;
         runMarquees();
@@ -751,7 +776,7 @@ function applyFont(stack) {
     if (recent.items && recent.items.length) drawRecent(false);
 }
 
-let textScale = 1, visual = 'off';
+let textScale = 1, visual = 'off', visBg = false;
 let titleMode = 'inline', songLayout = 'standard';
 let reflOn = true, singleBig = false, boldText = false;   // Display tab, applied by applyView()
 function setTitle(elem, title) {
@@ -789,6 +814,13 @@ function render(data) {
     if (data.long_text) longText = data.long_text;      // part of trackId: the song is drawn again
     visHeard = !!data.updated && data.now - data.updated < VIS_HEARD_SECS;
     visual = (!calmMotion.matches && data.visual) || 'off';
+    if ((visual !== 'off' && !!data.visual_bg) !== visBg) {
+        visBg = !visBg;
+        applyView();
+        resetLayoutAllowances();       // without the dark box there's more room
+        fitPanel();
+        if (visBg && visKind) cutOver();
+    }
     reflOn = data.flow_reflections !== false;
     if ((data.night || '') !== night) { night = data.night || ''; nightWakeUntil = 0; }
     singleBig = !!data.single_big;
@@ -832,6 +864,15 @@ function setProgressOn(on) {
     fitPanel();
 }
 function renderProgress(data, songId) {
+    drawProgress(data, songId);
+    const copy = document.querySelector('#visOver #progress');
+    if (!copy) return;
+    const bar = document.getElementById('progress');
+    copy.className = bar.className;
+    copy.firstElementChild.className = bar.firstElementChild.className;
+    copy.firstElementChild.style.width = bar.firstElementChild.style.width;
+}
+function drawProgress(data, songId) {
     const bar = document.getElementById('progress');
     const fill = bar.firstElementChild;
     const p = data.progress;
@@ -876,14 +917,28 @@ function applyColors(data, art) {
         root.setProperty('--joe-p', title);
         root.setProperty('--joe-s', artist);
         root.setProperty('--bar', title);
+        setVisualColors(title, artist, bg);
         setBackground('linear-gradient(135deg,' + shade(bg, -18) + ',' + bg + ')');
     } else {
         root.removeProperty('--bar');
-        if (data.art_color) { colorToken++; setBackground(hexColors(data.art_color).bg); }   // worked out before
+        if (data.art_color) { colorToken++; setArtColors(data.art_color); }   // worked out before
         else if (art) extractAndApplyDominantColor(art, data.art_key);
-        else { colorToken++; setBackground(''); }
+        else { colorToken++; setVisualColors('#ffffff', '#ffffff', '#202020'); setBackground(''); }
     }
     applyView();
+}
+
+function setArtColors(hex) {
+    const c = hexColors(hex);
+    setVisualColors(c.p, c.s, hex);
+    setBackground(c.bg);
+}
+// The two colors of "Show in background" (and the artist's, a softer version of the text's)
+function setVisualColors(text, artist, background) {
+    const root = document.documentElement.style;
+    root.setProperty('--vis-p', text);
+    root.setProperty('--vis-s', artist);
+    root.setProperty('--vis-b', background);
 }
 
 // The song screen's background, crossfaded from the old one while the song screen shows
@@ -941,8 +996,8 @@ function renderTrack(data) {
     }
     pendingId = newId; pendingData = data;
     const token = ++swapToken;
-    panel.classList.remove('swap-in');
-    panel.classList.add('swap-out');
+    const panels = () => document.querySelectorAll('#panel');       // and its copy in #visOver
+    panels().forEach(p => { p.classList.remove('swap-in'); p.classList.add('swap-out'); });
     Promise.all([preloadArt(data.album_art || ''), new Promise(r => setTimeout(r, SWAP_OUT_MS))]).then(() => {
         if (token !== swapToken) return;
         const d = pendingData, id = pendingId;
@@ -950,9 +1005,8 @@ function renderTrack(data) {
         swapTrack(d, id);
         renderProgress(d, (d.title || '-') + '|' + (d.artist || '-'));
         void panel.offsetWidth;
-        panel.classList.add('swap-in');
-        panel.classList.remove('swap-out');
-        setTimeout(() => { if (token === swapToken) panel.classList.remove('swap-in'); }, SWAP_IN_MS + 50);
+        panels().forEach(p => { p.classList.add('swap-in'); p.classList.remove('swap-out'); });
+        setTimeout(() => { if (token === swapToken) panels().forEach(p => p.classList.remove('swap-in')); }, SWAP_IN_MS + 50);
     });
 }
 function swapTrack(data, newId) {
@@ -989,6 +1043,7 @@ function runVisual() {
     visKind = kind;
     visTarget = visTarget.map(() => 0);
     if (!kind) return;
+    if (visBg) cutOver();
     visSource = new EventSource('/api/levels');
     visSource.onmessage = (e) => {
         const [playing, ...levels] = JSON.parse(e.data);
@@ -1006,15 +1061,39 @@ function drawVisual(t) {
     const dt = Math.min(100, Math.max(0, t - visLast));
     visLast = t;
     if (visNow.length !== visTarget.length) visNow = visTarget.map(() => 0);
-    const up = 1 - Math.exp(-dt / 35), down = 1 - Math.exp(-dt / 130);
+    const up = 1 - Math.exp(-dt / (visBg ? 60 : 35)), down = 1 - Math.exp(-dt / (visBg ? 260 : 130));   // calmer full screen
     let moving = false;
     visNow = visNow.map((v, i) => {
         const to = visTarget[i], next = v + (to - v) * (visKind === 'wave' || to > v ? up : down);
         if (Math.abs(to - next) > 0.004) moving = true;
         return next;
     });
-    drawCanvas();
+    if (visBg) cutOver(); else drawCanvas();
     if (moving) visFrame = requestAnimationFrame(drawVisual);         // else the next levels start it again
+}
+// "Show in background": #visOver is what's above the bars or the wave
+function cutOver() {
+    const points = ['0 0', '100% 0'], at = (x, y) => points.push((x * 100).toFixed(2) + '% ' + (y * 100).toFixed(2) + '%');
+    if (visKind === 'bars') {
+        const n = visNow.length || 1;
+        for (let i = n - 1; i >= 0; i--) {
+            const y = 0.97 - 0.92 * (visNow[i] || 0);
+            at((i + 1) / n, y);
+            at(i / n, y);
+        }
+    } else {
+        const v = visNow.length ? visNow : [0, 0], last = v.length - 1, get = (i) => v[Math.max(0, Math.min(last, i))];
+        for (let i = last; i >= 0; i--) {
+            at(i / last, 0.5 - 0.42 * get(i));
+            if (!i) break;
+            for (const t of [2 / 3, 1 / 3]) {                    // a smooth curve through the points (Catmull-Rom)
+                const a = get(i - 2), b = get(i - 1), c = get(i), d = get(i + 1);
+                const y = b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+                at((i - 1 + t) / last, 0.5 - 0.42 * Math.max(-1.15, Math.min(1.15, y)));
+            }
+        }
+    }
+    document.getElementById('visOver').style.clipPath = 'polygon(' + points.join(',') + ')';
 }
 function drawCanvas() {
     const c = document.getElementById('vis'), scale = PAGE_ZOOM * (window.devicePixelRatio || 1);
@@ -1987,9 +2066,14 @@ function setSongText(title, artist) {
     artistEl.replaceChildren(by);
 }
 
+function copyToOver() {              // the song as it is now, for "Show in background"
+    const ids = visBg ? ['panel', 'progress'] : [];
+    document.getElementById('visOver').replaceChildren(...ids.map((id) => document.getElementById(id).cloneNode(true)));
+}
 function startMarquees() {
     marquees.forEach((m) => m.cancel());
-    marquees = slideLines(document.getElementById('panel'), longText);
+    copyToOver();
+    marquees = slideLines(document.getElementById('panel'), longText).concat(slideLines(document.getElementById('visOver'), longText));
     runMarquees();
 }
 function runMarquees() {               // not behind another screen
@@ -2076,7 +2160,7 @@ function extractAndApplyDominantColor(url, key) {
             if (!rgb) return;
             const hex = rgbHex(rgb);
             saveArtColor(key, hex);   // kept on the Pi with the cover, so it's not worked out again
-            setBackground(hexColors(hex).bg);
+            setArtColors(hex);
         } catch(err) {
             console.warn("Color extraction failed:", err);
         }

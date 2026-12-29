@@ -266,7 +266,7 @@
         svg.mini .s { fill: #777; }
         svg.mini .p { fill: #2a2a2a; }
         .choice:has(input:checked) svg.mini { border-color: #555; }
-        .sub-choice[hidden] { display: none; }
+        .choice[hidden] { display: none; }
         .fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
         .night-times { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
         .night-times[hidden] { display: none; }
@@ -509,6 +509,18 @@
                 <span><b>{{ name }}</b>{{ desc }}</span>
             </label>
             {% endfor %}
+            <label class="choice" id="visualBg">
+                <input type="checkbox" name="visual_bg" {% if display.visual_bg %}checked{% endif %}>
+                <span><b>Show in background</b>Fills the whole screen in the song's two colors, split along the bars or
+                    the wave. The text switches color where they meet.</span>
+            </label>
+            <script>
+            (() => {
+                const sync = () => { document.getElementById('visualBg').hidden = document.querySelector('input[name="visual"]:checked').value === 'off'; };
+                document.querySelectorAll('input[name="visual"]').forEach(r => r.addEventListener('change', sync));
+                sync();
+            })();
+            </script>
             <details class="sect" id="sect-colors">
             <summary>Colors<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
