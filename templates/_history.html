@@ -1,3 +1,4 @@
+{% from "_icons.html" import icon %}
 {% if hist.days %}
 {% for day in hist.days %}
 <details class="day" {% if loop.first %}open{% endif %}>
@@ -10,19 +11,18 @@
                 <div class="title">{{ item.title }}{% if item.explicit %}<span class="explicit" title="Explicit">E</span>{% endif %}</div>
                 <div class="artist">{{ item.artist }}{% if item.album %} · {{ item.album }}{% endif %}{% if item.year %} ({{ item.year }}){% endif %}</div>
                 <div class="when">{{ item.time | hhmm }}{% if item.genre %} · {{ item.genre }}{% endif %}{% if item.label %} · {{ item.label }}{% endif %}</div>
-                <div class="links">
-                    {% for link in item.links %}<a href="{{ link.url }}" target="_blank" rel="noopener">{{ link.name }}</a>{% endfor %}
-                    {% if item.lyrics and item.key %}<button type="button" class="lyr" data-key="{{ item.key }}">Lyrics</button>{% endif %}
-                    <button type="button" class="edit">{{ "Album Art & Version" if item.versions else "Album Art" }}</button>
-                </div>
             </div>
-            <div class="side">
+            {% if item.preview %}<button type="button" class="icon-btn play" data-src="{{ item.preview }}" aria-label="Play or pause a preview">{{ icon("play") }}</button>{% endif %}
+            <button type="button" class="icon-btn more" aria-expanded="false" aria-label="More for this song">{{ icon("more") }}</button>
+            <div class="song-more">
+                {% for link in item.links %}<a href="{{ link.url }}" target="_blank" rel="noopener">{{ link.name }}</a>{% endfor %}
+                {% if item.lyrics and item.key %}<button type="button" class="lyr" data-key="{{ item.key }}">Lyrics</button>{% endif %}
+                <button type="button" class="edit">{{ "Album Art & Version" if item.versions else "Album Art" }}</button>
                 <form method="POST" action="/history/block" class="wrong" data-title="{{ item.title }}">
                     <input type="hidden" name="time" value="{{ item.time }}">
                     <input type="hidden" name="title" value="{{ item.title }}">
-                    <button type="submit" class="small block" title="Block: remove this song from history and never show it again">Block</button>
+                    <button type="submit" class="block" title="Block: remove this song from history and never show it again">Block</button>
                 </form>
-                {% if item.preview %}<button type="button" class="play" data-src="{{ item.preview }}" aria-label="Play a preview">▶ Preview</button>{% endif %}
             </div>
             {% if item.lyrics and item.key %}<div class="lyrics" hidden></div>{% endif %}
             <div class="edit-box" hidden>

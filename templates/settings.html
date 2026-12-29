@@ -1,35 +1,132 @@
+{% from "_icons.html" import icon %}
 <!DOCTYPE html>
 <html>
 <head>
     <title>SongRecPi</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <link rel="stylesheet" href="/fonts/fonts.css">
     {% include "_style.html" %}
     <style>
-        .now { display: flex; gap: 12px; align-items: center; }
         .art { width: 64px; height: 64px; border-radius: 8px; background: #333 center/cover no-repeat; flex-shrink: 0; }
         .meta { flex: 1; min-width: 0; }
         .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .artist { color: #aaa; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        #muteBtn { display: flex; align-items: center; justify-content: center; gap: 8px; }
-        #muteBtn svg { width: 20px; height: 20px; flex-shrink: 0; }
-        #muteBtn .icon-off { display: none; }
-        #muteBtn.muted .icon-on { display: none; }
-        #muteBtn.muted .icon-off { display: inline; }
-        .tabs { display: flex; gap: 6px; margin: 24px 0 12px; border-bottom: 1px solid #262626; }
-        .tabs a { flex: 1; font-size: 14px; text-align: center; padding: 10px 0; color: #999; text-decoration: none; font-weight: 600; border-bottom: 2px solid transparent; }
-        .tabs a.active { color: #eee; border-bottom-color: var(--accent); }
+        body { max-width: none; padding: 0; }
+        .ico { width: 22px; height: 22px; flex-shrink: 0; display: block; }
+        /* Now playing and mute: one slim row at the top; the arrow opens it */
+        .now { position: sticky; top: 0; z-index: 20; background: #1a1a1a; border-bottom: 1px solid #2a2a2a; padding: env(safe-area-inset-top) 8px 0 14px; }
+        .now-in { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; gap: 0 10px; align-items: center; min-height: 58px; max-width: 1080px; margin: 0 auto; }
+        .now .art { width: 40px; height: 40px; border-radius: 6px; }
+        .now form { margin: 0; }
+        .icon-btn, #muteBtn { width: 44px; height: 44px; padding: 0; margin: 0; background: none; color: #ddd; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+        #muteBtn.muted { background: #e15759; color: #fff; }
+        #muteBtn .icon-off, #muteBtn.muted .icon-on { display: none; }
+        #muteBtn.muted .icon-off { display: block; }
+        #muteLabel { display: none; }
+        #nowToggle .ico { transition: transform .15s; }
+        .now.open #nowToggle .ico { transform: rotate(180deg); }
+        .now.open .now-in { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; padding: 14px 0; position: relative; }
+        .now.open .art { width: 176px; height: 176px; border-radius: 10px; margin-bottom: 10px; }
+        .now.open .meta { max-width: 100%; }
+        .now.open .title { white-space: normal; }
+        .now.open form { width: 100%; max-width: 360px; margin-top: 12px; }
+        .now.open #muteBtn { width: 100%; }
+        .now.open #muteBtn:not(.muted) { background: #333; }
+        .now.open #muteLabel { display: inline; }
+        .now.open #nowToggle { position: absolute; top: 6px; right: 0; }
+        /* The three layouts share one menu and one set of pages. html has nav-tabs, nav-list or
+           nav-dash, wide or narrow, and "menu" while the menu shows (see show() below). */
+        #shell { max-width: 600px; margin: 0 auto; padding: 14px 16px calc(28px + env(safe-area-inset-bottom)); }
+        #notices { max-width: 600px; margin: 0 auto; padding: 0 16px; position: sticky; top: calc(62px + env(safe-area-inset-top)); z-index: 15; }
         .js .panel { display: none; }
         .js .panel.active { display: block; }
+        .js #menu, .js #tabbar, .js .seg, .js .goback { display: none; }
+        .js.menu #menu { display: block; }
+        .js.back .goback { display: flex; }
+        .page-title { display: flex; align-items: center; gap: 4px; margin: 0 0 12px; font-size: 20px; color: #eee; min-height: 44px; }
+        .goback { width: 36px; height: 44px; margin-left: -8px; align-items: center; justify-content: center; color: #ddd; }
+        #menu h3 { margin: 18px 4px 6px; font-size: 13px; color: #999; }
+        #menu h3:first-child { margin-top: 0; }
+        .group { background: #1a1a1a; border-radius: 12px; overflow: hidden; }
+        .group a { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 14px; color: #eee; text-decoration: none; border-bottom: 1px solid #262626; box-sizing: border-box; }
+        .group a:last-child { border-bottom: none; }
+        .group a .ico { color: #999; }
+        .group a.active { background: #262626; }
+        .group a.active .ico { color: var(--accent); }
+        .group a small { margin-left: auto; color: #999; font-size: 13px; text-align: right; }
+        #status { display: none; align-items: center; gap: 9px; font-weight: 600; background: #1a1a1a; border-radius: 12px; padding: 13px 14px; margin-bottom: 10px; }
+        #status i { width: 10px; height: 10px; border-radius: 50%; background: #5fd068; flex-shrink: 0; }
+        #status.bad i { background: #ff6b6b; }
+        #status.off i { background: #edc948; }
+        /* Three tabs */
+        .nav-tabs #menu [data-in-tabs] { display: none; }
+        .nav-tabs #tabbar { display: flex; position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; background: #181818; border-top: 1px solid #2a2a2a; padding-bottom: env(safe-area-inset-bottom); }
+        #tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0 8px; color: #999; text-decoration: none; font-size: 12px; font-weight: 600; }
+        #tabbar a .ico { box-sizing: content-box; padding: 4px 18px; border-radius: 16px; }
+        #tabbar a.active { color: #fff; }
+        #tabbar a.active .ico { background: var(--accent); color: var(--accent-text); }
+        .nav-tabs #shell { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+        .nav-tabs .seg { display: flex; }
+        .nav-tabs .panel.has-seg .page-title { display: none; }
+        .seg { background: #1e1e1e; border-radius: 10px; padding: 3px; margin-bottom: 12px; }
+        .seg a { flex: 1; text-align: center; padding: 10px 0; border-radius: 8px; color: #aaa; font-size: 14px; font-weight: 600; text-decoration: none; }
+        .seg a.active { background: #3a3a3a; color: #fff; }
+        .nav-tabs.wide #tabbar { flex-direction: column; justify-content: flex-start; gap: 8px; width: 100px; right: auto; top: 0; padding-top: 80px; z-index: 10; border-top: none; border-right: 1px solid #2a2a2a; }
+        .nav-tabs.wide #tabbar a { flex: none; }
+        .nav-tabs.wide #shell { max-width: 700px; padding: 24px 24px 40px 124px; }
+        /* Settings list: on a computer the list stays beside the page */
+        .nav-list.wide #shell { max-width: 1080px; display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 32px; align-items: start; padding-top: 24px; }
+        .nav-list.wide main { max-width: 640px; }
+        .nav-list.wide #menu { position: sticky; top: 82px; }
+        /* Dashboard */
+        .nav-dash.wide #shell { max-width: 1000px; padding-top: 24px; }
+        .nav-dash.wide:not(.menu) main { max-width: 640px; margin: 0 auto; }
+        .nav-dash #status { display: flex; }
+        .nav-dash.menu #menu { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 26px; }
+        .nav-dash.menu.wide #menu { grid-template-columns: repeat(4, 1fr); }
+        .nav-dash #status { grid-column: 1 / -1; margin: 0; }
+        .nav-dash #menu h3, .nav-dash #menu [data-tab=history] { display: none; }
+        .nav-dash #menu .group { display: contents; }
+        .nav-dash #menu a { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 96px; padding: 12px 14px; border: none; border-radius: 12px; background: #1a1a1a; font-weight: 600; font-size: 15px; }
+        .nav-dash #menu a .ico { margin-bottom: 5px; color: var(--accent); }
+        .nav-dash #menu a small { margin: 0; text-align: left; font-weight: normal; }
+        @media (hover: hover) { .group a:hover, .nav-dash #menu a:hover { background: #242424; } }
+        a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        /* Display: sections that open and close, with the current choice beside the name */
+        details.sect { background: #161616; border: 1px solid #262626; border-radius: 12px; margin-bottom: 10px; }
+        details.sect > summary { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 14px; font-weight: 600; cursor: pointer; list-style: none; }
+        details.sect > summary::-webkit-details-marker { display: none; }
+        details.sect > summary small { margin-left: auto; color: #999; font-size: 13px; font-weight: normal; text-align: right; }
+        details.sect > summary .ico { width: 18px; height: 18px; color: #888; transition: transform .15s; }
+        details.sect[open] > summary .ico { transform: rotate(180deg); }
+        .sect-in { padding: 0 14px 12px; }
+        .sect-in h3 { margin-top: 20px; }
+        /* Microphone and Diagnostics */
+        .verdict { background: #1a1a1a; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+        .verdict b { display: block; font-size: 16px; }
+        .verdict span { color: #bbb; font-size: 14px; }
+        .verdict.ok { background: #1c3a20; } .verdict.warn { background: #443713; } .verdict.bad { background: #4a1f1f; }
+        #micWave { display: block; width: 100%; height: 130px; background: #0b0b0b; border-radius: 10px; }
+        .nums { display: flex; margin: 12px 0; text-align: center; }
+        .nums div { flex: 1; color: #999; font-size: 12px; }
+        .nums b { display: block; color: #eee; font-size: 18px; font-variant-numeric: tabular-nums; }
+        .check-row { display: flex; gap: 10px; padding: 9px 2px; border-bottom: 1px solid #222; font-size: 14px; }
+        .check-row.ok { background: none; color: inherit; border-radius: 0; }
+        .panel form + form { margin-top: 28px; }
+        .check-row .mark { width: 14px; flex-shrink: 0; color: #777; font-weight: 700; }
+        .check-row.ok .mark { color: #5fd068; } .check-row.warn .mark { color: #edc948; } .check-row.bad .mark { color: #ff6b6b; }
+        .check-row .name { width: 118px; flex-shrink: 0; color: #aaa; }
+        .check-row .text { min-width: 0; overflow-wrap: anywhere; }
+        .check-row .raw { display: block; color: #777; font-size: 12px; }
+        .two { display: flex; gap: 8px; }
+        .two > * { flex: 1; }
         .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
         .panel-head h3 { margin: 0; }
         .history { list-style: none; padding: 0; margin: 0; }
-        .history li { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px 0; border-bottom: 1px solid #222; }
+        .history li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid #222; }
         .history li > .lyrics, .history li > .edit-box { flex: 0 0 100%; min-width: 0; box-sizing: border-box; margin-top: 0; }
         .history .art { width: 48px; height: 48px; }
         .history .when { color: #777; font-size: 12px; }
-        .links { margin-top: 4px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 2px 12px; }
-        .links a { white-space: nowrap; }
         .net { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #222; }
         .inuse { color: #9be89b; font-size: 12px; margin-left: 6px; }
         .check { display: flex; gap: 8px; align-items: center; }
@@ -37,9 +134,18 @@
         .choice:has(input:checked) { border-color: var(--accent); }
         .choice input { margin-top: 3px; accent-color: var(--accent); }
         .choice b { color: #eee; display: block; font-size: 15px; }
-        footer { color: #666; font-size: 12px; margin-top: 32px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+        footer { color: #888; font-size: 12px; margin-top: 32px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
         footer button { color: #999; }
         /* History, by day */
+        .play .i-pause, .play.on .i-play { display: none; }
+        .play.on .i-pause { display: inline; }
+        .play.on { color: var(--accent); }
+        .song-more { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .js .song-more { display: none; }
+        .js li.open .song-more { display: flex; }
+        .song-more a, .song-more button { width: auto; min-height: 38px; margin: 0; padding: 0 12px; display: inline-flex; align-items: center; box-sizing: border-box; background: #262626; color: #ddd; border-radius: 8px; font-size: 13px; font-weight: 600; text-decoration: none; }
+        .song-more form { margin: 0; }
+        .song-more button.block { background: none; color: rgb(235,87,87); border: 1px solid rgba(235,87,87,0.6); }
         details.day { border-bottom: 1px solid #222; }
         details.day summary { display: flex; justify-content: space-between; align-items: center; padding: 12px 2px; cursor: pointer; font-weight: 600; list-style: none; }
         details.day summary::-webkit-details-marker { display: none; }
@@ -48,12 +154,6 @@
         details.day summary span:first-child { flex: 1; }
         details.day .count { color: #777; font-size: 13px; font-weight: normal; }
         .history li:last-child { border-bottom: none; }
-        .history .side { margin-left: auto; display: flex; flex-direction: column; justify-content: center; gap: 6px; width: 92px; flex-shrink: 0; }
-        .history .side button { width: 100%; min-height: 36px; }
-        button.play { margin: 0; padding: 4px 8px; background: none; color: var(--accent); border: 1px solid var(--accent); font-size: 12px; font-weight: 600; white-space: nowrap; }
-        button.play.on { background: var(--accent); color: var(--accent-text); }
-        button.block { background: none; color: rgb(235,87,87); border: 1px solid rgba(235,87,87,0.6); font-weight: 600; font-size: 12px; padding: 4px 10px; }
-        button.ghost { background: none; color: #777; border: 1px solid #333; font-weight: normal; font-size: 12px; padding: 4px 8px; white-space: nowrap; }
         .blocked { margin-top: 24px; }
         .blocked summary { color: #999; cursor: pointer; font-size: 14px; }
         /* Stats */
@@ -85,8 +185,7 @@
         .legend i { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
         .legend span { color: #888; margin-left: auto; padding-left: 8px; }
         .explicit { display: inline-block; font-size: 10px; line-height: 14px; padding: 0 4px; margin-left: 6px; border-radius: 3px; background: #555; color: #eee; vertical-align: 2px; font-weight: 700; }
-        .links button.lyr, .links button.edit { width: auto; margin: 0; padding: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: normal; }
-                .lyrics { margin-top: 8px; padding: 10px; background: #181818; border-radius: 8px; font-size: 14px; line-height: 1.5; color: #ccc; max-height: 320px; overflow-y: auto; }
+        .lyrics { margin-top: 8px; padding: 10px; background: #181818; border-radius: 8px; font-size: 14px; line-height: 1.5; color: #ccc; max-height: 320px; overflow-y: auto; }
         .edit-box { margin-top: 8px; padding: 10px; background: #181818; border-radius: 8px; font-size: 14px; }
         .edit-box[hidden] { display: none; }
         .edit-head { color: #999; font-size: 13px; margin: 2px 0 6px; }
@@ -135,10 +234,31 @@
         .swatches { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
         .swatches button { width: 32px; height: 32px; padding: 0; margin: 0; border-radius: 50%; border: 2px solid #111; }
     </style>
-    <script>document.documentElement.className = 'js';</script>
+    <script>
+        // The layout for this window's width, before anything is drawn. Both are settings on the Pi.
+        var NAVS = {narrow: {{ nav_phone|tojson }}, wide: {{ nav_desktop|tojson }}};
+        var wideScreen = window.matchMedia('(min-width: 800px)');
+        document.documentElement.className = 'js nav-' + (wideScreen.matches ? NAVS.wide + ' wide' : NAVS.narrow + ' narrow');
+    </script>
 </head>
 <body>
-    <h2>🎵 SongRecPi</h2>
+    <header class="now" id="now">
+        <div class="now-in">
+            <div class="art" id="nowArt" {% if track.album_art and view == "song" %}style="background-image:url('{{ track.album_art }}')"{% endif %}></div>
+            <div class="meta">
+                <div class="title" id="nowTitle">{{ track.title if view == "song" else ("Muted" if muted else ("No Mic Found" if not mic else "Listening…")) }}</div>
+                <div class="artist" id="nowArtist">{{ track.artist if view == "song" else "" }}</div>
+            </div>
+            <form method="POST" action="/api/mute" id="muteForm">
+                <input type="hidden" name="muted" id="muteValue" value="{{ '0' if muted else '1' }}">
+                <button type="submit" id="muteBtn" class="{{ 'muted' if muted }}" aria-label="{{ 'Unmute the mic' if muted else 'Mute the mic' }}">
+                    <span class="icon-on">{{ icon("mic") }}</span><span class="icon-off">{{ icon("mic-off") }}</span>
+                    <span id="muteLabel">{{ "Unmute mic" if muted else "Mute mic" }}</span>
+                </button>
+            </form>
+            <button type="button" class="icon-btn" id="nowToggle" aria-expanded="false" aria-label="Show or hide the song">{{ icon("down") }}</button>
+        </div>
+    </header>
 
     <div id="notices">
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -149,31 +269,47 @@
     {% endwith %}
     </div>
 
-    <div class="card now">
-        <div class="art" id="nowArt" {% if track.album_art and view == "song" %}style="background-image:url('{{ track.album_art }}')"{% endif %}></div>
-        <div class="meta">
-            <div class="title" id="nowTitle">{{ track.title if view == "song" else ("Muted" if muted else ("No Mic Found" if not mic else "Listening…")) }}</div>
-            <div class="artist" id="nowArtist">{{ track.artist if view == "song" else "" }}</div>
-        </div>
-    </div>
-    <form method="POST" action="/api/mute" id="muteForm">
-        <input type="hidden" name="muted" id="muteValue" value="{{ '0' if muted else '1' }}">
-        <button type="submit" id="muteBtn" class="{{ 'muted' if muted else 'secondary' }}">
-            <svg class="icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-            <svg class="icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-            <span id="muteLabel">{{ "Tap to Unmute Mic" if muted else "Tap to Mute Mic" }}</span>
-        </button>
-    </form>
-
-    <nav class="tabs">
-        <a href="#history" data-tab="history">History</a>
-        <a href="#stats" data-tab="stats">Stats</a>
-        <a href="#display" data-tab="display">Display</a>
-        <a href="#wifi" data-tab="wifi">Wi-Fi</a>
-        <a href="#site" data-tab="site">Site</a>
+{% macro item(tab, ico, name, value, in_tabs=False) -%}
+<a href="#{{ tab }}" data-tab="{{ tab }}"{% if in_tabs %} data-in-tabs{% endif %}>{{ icon(ico) }}<span>{{ name }}</span><small id="val-{{ tab }}">{{ value }}</small></a>
+{%- endmacro %}
+{% macro title(name) -%}
+<h2 class="page-title"><a class="goback" href="#menu" aria-label="Back">{{ icon("back") }}</a>{{ name }}</h2>
+{%- endmacro %}
+{% macro seg(on) -%}
+<div class="seg"><a href="#history" class="{{ 'active' if on == 'history' }}">History</a><a href="#stats" class="{{ 'active' if on == 'stats' }}">Stats</a></div>
+{%- endmacro %}
+    <nav id="tabbar" aria-label="Sections">
+        <a href="#history" data-group="songs">{{ icon("music") }}Songs</a>
+        <a href="#display" data-group="display">{{ icon("screen") }}Screen</a>
+        <a href="#menu" data-group="pi">{{ icon("pi") }}Pi</a>
     </nav>
 
+    <div id="shell">
+    {% set active_net = saved|selectattr("active")|map(attribute="name")|first %}
+    <nav id="menu" aria-label="Pages">
+        <div id="status"><i></i><span></span></div>
+        <h3 data-in-tabs>Songs</h3>
+        <div class="group" data-in-tabs>
+            {{ item("history", "music", "History", "%d saved"|format(hist.total)) }}
+            {{ item("stats", "stats", "Stats", "Plays, artists, genres") }}
+        </div>
+        <h3>Pi</h3>
+        <div class="group">
+            {{ item("display", "screen", "Pi screen", "", True) }}
+            {{ item("mic", "mic", "Microphone", "") }}
+            {{ item("wifi", "wifi", "Wi-Fi", active_net or "Not in use") }}
+        </div>
+        <h3>System</h3>
+        <div class="group">
+            {{ item("diag", "pulse", "Diagnostics", "Run a check") }}
+            {{ item("updates", "download", "Updates", "Automatic" if auto_update else "Manual") }}
+            {{ item("look", "sliders", "Site look and links", services[service]) }}
+            {{ item("login", "lock", "Login", "On" if login_on else "Off") }}
+        </div>
+    </nav>
+    <main>
     <section class="panel" id="panel-history">
+        {{ seg("history") }}
         <div class="panel-head">
             <h3>Recently heard</h3>
             <button type="button" class="small secondary" id="refreshHistory">Refresh</button>
@@ -181,7 +317,8 @@
         <div id="historyList">{% include "_history.html" %}</div>
     </section>
 
-    <section class="panel" id="panel-stats">
+    <section class="panel has-seg" id="panel-stats">
+        {{ seg("stats") }}{{ title("Stats") }}
         <div id="statsBody">{% include "_stats.html" %}</div>
     </section>
 
@@ -223,8 +360,11 @@
 </svg>
 {%- endmacro %}
     <section class="panel" id="panel-display">
+        {{ title("Pi screen") }}
         <form method="POST" action="/settings/display" id="displayForm">
-            <div class="panel-head"><h3>Recently Heard screen</h3></div>
+            <details class="sect" id="sect-recent" open>
+            <summary>Recently Heard<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
             <p>Shown when nothing has been heard for a while.</p>
             {% for value, name, desc in [
                 ("rows", "Rows", "Three songs at a time in a list."),
@@ -247,7 +387,7 @@
                     <input type="checkbox" name="flow_colors" {% if display.flow_colors %}checked{% endif %}>
                     {{ mini("flow_colors") }}
                     <span><b>In the songs' colors</b>The background and text match the songs on screen, from the
-                        same source as the song screen (Song screen colors, below). With several songs on screen
+                        same source as the song screen (Song colors, below). With several songs on screen
                         the background blends from one song's color to the next.</span>
                 </label>
                 {% endif %}
@@ -289,7 +429,11 @@
             </select>
             <p>When there are more songs than fit, the screen cycles through them every 10 seconds, newest first.</p>
             </div>
-            <h3>Song screen</h3>
+            </div>
+            </details>
+            <details class="sect" id="sect-song">
+            <summary>Song screen<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
             {% for value, name, desc in [
                 ("standard", "Standard", "The album art and the song in a box in the middle of the screen."),
                 ("big", "Big art", "The album art as tall as the screen allows, on the left; the song beside it."),
@@ -300,6 +444,47 @@
                 <span><b>{{ name }}</b>{{ desc }}</span>
             </label>
             {% endfor %}
+            <h3>Progress bar</h3>
+            <label class="choice">
+                <input type="checkbox" name="progress" {% if display.progress %}checked{% endif %}>
+                <span><b>Show a progress bar</b>Along the bottom of the song screen, when the song's length is known.</span>
+            </label>
+            </div>
+            </details>
+            <details class="sect" id="sect-colors">
+            <summary>Song colors<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
+            {% for value, name, desc, flag, flag_name, flag_desc in [
+                ("shazam", "From Shazam", "Apple Music's palette for the album art: a background and matching text colors (falls back to the album art when a song has none).",
+                 "dark_only", "Dark backgrounds only", "When the background is light, it swaps with the text color."),
+                ("art", "From the album art", "The background is mixed from the album art's own colors.",
+                 "panel", "Dark box behind the song", "A see-through dark box behind the cover and text (just the text with Big art)."),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="colors" value="{{ value }}" {% if display.colors == value %}checked{% endif %}>
+                <span><b>{{ name }}</b>{{ desc }}</span>
+            </label>
+            <label class="choice sub-choice" data-for-colors="{{ value }}">
+                <input type="checkbox" name="{{ flag }}" {% if display[flag] %}checked{% endif %}>
+                <span><b>{{ flag_name }}</b>{{ flag_desc }}</span>
+            </label>
+            {% endfor %}
+            <script>
+            // Each color source's own option shows only while that source is picked.
+            (() => {
+                const radios = document.querySelectorAll('input[name="colors"]');
+                const sync = () => document.querySelectorAll('[data-for-colors]').forEach(el => {
+                    el.hidden = !document.querySelector('input[name="colors"][value="' + el.dataset.forColors + '"]').checked;
+                });
+                radios.forEach(r => r.addEventListener('change', sync));
+                sync();
+            })();
+            </script>
+            </div>
+            </details>
+            <details class="sect" id="sect-text">
+            <summary>Text<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
             <h3>Font</h3>
             <p>For everything on the Pi's screen. For the first few, your phone shows the closest font it has.</p>
             <div class="fonts">
@@ -328,46 +513,22 @@
                 <span><b>{{ name }}</b><span class="title-preview">{{ preview|safe }}</span></span>
             </label>
             {% endfor %}
-            <h3>Progress bar</h3>
-            <label class="choice">
-                <input type="checkbox" name="progress" {% if display.progress %}checked{% endif %}>
-                <span><b>Show a progress bar</b>Along the bottom of the song screen, when the song's length is known.</span>
-            </label>
-            <h3>Song screen colors</h3>
-            {% for value, name, desc, flag, flag_name, flag_desc in [
-                ("shazam", "From Shazam", "Apple Music's palette for the album art: a background and matching text colors (falls back to the album art when a song has none).",
-                 "dark_only", "Dark backgrounds only", "When the background is light, it swaps with the text color."),
-                ("art", "From the album art", "The background is mixed from the album art's own colors.",
-                 "panel", "Dark box behind the song", "A see-through dark box behind the cover and text (just the text with Big art)."),
-            ] %}
-            <label class="choice">
-                <input type="radio" name="colors" value="{{ value }}" {% if display.colors == value %}checked{% endif %}>
-                <span><b>{{ name }}</b>{{ desc }}</span>
-            </label>
-            <label class="choice sub-choice" data-for-colors="{{ value }}">
-                <input type="checkbox" name="{{ flag }}" {% if display[flag] %}checked{% endif %}>
-                <span><b>{{ flag_name }}</b>{{ flag_desc }}</span>
-            </label>
-            {% endfor %}
-            <script>
-            // Each color source's own option shows only while that source is picked.
-            (() => {
-                const radios = document.querySelectorAll('input[name="colors"]');
-                const sync = () => document.querySelectorAll('[data-for-colors]').forEach(el => {
-                    el.hidden = !document.querySelector('input[name="colors"][value="' + el.dataset.forColors + '"]').checked;
-                });
-                radios.forEach(r => r.addEventListener('change', sync));
-                sync();
-            })();
-            </script>
-            <h3>New songs</h3>
+            </div>
+            </details>
+            <details class="sect" id="sect-new">
+            <summary>New songs<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
             <label class="choice">
                 <input type="checkbox" name="confirm" {% if display.confirm %}checked{% endif %}>
                 <span><b>Wait to confirm new songs</b>A new song shows after {{ 20 }} seconds, and only if nothing else
                     was heard in between. Filters out one-off wrong matches (sound-alikes, songs that sample a
                     hit), but every song change appears a little later.</span>
             </label>
-            <h3>Night</h3>
+            </div>
+            </details>
+            <details class="sect" id="sect-night">
+            <summary>Night<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
             <label class="field">Overnight
                 <select name="night" id="nightMode">
                     {% for value, name in night_modes.items() %}
@@ -389,13 +550,41 @@
                 <p>By the Pi's clock (it says {{ pi_clock }} now). A tap on the screen brings it back for a
                    minute; the settings screen and Wi-Fi setup always show. Screen off also switches the backlight off.</p>
             </div>
+            </div>
+            </details>
             <p>Tip: hold the Pi's screen for a second to show this page's QR code, Check for Updates,
-               Wi-Fi Setup and Reboot.</p>
+               Wi-Fi Setup, Diagnostics, Mic Test and Reboot.</p>
             <button type="submit" class="secondary" id="displaySave">Save</button>
         </form>
     </section>
 
+    <section class="panel" id="panel-mic">
+        {{ title("Microphone") }}
+        <div class="verdict" id="micVerdict"><b>See what the mic hears</b><span>Songs aren't recognized while this is live. It stops by itself after five minutes.</span></div>
+        <canvas id="micWave"></canvas>
+        <div class="nums">
+            <div><b id="micLevel">–</b>Level</div><div><b id="micNoise">–</b>Noise</div>
+            <div><b id="micPeak">–</b>Peak</div><div><b id="micHum">–</b>Hum</div>
+        </div>
+        <button type="button" id="micStart">Start</button>
+        <p id="micName"></p>
+        <p>Keep the room quiet to judge the noise, then play music: the waves should grow.</p>
+    </section>
+
+    <section class="panel" id="panel-diag">
+        {{ title("Diagnostics") }}
+        <div class="verdict" id="diagVerdict"><b></b><span></span></div>
+        <div id="diagList"></div>
+        <div class="two">
+            <button type="button" class="secondary" id="diagLog" disabled>Log</button>
+            <button type="button" class="secondary" id="diagAgain">Test again</button>
+        </div>
+        <p>Fix Wi-Fi is only on the Pi's own screen, since it drops the connection this page uses: hold the
+            screen for a second, then tap Diagnostics.</p>
+    </section>
+
     <section class="panel" id="panel-wifi">
+        {{ title("Wi-Fi") }}
         <div class="panel-head"><h3>Saved networks</h3></div>
         <div class="card">
             {% for n in saved %}
@@ -423,7 +612,22 @@
         </form>
     </section>
 
-    <section class="panel" id="panel-site">
+    <section class="panel" id="panel-look">
+        {{ title("Site look and links") }}
+        <form method="POST" action="/settings/layout" id="layoutForm">
+            <div class="panel-head"><h3>Layout</h3></div>
+            <p>How this site is laid out, for everyone who opens it. It switches with the width of the window.</p>
+            {% for field, label, current in [("nav_phone", "On phones", nav_phone), ("nav_desktop", "On computers", nav_desktop)] %}
+            <label class="field">{{ label }}
+                <select name="{{ field }}">
+                    {% for value, name in navs.items() %}
+                    <option value="{{ value }}" {% if current == value %}selected{% endif %}>{{ name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            {% endfor %}
+        </form>
+
         <form method="POST" action="/settings/site" id="siteForm">
             <div class="panel-head"><h3>Accent color</h3></div>
             <p>Buttons, links, charts and the selected tab on this page.</p>
@@ -450,8 +654,11 @@
             </select>
         </form>
 
+    </section>
+
+    <section class="panel" id="panel-updates">
+        {{ title("Updates") }}
         <form method="POST" action="/settings/updates" id="updatesForm">
-            <div class="panel-head"><h3>Updates</h3></div>
             <label class="choice">
                 <input type="checkbox" name="auto_update" {% if auto_update %}checked{% endif %}>
                 <span><b>Install updates automatically</b>Every night around {{ auto_update_hour }}:00 the Pi checks
@@ -460,8 +667,11 @@
             </label>
         </form>
 
+    </section>
+
+    <section class="panel" id="panel-login">
+        {{ title("Login") }}
         <form method="POST" action="/settings/login" autocomplete="off">
-            <div class="panel-head"><h3>Login</h3></div>
             {% if login_on %}
             <p>On: this page asks for a username and password. The Pi's own screen never does.</p>
             {% else %}
@@ -486,26 +696,173 @@
         <form method="POST" action="/logout"><button type="submit" class="small secondary">Log out {{ logged_in_as }}</button></form>
         {% endif %}
     </footer>
+    </main>
+    </div>
 
     <script>
-        // Tabs: the URL hash picks one (#wifi after saving/forgetting a network).
-        function showTab(name) {
-            if (['stats', 'display', 'wifi', 'site'].indexOf(name) < 0) name = 'history';
-            document.querySelectorAll('.tabs a').forEach(function (a) {
-                a.classList.toggle('active', a.dataset.tab === name);
-            });
-            document.querySelectorAll('.panel').forEach(function (p) {
-                p.classList.toggle('active', p.id === 'panel-' + name);
-            });
+        // Pages: the address's #part picks one, so Back works and a page can be bookmarked. #menu is
+        // the menu itself. Which of them share the window depends on the layout.
+        var PAGES = ['history', 'stats', 'display', 'mic', 'diag', 'wifi', 'updates', 'look', 'login'];
+        var shownPage = null;
+        function show() {
+            var wide = wideScreen.matches, nav = wide ? NAVS.wide : NAVS.narrow;
+            var want = location.hash.slice(1), page = PAGES.indexOf(want) >= 0 ? want : '';
+            if (!page && nav === 'tabs' && want !== 'menu' && want !== 'site') page = 'history';
+            if (!page && (nav === 'dash' || (nav === 'list' && wide))) page = 'history';
+            var menu = nav === 'dash' ? page === 'history' : nav === 'list' ? wide || !page : !page;
+            var group = page === 'history' || page === 'stats' ? 'songs' : page === 'display' ? 'display' : 'pi';
+            var back = !menu && !(nav === 'tabs' && group !== 'pi');
+            document.documentElement.className = 'js nav-' + nav + (wide ? ' wide' : ' narrow') + (menu ? ' menu' : '') + (back ? ' back' : '');
+            document.querySelectorAll('.panel').forEach(function (p) { p.classList.toggle('active', p.id === 'panel-' + page); });
+            function mark(a, on) {
+                a.classList.toggle('active', on);
+                if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+            }
+            document.querySelectorAll('#menu a').forEach(function (a) { mark(a, a.dataset.tab === page); });
+            document.querySelectorAll('#tabbar a').forEach(function (a) { mark(a, a.dataset.group === group); });
+            var key = page || 'menu';
+            if (shownPage !== null && shownPage !== key) window.scrollTo(0, 0);
+            shownPage = key;
+            if (page !== 'mic') stopMic();
+            if (page === 'diag' && !diagData && !diagBusy) runDiag();
         }
-        document.querySelectorAll('.tabs a').forEach(function (a) {
-            a.addEventListener('click', function (e) {
-                e.preventDefault();
-                history.replaceState(null, '', '#' + a.dataset.tab);
-                showTab(a.dataset.tab);
+        window.addEventListener('hashchange', show);
+        wideScreen.addEventListener('change', show);
+
+        // The song and mute bar: slim or open, remembered in this browser.
+        (function () {
+            var bar = document.getElementById('now'), btn = document.getElementById('nowToggle');
+            function set(open) { bar.classList.toggle('open', open); btn.setAttribute('aria-expanded', open); }
+            try { set(localStorage.getItem('nowOpen') === '1'); } catch (e) { /* private window */ }
+            btn.addEventListener('click', function () {
+                var open = !bar.classList.contains('open');
+                set(open);
+                try { localStorage.setItem('nowOpen', open ? '1' : '0'); } catch (e) { /* private window */ }
             });
-        });
-        showTab(location.hash.slice(1));
+        })();
+
+        // Microphone and Diagnostics: the same checks as in the Pi's hold menu.
+        function el(id) { return document.getElementById(id); }
+        function post(url, body) {
+            return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})})
+                .then(function (r) { if (!r.ok) throw r.status; return r.json(); });
+        }
+        function verdict(id, status, text, hint) {
+            var v = el(id);
+            v.className = 'verdict ' + (status || '');
+            v.querySelector('b').textContent = text;
+            v.querySelector('span').textContent = hint || '';
+        }
+        var MIC_COLUMNS = 250, MIC_LIMIT_MS = 300000;      // 5 s across; stops by itself after 5 min
+        var micRun = 0, micCols = [], micSeq = 0;           // micRun: 0 when stopped, else this run's number
+        var micRuns = 0;
+        function startMic() {
+            micRun = ++micRuns; micCols = []; micSeq = 0;
+            el('micStart').textContent = 'Stop';
+            el('micStart').className = 'secondary';
+            verdict('micVerdict', '', 'Starting the mic…', 'Songs aren\'t recognized while this is live.');
+            pollMic(micRun, Date.now());
+        }
+        function stopMic(text) {
+            if (!micRun) return;
+            micRun = 0;
+            post('/api/device/mic', {stop: true}).catch(function () {});
+            el('micStart').textContent = 'Start';
+            el('micStart').className = '';
+            verdict('micVerdict', '', text || 'Stopped', 'Songs are being recognized again.');
+        }
+        function pollMic(run, started) {
+            if (micRun !== run) return;
+            if (Date.now() - started > MIC_LIMIT_MS) { stopMic('Stopped after five minutes'); return; }
+            post('/api/device/mic', {since: micSeq}).then(function (d) {
+                if (micRun !== run) return;
+                if (d.seq < micSeq) micCols = [];
+                micSeq = d.seq;
+                micCols = micCols.concat(d.columns).slice(-MIC_COLUMNS);
+                function num(v) { return v === null || v === undefined ? '–' : Math.round(v) + ' dB'; }
+                el('micLevel').textContent = num(d.level);
+                el('micNoise').textContent = num(d.noise);
+                el('micPeak').textContent = num(d.peak);
+                el('micHum').textContent = d.hum && d.noise !== null ? Math.round(d.hum.share * 100) + '%' : '–';
+                el('micName').textContent = d.name || '';
+                verdict('micVerdict', d.verdict.status, d.verdict.text, d.verdict.hint);
+                drawMic();
+            }).catch(function () {
+                if (micRun === run) verdict('micVerdict', 'bad', 'Lost touch with the Pi', 'Trying again…');
+            }).then(function () { setTimeout(function () { pollMic(run, started); }, 120); });
+        }
+        function drawMic() {
+            var c = el('micWave'), ratio = window.devicePixelRatio || 1;
+            var w = Math.round(c.clientWidth * ratio), h = Math.round(c.clientHeight * ratio);
+            if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+            var g = c.getContext('2d'), top = 0, zoom = 1, mid = h / 2, step = w / MIC_COLUMNS;
+            g.clearRect(0, 0, w, h);
+            micCols.forEach(function (m) { top = Math.max(top, m[1], -m[0]); });
+            while (zoom < 32 && top * zoom * 2 <= 0.95) zoom *= 2;      // quiet sound is magnified
+            g.fillStyle = '#333';
+            g.fillRect(0, mid, w, 1);
+            g.fillStyle = top >= 0.99 ? '#ff6b6b' : getComputedStyle(document.documentElement).getPropertyValue('--accent');
+            micCols.forEach(function (m, i) {
+                var y1 = mid - Math.min(1, m[1] * zoom) * mid, y2 = mid - Math.max(-1, m[0] * zoom) * mid;
+                g.fillRect(w - (micCols.length - i) * step, y1, Math.max(1, step * 0.8), Math.max(1, y2 - y1));
+            });
+            g.fillStyle = '#999';
+            g.font = Math.round(11 * ratio) + 'px sans-serif';
+            g.fillText('Zoom ×' + zoom, 8 * ratio, 16 * ratio);
+        }
+        el('micStart').addEventListener('click', function () { if (micRun) stopMic(); else startMic(); });
+        document.addEventListener('visibilitychange', function () { if (document.hidden) stopMic(); });
+        window.addEventListener('pagehide', function () { stopMic(); });
+
+        var diagData = null, diagBusy = false, diagShowLog = false;
+        function diagRow(status, name, text, raw) {
+            var row = document.createElement('div');
+            row.className = 'check-row ' + (status || '');
+            [['mark', {ok: '✓', warn: '!', bad: '✕'}[status] || '·'], ['name', name], ['text', text]].forEach(function (part) {
+                var span = document.createElement('span');
+                span.className = part[0];
+                span.textContent = part[1];
+                row.appendChild(span);
+            });
+            if (raw) {
+                var r = document.createElement('span');
+                r.className = 'raw';
+                r.textContent = raw;
+                row.lastChild.appendChild(r);
+            }
+            el('diagList').appendChild(row);
+        }
+        function renderDiag() {
+            el('diagList').textContent = '';
+            el('diagLog').textContent = diagShowLog ? 'Checks' : 'Log';
+            el('diagLog').disabled = !diagData;
+            el('diagAgain').disabled = diagBusy;
+            if (!diagData) return;
+            if (diagShowLog) {
+                if (!diagData.events.length) diagRow('ok', 'Log', 'No known problems found.');
+                diagData.events.forEach(function (e) {
+                    var when = new Date(e.time * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+                    diagRow('warn', when, e.text + (e.count > 1 ? ' (' + e.count + ' times)' : ''), e.raw);
+                });
+                return;
+            }
+            diagData.checks.forEach(function (c) { diagRow(c.status, c.name, c.text); });
+            diagRow('', 'Version', diagData.version + ' · ' + diagData.host);
+        }
+        function runDiag() {
+            diagBusy = true; diagData = null; diagShowLog = false;
+            verdict('diagVerdict', '', 'Testing…', 'This takes up to 20 seconds.');
+            renderDiag();
+            post('/api/device/diagnostics').then(function (d) {
+                diagData = d;
+                verdict('diagVerdict', d.verdict.status, d.verdict.text, d.verdict.hint);
+                el('val-diag').textContent = d.verdict.status === 'ok' ? 'All good' : 'Needs a look';
+            }).catch(function () { verdict('diagVerdict', 'bad', 'The test didn\'t finish', 'Tap Test again.'); })
+              .then(function () { diagBusy = false; renderDiag(); });
+        }
+        el('diagAgain').addEventListener('click', runDiag);
+        el('diagLog').addEventListener('click', function () { diagShowLog = !diagShowLog; renderDiag(); });
+        show();
 
         function loadHistory(limit, btn, busy) {
             var label = btn.textContent;
@@ -581,11 +938,17 @@
         document.addEventListener('submit', function (e) {
             var f = e.target, action = f.getAttribute('action');
             if (e.defaultPrevented) return;    // e.g. Block's confirm said no
-            if (['/settings/display', '/settings/service', '/settings/updates', '/settings/site', '/history/block', '/history/unblock',
+            if (['/settings/display', '/settings/service', '/settings/updates', '/settings/site', '/settings/layout', '/history/block', '/history/unblock',
                  '/history/version'].indexOf(action) < 0) return;
             e.preventDefault();
             saveInBackground(f, e.submitter).then(function (d) {
                 if (['/history/block', '/history/unblock', '/history/version'].indexOf(action) >= 0) { reloadHistory(); reloadStats(); }
+                if (action === '/settings/service' && d.ok) {
+                    var sel = f.querySelector('select');
+                    el('val-look').textContent = sel.options[sel.selectedIndex].text;
+                }
+                if (action === '/settings/updates' && d.ok) el('val-updates').textContent = f.auto_update.checked ? 'Automatic' : 'Manual';
+                if (action === '/settings/layout' && d.ok) { NAVS = {narrow: d.nav_phone, wide: d.nav_desktop}; show(); }
                 if (action === '/settings/service' && d.ok) reloadHistory();     // the song links change
                 if (action === '/settings/site' && d.ok) {
                     document.documentElement.style.setProperty('--accent', d.accent);
@@ -629,17 +992,25 @@
             if (form.requestSubmit) form.requestSubmit(); else form.submit();
         }
         document.getElementById('serviceForm').addEventListener('change', function () { submitForm(this); });
+        document.getElementById('layoutForm').addEventListener('change', function () { submitForm(this); });
         document.getElementById('updatesForm').addEventListener('change', function () { submitForm(this); });
 
         // History: 30-second previews (one at a time) and lyrics (loaded when first opened).
         var player = new Audio(), playing = null;
-        player.addEventListener('ended', function () { if (playing) { playing.classList.remove('on'); playing.textContent = '▶ Preview'; playing = null; } });
+        player.addEventListener('ended', function () { if (playing) { playing.classList.remove('on'); playing = null; } });
         document.getElementById('historyList').addEventListener('click', function (e) {
             var b = e.target.closest('button.play');
             if (b) {
                 var same = playing === b;
-                if (playing) { playing.classList.remove('on'); playing.textContent = '▶ Preview'; player.pause(); playing = null; }
-                if (!same) { player.src = b.dataset.src; player.play(); b.classList.add('on'); b.textContent = '❚❚ Pause'; playing = b; }
+                if (playing) { playing.classList.remove('on'); player.pause(); playing = null; }
+                if (!same) { player.src = b.dataset.src; player.play(); b.classList.add('on'); playing = b; }
+                return;
+            }
+            var more = e.target.closest('button.more');
+            if (more) {
+                var row = more.closest('li'), open = row.classList.toggle('open');
+                more.setAttribute('aria-expanded', open);
+                if (!open) row.querySelectorAll('.lyrics, .edit-box').forEach(function (b) { b.hidden = true; });
                 return;
             }
             var ed = e.target.closest('button.edit');
@@ -779,8 +1150,9 @@
         // Keep the "now playing" card and mute button current without reloading.
         function setMuted(m) {
             document.getElementById('muteValue').value = m ? '0' : '1';
-            document.getElementById('muteBtn').className = m ? 'muted' : 'secondary';
-            document.getElementById('muteLabel').textContent = m ? 'Tap to Unmute Mic' : 'Tap to Mute Mic';
+            el('muteBtn').className = m ? 'muted' : '';
+            el('muteBtn').setAttribute('aria-label', m ? 'Unmute the mic' : 'Mute the mic');
+            el('muteLabel').textContent = m ? 'Unmute mic' : 'Mute mic';
         }
         function refresh() {
             fetch('/current', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (d) {
@@ -790,6 +1162,10 @@
                 document.getElementById('nowArt').style.backgroundImage =
                     song && d.album_art ? 'url("' + d.album_art.replace(/["\\\n]/g, '\\$&') + '")' : '';
                 setMuted(d.muted);
+                el('val-mic').textContent = d.muted ? 'Muted' : d.mic === false ? 'Not found' : 'Connected';
+                var bad = d.online === false ? 'No internet' : d.mic === false ? 'No mic found' : '';
+                el('status').className = bad ? 'bad' : d.muted ? 'off' : '';
+                el('status').lastElementChild.textContent = bad || (d.muted ? 'Muted: songs aren\'t recognized' : 'Listening for songs');
             }).catch(function () {});
         }
         document.getElementById('muteForm').addEventListener('submit', function (e) {
@@ -800,6 +1176,7 @@
                 .then(function () { setMuted(m); refresh(); });
         });
         setInterval(refresh, 4000);
+        refresh();
 
         // Display settings save as soon as they change.
         var displayForm = document.getElementById('displayForm');
@@ -815,7 +1192,18 @@
                 if (on) box.insertBefore(document.getElementById('flowColorsOpt'), box.firstChild);
             });
         }
+        // The current choice beside each section's name, and in the menu.
+        function syncValues() {
+            function picked(name) { return displayForm.querySelector('input[name=' + name + ']:checked').closest('label').querySelector('b').textContent; }
+            var night = el('nightMode');
+            var values = {recent: picked('layout'), song: picked('song_layout'), colors: picked('colors'), text: picked('font'),
+                          'new': displayForm.confirm.checked ? 'Wait to confirm' : 'Right away', night: night.options[night.selectedIndex].text};
+            for (var k in values) document.querySelector('#sect-' + k + ' > summary small').textContent = values[k];
+            el('val-display').textContent = values.recent + ', ' + values.song.toLowerCase();
+        }
+        syncValues();
         displayForm.addEventListener('change', function () {
+            syncValues();
             syncLayoutOpts();
             document.getElementById('nightTimes').hidden = document.getElementById('nightMode').value === 'off';
             submitForm(displayForm);

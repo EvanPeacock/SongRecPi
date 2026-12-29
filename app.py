@@ -205,7 +205,9 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "titles": "inline", "song_layout": "big",
            "night": "off", "night_start": "23:00", "night_end": "07:00"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam",   # settings page look, streaming links,
-        "auto_update": True}                            # nightly updates (update_worker)
+        "auto_update": True,                            # nightly updates (update_worker)
+        "nav_phone": "tabs", "nav_desktop": "dash"}     # the settings page's layout, by window width
+SITE_NAVS = {"tabs": "Three tabs", "list": "Settings list", "dash": "Dashboard"}
 blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
 pending_token = 0                   # confirm mode: bumped by every match
 listen_started = time.time()     # when listening (re)started: app start or unmute
@@ -274,6 +276,9 @@ def load_persisted_state():
         site["service"] = state["service"]
     if isinstance(state.get("auto_update"), bool):
         site["auto_update"] = state["auto_update"]
+    for k in ("nav_phone", "nav_desktop"):
+        if state.get(k) in SITE_NAVS:
+            site[k] = state[k]
     site["accent"] = normalize_hex(state.get("accent", "")) or DEFAULT_ACCENT
     load_art_state()
     global blocked
@@ -1133,7 +1138,8 @@ def songrec_worker():
 
 def save_state():
     _save_json("state.json", dict(display, muted=muted, accent=site["accent"], service=site["service"],
-                                  auto_update=site["auto_update"]))
+                                  auto_update=site["auto_update"], nav_phone=site["nav_phone"],
+                                  nav_desktop=site["nav_desktop"]))
 
 
 def normalize_hex(value: str) -> str:
@@ -2066,11 +2072,11 @@ def history_unblock():
 def settings_service():
     service = request.form.get("service", "")
     if service not in SERVICES:
-        return saved("Unknown music service.", False, "site")
+        return saved("Unknown music service.", False, "look")
     site["service"] = service
     save_state()
     return saved("Links now open in %s." % SERVICES[service] if service != "all"
-                 else "Showing links for all services.", True, "site")
+                 else "Showing links for all services.", True, "look")
 
 
 @app.route("/settings/updates", methods=["POST"])
@@ -2078,7 +2084,7 @@ def settings_updates():
     site["auto_update"] = request.form.get("auto_update") == "on"
     save_state()
     return saved("Updates install automatically each night." if site["auto_update"]
-                 else "Automatic updates off. Check for Updates on the Pi's screen.", True, "site")
+                 else "Automatic updates off. Check for Updates on the Pi's screen.", True, "updates")
 
 
 @app.route("/lyrics/<key>")
@@ -2094,10 +2100,20 @@ def lyrics(key):
 def settings_site():
     color = normalize_hex(request.form.get("accent", ""))
     if not color:
-        return saved("Use a hex color like #1db954.", False, "site")
+        return saved("Use a hex color like #1db954.", False, "look")
     site["accent"] = color
     save_state()
-    return saved("Accent color saved.", True, "site", accent=color, accent_text=accent_text(color))
+    return saved("Accent color saved.", True, "look", accent=color, accent_text=accent_text(color))
+
+
+@app.route("/settings/layout", methods=["POST"])
+def settings_layout():
+    picked = {k: request.form.get(k, site[k]) for k in ("nav_phone", "nav_desktop")}
+    if any(v not in SITE_NAVS for v in picked.values()):
+        return saved("Unknown layout.", False, "look")
+    site.update(picked)
+    save_state()
+    return saved("Layout saved.", True, "look", **picked)
 
 
 @app.route("/settings/login", methods=["POST"])
@@ -2106,7 +2122,7 @@ def settings_login():
         save_auth({})
         session.clear()
         flash("Login turned off: anyone on your network can open this page.", "ok")
-        return redirect(url_for("index") + "#site", code=303)
+        return redirect(url_for("index") + "#login", code=303)
     username = request.form.get("username", "").strip()
     password = request.form.get("password", "")
     if not username:
@@ -2124,7 +2140,7 @@ def settings_login():
         session.permanent = True
         session["user"] = username
         flash("Login saved. This page now asks for it (the Pi's own screen never does).", "ok")
-    return redirect(url_for("index") + "#site", code=303)
+    return redirect(url_for("index") + "#login", code=303)
 
 
 # ----- Optional login for the settings page ------------------------------------------
@@ -2228,6 +2244,7 @@ def site_vars():
             "services": SERVICES, "service": site["service"], "fonts": FONTS,
             "auto_update": site["auto_update"], "auto_update_hour": AUTO_UPDATE_HOUR,
             "auto_update_last": auto_update_last,
+            "navs": SITE_NAVS, "nav_phone": site["nav_phone"], "nav_desktop": site["nav_desktop"],
             "login_on": bool(auth), "logged_in_as": session.get("user") if auth else None}
 
 
@@ -2283,6 +2300,13 @@ def _screen_only():
         abort(403)
 
 
+def _settings_only():
+    """The Pi's screen or the settings page (require_login has checked the login by now). Not
+    during Wi-Fi setup, when the login is off and anyone can join the hotspot."""
+    if not request.is_json or (wifi.in_setup() and not from_this_pi()):
+        abort(403)
+
+
 @app.route("/api/device/setup", methods=["POST"])
 def api_device_setup():
     _screen_only()
@@ -2299,22 +2323,23 @@ def api_device_setup_cancel():
 
 @app.route("/api/device/diagnostics", methods=["POST"])
 def api_device_diagnostics():
-    _screen_only()
+    _settings_only()
     version = _git("log", "-1", "--format=%h, %cs").stdout.strip()
     return jsonify(diagnostics.report(mic["present"], wifi.online(), version))
 
 
 @app.route("/api/device/mic", methods=["POST"])
 def api_device_mic():
-    """The Mic Test screen, several times a second: {"since": seq} or {"stop": true}."""
-    _screen_only()
+    """The Mic Test, several times a second while it's open: {"since": seq} or {"stop": true}."""
+    _settings_only()
     body = request.get_json(silent=True)
     body = body if isinstance(body, dict) else {}
     if body.get("stop"):
         mic_test.release()
         return jsonify({"ok": True})
     card = mic_card()
-    problem = ("The mic is muted", "Go back and tap the screen to unmute it.") if muted else \
+    problem = ("The mic is muted", "Go back and tap the screen to unmute it."
+               if from_this_pi() else "Unmute it at the top of the page.") if muted else \
         ("No microphone found", "Unplug it and plug it back in.") if not card else None
     if problem:
         mic_test.release()

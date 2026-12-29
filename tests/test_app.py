@@ -349,7 +349,7 @@ class DiagnosticsTests(Base):
 
     def test_only_from_the_screen(self):
         c = app.app.test_client()
-        for url in ("/api/device/diagnostics", "/api/device/fix-wifi"):
+        for url in ("/api/device/fix-wifi", "/api/device/setup"):
             self.assertEqual(c.post(url, json={}, environ_base={"REMOTE_ADDR": "192.168.1.9"}).status_code, 403)
 
     def test_fix_turns_off_dhcpcd_and_rejoins(self):
@@ -396,7 +396,6 @@ class MicTestTests(Base):
 
     def test_screen_only_and_muted_leaves_the_mic_alone(self):
         c = app.app.test_client()
-        self.assertEqual(c.post("/api/device/mic", json={}, environ_base={"REMOTE_ADDR": "192.168.1.9"}).status_code, 403)
         app.muted = True
         with mock.patch.object(app.mic_test, "read") as read, \
                 mock.patch.object(app, "mic_card", lambda: (0, 0, "Mic")):
@@ -414,6 +413,38 @@ class MicTestTests(Base):
         t.thread = None
         t.release()
         self.assertFalse(t.held())
+
+
+class SiteTests(Base):
+    PHONE = {"REMOTE_ADDR": "192.168.1.9"}
+
+    def test_mic_and_diagnostics_from_the_site(self):
+        c = app.app.test_client()
+        with mock.patch.object(app.diagnostics, "report", return_value={"ok": 1}), \
+                mock.patch.object(app, "muted", True):
+            for url in ("/api/device/diagnostics", "/api/device/mic"):
+                self.assertEqual(c.post(url, json={}, environ_base=self.PHONE).status_code, 200)
+                self.assertEqual(c.post(url, data={"x": "1"}, environ_base=self.PHONE).status_code, 403)   # a form
+                with mock.patch.dict(app.auth, {"username": "a", "hash": "x"}), mock.patch.object(app, "load_auth"):
+                    self.assertEqual(c.post(url, json={}, environ_base=self.PHONE).status_code, 401)
+                with mock.patch.object(app.wifi, "in_setup", return_value=True):
+                    self.assertEqual(c.post(url, json={}, environ_base=self.PHONE).status_code, 403)
+
+    def test_layouts(self):
+        c = app.app.test_client()
+        with mock.patch.dict(app.site):
+            self.assertEqual((app.site["nav_phone"], app.site["nav_desktop"]), ("tabs", "dash"))
+            head = {"X-Requested-With": "fetch"}
+            self.assertTrue(c.post("/settings/layout", data={"nav_phone": "list"}, headers=head).get_json()["ok"])
+            self.assertEqual((app.site["nav_phone"], app.site["nav_desktop"]), ("list", "dash"))
+            self.assertEqual(app._load_json("state.json", {})["nav_phone"], "list")
+            self.assertFalse(c.post("/settings/layout", data={"nav_desktop": "x"}, headers=head).get_json()["ok"])
+            self.assertEqual(app.site["nav_desktop"], "dash")
+            html = c.get("/").get_data(as_text=True)
+            self.assertIn('NAVS = {narrow: "list", wide: "dash"}', html)
+            for page in ("history", "stats", "display", "mic", "diag", "wifi", "updates", "look", "login"):
+                self.assertIn('id="panel-%s"' % page, html)
+                self.assertIn('data-tab="%s"' % page, html)
 
 
 class AutoUpdateTests(Base):
@@ -506,7 +537,7 @@ class BackgroundSaveTests(Base):
             self.assertFalse(r.get_json()["ok"])
             r = c.post("/settings/site", data={"accent": "#4e9af1"})
             self.assertEqual(r.status_code, 303)
-            self.assertTrue(r.headers["Location"].endswith("#site"))
+            self.assertTrue(r.headers["Location"].endswith("#look"))
 
     def test_history_fragment_has_blocked_list(self):
         app.blocked.append({"title": "Bad", "artist": "Y", "key": "2"})
