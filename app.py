@@ -109,7 +109,7 @@ LATEST_COUNT = 3
 # line without the brackets, on its own line in smaller, subtitle-style text, or left out.
 TITLE_MODES = ("inline", "newline", "subtitle", "hidden")
 TEXT_SIZES = range(70, 201, 10)   # percent
-VISUALS = ("off", "bars", "wave", "glow")   # sound visualization on the song screen
+VISUALS = ("off", "bars", "wave")   # sound visualization on the song screen
 LONG_TEXT = ("wrap", "loop", "bounce")   # song screen: long titles on more lines, or scrolling on one
 # The song screen: cover and text in a box in the middle, or the cover as tall as the screen.
 SONG_LAYOUTS = ("standard", "big")

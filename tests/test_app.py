@@ -526,7 +526,7 @@ class NoiseFilterTests(Base):
         beat = self.sound([(60, 900), (300, 300), (1000, 4000)], secs=0.15) + room[:5600]       # half a second
         edges = [e * micfilter.RATE / micfilter.METER_SIZE for e in micfilter.band_edges()]
         band = next(i for i, e in enumerate(edges) if e > 1000) - 1
-        for mode in ("bars", "glow", "wave"):
+        for mode in ("bars", "wave"):
             meter = learned()
             self.assertLess(max(meter.measure(mode, b)[0] for b in blocks(room)), 20, mode)      # nothing's playing
         def swing(sound):
@@ -542,12 +542,18 @@ class NoiseFilterTests(Base):
         self.assertGreater(swing(quieter)[1], 70)
         fresh = micfilter.Meter()                                                                # started mid-song
         self.assertGreater(max(max(fresh.measure("bars", b)[1:]) for b in blocks(beat, 4)), 60)
-        meter, bass = learned(), self.sound([(90, 9000)], secs=0.15) + room[:5600]
-        self.assertGreater(max(meter.measure("glow", b)[1] for b in blocks(bass, 8)), 50)
-        meter = learned()
-        got = [meter.measure("wave", b) for b in blocks(self.sound([(200, 4000)], secs=2))]
-        self.assertEqual(len(got[-1]), micfilter.WAVE_POINTS + 1)
-        self.assertGreater(max(got[-1][1:]), 80)
+        for filtered in (False, True):
+            meter = micfilter.Meter(filtered)
+            run = micfilter.make_filter([300.0]) if filtered else lambda b: b
+            got = [meter.measure("wave", run(b))[1:] for b in blocks(beat, 12)][-20:]
+            self.assertEqual(len(got[0]), micfilter.WAVE_POINTS)
+            heights = [max(w) for w in got]
+            self.assertGreater(max(heights), 80)                 # high on the beat
+            self.assertLess(min(heights), 25)                    # low between
+            loud = got[heights.index(max(heights))]
+            turns = sum(a < 0 <= b for a, b in zip(loud, loud[1:]))
+            self.assertIn(turns, (15, 16, 17))                   # the 1 kHz tone, not the 60 Hz hum
+        self.assertGreaterEqual(micfilter.Meter(True).edges[0] * micfilter.RATE / micfilter.METER_SIZE, 215)
 
     def test_levels_come_out_when_asked_for(self):
         import subprocess
@@ -573,13 +579,13 @@ class NoiseFilterTests(Base):
             self.assertFalse(app.set_display(visual="disco"))
             self.assertTrue(app.set_display(visual="bars"))
             self.assertEqual(restart.call_count, 1)              # the sound goes through micfilter.py now
-            app.set_display(visual="glow")
+            app.set_display(visual="wave")
             self.assertEqual(restart.call_count, 1)
             proc = mock.Mock(stdout=["[1]\n", "[42]\n"])
             with mock.patch.object(app, "filter_proc", proc):
                 stream = app.levels.watch()
                 self.assertTrue(next(stream).startswith(":"))
-                proc.stdin.write.assert_called_with("glow\n")
+                proc.stdin.write.assert_called_with("wave\n")
                 app.levels.read(proc)
                 self.assertEqual(next(stream), "data: [42]\n\n")
                 stream.close()

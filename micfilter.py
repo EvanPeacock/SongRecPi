@@ -11,10 +11,10 @@ mic and a virtual sound card (the kernel's snd-aloop):
 
     arecord (mic) -> filter -> aplay (Loopback, device 0) ~> songrec (Loopback, device 1)
 
-The same program works out the sound levels for the song screen's visualization (Meter), from the
-sound before the filter: songrec's copy has no bass. With the filter off it then passes the sound
-on as it is (tones: null). app.py writes what to work out to its stdin, a line each time ("bars",
-"wave", "glow" or nothing), and reads the levels from its stdout.
+The same program works out the sound levels for the song screen's visualization (Meter): of the
+filtered sound, or with the filter off of the sound as it is, which it then passes on unchanged
+(tones: null). app.py writes what to work out to its stdin, a line each time ("bars", "wave" or
+nothing), and reads the levels from its stdout.
 
 It's a process of its own to keep the work (some 15% of one core) out of the web server's way.
 Plain Python: there's no numpy on the Pi.
@@ -160,9 +160,8 @@ def make_filter(tones: Sequence[float]) -> Callable[[Sequence[int]], array.array
 # ----- Sound levels for the visualization ----------------------------------------------
 BLOCK = RATE // 20                   # 50 ms: how often the levels are worked out
 METER_SIZE = 1024                    # samples per spectrum (64 ms; 16 Hz apart)
-BANDS = 24                           # from 50 Hz to 7 kHz, about a third of an octave each
-BASS_BANDS = 6                       # the lowest ones, for the glow
-WAVE_POINTS, WAVE_STEP = 64, 8       # the waveform: 32 ms, each point the mean of 8 samples
+BANDS = 24                           # from 50 Hz (filtered: HIGHPASS) to 7 kHz, evenly spaced to the ear
+WAVE_POINTS, WAVE_STEP = 64, 4       # the waveform: 16 ms, each point the mean of 8 samples
 _turns = {n: [cmath.exp(-2j * math.pi * k / n) for k in range(n // 2)] for n in (2 ** i for i in range(1, 11))}
 
 
@@ -175,11 +174,11 @@ def quick_fft(x: List[complex]) -> List[complex]:
     return [a + b for a, b in zip(even, odd)] + [a - b for a, b in zip(even, odd)]
 
 
-def band_edges() -> List[int]:
-    """BANDS + 1 places in the spectrum, evenly spaced to the ear; each band has at least one."""
-    edges = [round(50 * METER_SIZE / RATE)]
+def band_edges(lowest: float = 50.0) -> List[int]:
+    """BANDS + 1 places in the spectrum; each band has at least one."""
+    edges = [round(lowest * METER_SIZE / RATE)]
     for i in range(1, BANDS + 1):
-        edges.append(max(edges[-1] + 1, round(50 * 140 ** (i / BANDS) * METER_SIZE / RATE)))
+        edges.append(max(edges[-1] + 1, round(lowest * (7000 / lowest) ** (i / BANDS) * METER_SIZE / RATE)))
     return edges
 
 
@@ -193,15 +192,19 @@ class Meter:
     song: a quiet track can be hard to tell from a cheap mic's noise. For that, one block a second
     is measured even when no screen is watching."""
 
-    def __init__(self):
+    def __init__(self, filtered: bool = False):
+        # The waveform never has the lowest sounds: with mains hum in them it would always be the
+        # same wave, two turns of it.
+        self.clean = None if filtered else make_filter([])
+        self.clean_tail = array.array("h", bytes(METER_SIZE * 2))
+        self.volume = self.loudest = 0.0     # the waveform's: usual and peak lately, in dB
         self.tail = array.array("h", bytes(METER_SIZE * 2))
         self.window = [0.5 - 0.5 * math.cos(2 * math.pi * i / METER_SIZE) for i in range(METER_SIZE)]
-        self.edges = band_edges()
+        self.edges = band_edges(HIGHPASS if filtered else 50.0)
         self.usual: List[float] = []         # each band's average lately, in dB
         self.loud: List[float] = []          # ...and its peak
         self.level = self.quiet = 0.0        # all bands together: now, and at its quietest
         self.idle = 0
-        self.wave_peak = 0.0
 
     def measure(self, mode: str, samples: array.array) -> Optional[List[int]]:
         self.tail = (self.tail + samples)[-METER_SIZE:]
@@ -213,12 +216,10 @@ class Meter:
         dbs = self.spectrum()
         playing = self.follow(dbs, BLOCK / RATE)
         if mode == "wave":
-            return [playing] + self.wave()
-        bands = [self.scaled(i, d) for i, d in enumerate(dbs)]
-        if mode == "glow":
-            low = sum(bands[:BASS_BANDS]) / BASS_BANDS
-            return [playing, round(100 * max(0.0, min(1.0, (low - 0.2) / 0.5)))]
-        return [playing] + [round(100 * v) for v in bands]
+            if self.clean:
+                self.clean_tail = (self.clean_tail + self.clean(samples))[-METER_SIZE:]
+            return [playing] + self.wave(self.clean_tail if self.clean else self.tail)
+        return [playing] + [round(100 * self.scaled(d, self.usual[i], self.loud[i])) for i, d in enumerate(dbs)]
 
     def spectrum(self) -> List[float]:
         """The strength of each band, in dB."""
@@ -244,30 +245,36 @@ class Meter:
         self.quiet = min(self.level, self.quiet + 0.02 * secs)     # a new steady noise is learned in time
         return round(100 * max(0.0, min(1.0, (self.level - self.quiet - 1) / 1.5)))
 
-    def scaled(self, i: int, d: float) -> float:
-        span = self.loud[i] - self.usual[i]
-        return max(0.0, min(1.0, (d - self.usual[i] + 0.25 * span) / (1.25 * span)))
+    @staticmethod
+    def scaled(now: float, usual: float, loud: float) -> float:
+        """0..1: a fifth of the way up as usual, all the way at its loudest lately."""
+        span = loud - usual
+        return max(0.0, min(1.0, (now - usual + 0.25 * span) / (1.25 * span)))
 
-    def wave(self) -> List[int]:
-        """-100..100, from where the line crosses zero upwards, so it doesn't jump about."""
-        t = self.tail
-        points = [sum(t[i:i + WAVE_STEP]) / WAVE_STEP for i in range(0, METER_SIZE, WAVE_STEP)]
-        mean = sum(points) / len(points)
-        points = [p - mean for p in points]
-        points = [(a + 2 * b + c) / 4 for a, b, c in zip(points[:1] + points, points, points[1:] + points[-1:])]
+    def wave(self, t: array.array) -> List[int]:
+        """-100..100: the shape of the sound right now, as high as it is loud compared to lately.
+        From where the line crosses zero upwards, so it doesn't jump about."""
+        latest = t[-BLOCK:]
+        now = 10 * math.log10(sum(s * s for s in latest) / BLOCK + 1)
+        if not self.loudest:
+            self.volume, self.loudest = now, now + 6
+        self.volume += (now - self.volume) * (1 - math.exp(-BLOCK / RATE / 3))
+        self.loudest = max(now, self.volume + 6 + (self.loudest - self.volume - 6) * math.exp(-BLOCK / RATE / 6))
+        height = 100 * (0.06 + 0.94 * self.scaled(now, self.volume, self.loudest))
+        points = [sum(t[i:i + 8]) / 8 for i in range(0, METER_SIZE - 7, WAVE_STEP)]
+        for _ in range(2):                                       # rounder
+            points = [(a + 2 * b + c) / 4 for a, b, c in zip(points[:1] + points, points, points[1:] + points[-1:])]
         start = next((i for i in range(1, len(points) - WAVE_POINTS) if points[i - 1] < 0 <= points[i]), 0)
         points = points[start:start + WAVE_POINTS]
-        peak = max(max(points), -min(points))
-        self.wave_peak = max(peak, self.wave_peak * 0.95)
-        scale = 100 / max(self.wave_peak, 50.0)
-        return [round(p * scale) for p in points]
+        peak = max(max(points), -min(points), 1.0)
+        return [round(p * height / peak) for p in points]
 
 
 # ----- The program: mic -> filter -> virtual sound card -------------------------------
 def main(argv: List[str]) -> int:
     device, tones = argv[1], json.loads(argv[2])
     run = None if tones is None else make_filter([float(t) for t in tones])
-    meter, mode = Meter(), [""]
+    meter, mode = Meter(filtered=run is not None), [""]
 
     def listen():                                   # what app.py asks for
         for line in sys.stdin:
@@ -297,7 +304,8 @@ def main(argv: List[str]) -> int:
             if sys.byteorder == "big":
                 samples.byteswap()
             if run:
-                out = run(samples)
+                samples = run(samples)
+                out = samples[:]
                 if sys.byteorder == "big":
                     out.byteswap()
                 data = out.tobytes()
