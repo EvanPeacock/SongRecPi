@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app   # noqa: E402
 import diagnostics  # noqa: E402
+import localmatch  # noqa: E402
 import micfilter  # noqa: E402
 import mictest  # noqa: E402
 import wifi  # noqa: E402
@@ -1293,7 +1294,7 @@ class ArtTests(Base):
         self.assertEqual(len(app.history), 1)
         self.assertEqual([v["key"] for v in app.history[0]["versions"]], ["2"])
         html = app.app.test_client().get("/history").get_data(as_text=True)
-        self.assertIn("Album Art &amp; Version", html)
+        self.assertIn("Art and version", html)
         r = app.app.test_client().post("/history/version", headers={"X-Requested-With": "fetch"},
                         data={"time": "1000", "title": "Song", "index": "0"})
         self.assertTrue(r.get_json()["ok"])
@@ -1604,6 +1605,176 @@ class BacklightTests(Base):
         with mock.patch.object(app, "NIGHT_BACKLIGHT", False):
             app.set_backlight(False)
         self.assertEqual(self.power(), "0")
+
+
+def made_up(seed, secs=150):
+    """A song's points: 20 a second, the same for the same seed."""
+    import random
+    r = random.Random(seed)
+    return sorted({(r.randrange(int(secs / localmatch.HOP_SECS)), r.randrange(16, 400)) for _ in range(secs * 20)})
+
+
+class LocalMatchTests(Base):
+    """localmatch.py: songs recognized here, only watching for now."""
+
+    def setUp(self):
+        super().setUp()
+        self.store = localmatch.Store(":memory:")
+        self.li = localmatch.Listener(self.store, app.same_song)
+        self.now, self.frames = 1e9, 0
+        app.wrong_now.update(song=None, until=0)
+        self.addCleanup(setattr, app, "local", None)
+        self.addCleanup(lambda: app.site.update(learn=False))
+
+    def listen(self, points, name=None, artist="Band", speed=1.0, secs=150):
+        """Play it, with Shazam naming it every 5 s from the 15th on."""
+        start = self.frames
+        points = [(round(t * speed), f) for t, f in points]
+        for sec in range(1, secs + 1):
+            self.now += 1
+            until = start + int(sec / localmatch.HOP_SECS)
+            self.li.on_points(until, [(start + t, f) for t, f in points if self.frames <= start + t < until], self.now)
+            self.frames = until
+            if name and sec >= 15 and sec % 5 == 0:
+                self.li.on_shazam({"title": name, "artist": artist, "key": name, "offset": sec / speed}, self.now)
+
+    def end(self):
+        self.listen([], secs=60)
+
+    def results(self):
+        return [tuple(r) for r in self.store.db.execute("SELECT verdict, title, local_title FROM results ORDER BY id")]
+
+    def test_line_up(self):
+        song = made_up(1)
+        fit = localmatch.line_up([(round(t * 1.004) - 125, f) for t, f in song if t > 1000], song)
+        self.assertTrue(fit["ok"])
+        self.assertAlmostEqual(fit["speed"], 1 / 1.004, delta=0.0004)      # the turntable ran slow
+        self.assertLess(max(min(abs(t - t2) for t2, f2 in song if f2 == f) for t, f in fit["points"][::50]), 4)
+        self.assertFalse(localmatch.line_up(made_up(2), song)["ok"])
+        self.assertFalse(localmatch.line_up([], song)["ok"])
+
+    def test_merge_drops_what_was_heard_once(self):
+        song, noise = [(t, 50) for t in range(0, 900, 30)], [(15, 300)]
+        self.assertEqual(localmatch.merge([song + noise, song, song]), song)
+        self.assertEqual(localmatch.merge([sorted(song + noise), song]), sorted(song + noise))   # two plays: can't tell yet
+        self.assertEqual(localmatch.unpack(localmatch.pack([(-3, 20), (70000, 400)])), [(-3, 20), (70000, 400)])
+
+    def test_confirmed_after_three_plays(self):
+        a, b = made_up(1), made_up(2)
+        for n in range(3):
+            self.assertEqual({s["state"] for s in self.store.songs()}, {""} if n else set())
+            self.listen(a, "A", speed=1 + n * 0.002)
+            self.listen(b, "B")
+        self.end()
+        self.assertEqual([(s["title"], s["state"], s["matching"]) for s in self.store.songs()], [("A", "auto", 3), ("B", "auto", 3)])
+        self.assertEqual(self.results(), [("new", "A", ""), ("new", "B", "")] + [("agreed", "A", "A"), ("agreed", "B", "B")] * 2)
+
+    def test_only_local_and_disagreeing(self):
+        a = made_up(1)
+        self.listen(a, "A")
+        self.end()
+        self.listen(a)                                     # Shazam names nothing
+        self.end()
+        self.assertEqual(self.results()[-1], ("only local", "", "A"))
+        self.li.confirm({"title": "A", "artist": "Band"}, True, self.now)
+        for _ in range(localmatch.DISAGREE):
+            self.listen(a, "Else", artist="Other")
+            self.end()
+        self.assertEqual(self.results()[1 + 1], ("disagreed", "Else", "A"))
+        self.assertEqual([(s["title"], s["state"], s["flagged"]) for s in self.store.songs()], [("A", "user", 1)])   # needs a look
+        self.store.change(1, state="auto", flagged=0)
+        for _ in range(localmatch.DISAGREE):
+            self.listen(a, "Else", artist="Other")
+            self.end()
+        self.assertEqual(self.store.songs(), [])                           # that name was wrong...
+        self.listen(a, "Else", artist="Other")
+        self.end()
+        self.assertEqual([s["title"] for s in self.store.songs()], ["Else"])       # ...so now it's learned as this
+
+    def test_same_play_counts_once(self):
+        a, track = made_up(1), {"title": "A", "artist": "Band", "key": "A"}
+        self.assertEqual(self.li.learn(track, a, self.now, zero=5000), "first play")
+        self.assertEqual(self.li.learn(track, a, self.now, zero=5100), "added (same play)")     # Shazam lost it for a while
+        self.assertIn("matching play", self.li.learn(track, a, self.now, zero=25000))
+        self.assertEqual(self.store.songs()[0]["matching"], 2)
+
+    def test_forget_wrong_undo(self):
+        a, track = made_up(1), {"title": "A", "artist": "Band", "key": "A"}
+        self.listen(a, "A")
+        self.li.wrong(track)                               # this play teaches nothing
+        self.end()
+        self.assertEqual((self.store.songs(), self.results()), ([], []))
+        self.li.confirm(track, True, self.now)             # before a whole play was heard
+        self.listen(a, "A")
+        self.end()
+        self.assertEqual([(s["state"], s["matching"]) for s in self.li.store.songs()], [("user", 1)])
+        self.li.confirm(track, False, self.now)
+        self.assertEqual(self.li.known[0]["state"], "")
+        self.assertTrue(self.li.forget(track))
+        self.assertFalse(self.li.forget(track))
+        self.assertEqual(self.store.index.execute("SELECT count(*) FROM hashes").fetchone()[0], 0)
+
+    def test_old_unconfirmed_songs_go(self):
+        for title, state in (("Old", ""), ("Mine", "user")):
+            self.store.add({"title": title, "artist": "Band"}, 1000, state)
+        self.li.tidy(1000 + 121 * 86400)
+        self.assertEqual([s["title"] for s in self.store.songs()], ["Mine"])
+
+    def test_wrong_and_confirm_on_the_site(self):
+        app.app.secret_key = app.app.secret_key or "test"
+        c = app.app.test_client()
+        app.local = self.li
+        app.handle_line(shazam_line("Before", "Band", key="1"))
+        app.handle_line(shazam_line("Not It", "Else", key="2"))
+        self.assertTrue(c.get("/current").get_json()["learn"])
+        form = {"title": "Not It", "artist": "Else"}
+        c.post("/song/confirm", data=form)
+        self.assertEqual(c.get("/current").get_json()["confirmed"], "user")
+        self.assertIn("Confirmed by you", c.get("/history").get_data(as_text=True))
+        c.post("/song/confirm", data=dict(form, undo="1"))
+        self.assertIn("Not confirmed yet", c.get("/history").get_data(as_text=True))
+        c.post("/song/wrong", data=form)
+        self.assertEqual([h["title"] for h in app.history], ["Before"])
+        app.handle_line(shazam_line("Not It", "Else", key="2"))            # Shazam says it again
+        self.assertEqual([h["title"] for h in app.history], ["Before"])
+        r = c.post("/song/confirm", data=form, headers={"X-Requested-With": "fetch"}).get_json()
+        self.assertFalse(r["ok"])                                          # it isn't on
+        app.handle_line(shazam_line("Next", "Band", key="3"))
+        app.handle_line(shazam_line("Not It", "Else", key="2"))            # later it may really be it
+        self.assertEqual([h["title"] for h in app.history], ["Before", "Next", "Not It"])
+        app.block_song(None, "Not It", "Else")
+        self.assertEqual(self.store.songs(), [])
+
+    def test_learn_switch(self):
+        c, post = app.app.test_client(), {"X-Requested-With": "fetch"}
+        with mock.patch.object(app, "terminate_songrec") as restart, mock.patch.object(localmatch, "LIBRARY", "/nonexistent"):
+            self.assertFalse(c.post("/settings/learn", data={"learn": "on"}, headers=post).get_json()["ok"])
+            self.assertFalse(app.relay_needed())
+            with mock.patch.object(app, "can_learn", return_value=True):
+                self.assertTrue(c.post("/settings/learn", data={"learn": "on"}, headers=post).get_json()["ok"])
+                self.assertTrue(app.relay_needed() and app._load_json("state.json", {})["learn"])
+                self.assertTrue(c.post("/settings/learn", data={}, headers=post).get_json()["ok"])
+            self.assertFalse(app.relay_needed())
+            self.assertEqual(restart.call_count, 2)
+
+    def test_peaks(self):
+        """peaks.c, if there's a compiler: a tone burst is found at its pitch, a steady hum isn't."""
+        import array
+        import math
+        import shutil
+        import subprocess
+        if not shutil.which("cc"):
+            self.skipTest("no compiler")
+        lib = os.path.join(TMP, "peaks.so")
+        subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-o", lib, os.path.join(os.path.dirname(app.__file__), "peaks.c"), "-lm"], check=True)
+        sound = array.array("h", (int(2000 * math.sin(2 * math.pi * 3000 * i / 16000) + (
+            8000 * math.sin(2 * math.pi * 1000 * i / 16000) if 64000 <= i < 68000 else 0)) for i in range(16000 * 6)))
+        with mock.patch.object(localmatch, "LIBRARY", lib):
+            finder = localmatch.Finder()
+            found = [p for i in range(0, len(sound), 800) for p in finder.feed(sound[i:i + 800].tobytes())]
+        late = [p for p in found if p[0] > 100]
+        self.assertIn(64, [f for t, f in late if 245 <= t <= 268])         # 1000 Hz / 15.625
+        self.assertEqual([p for p in late if abs(p[1] - 192) < 3], [])
 
 
 if __name__ == "__main__":

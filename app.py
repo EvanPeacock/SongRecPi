@@ -68,6 +68,7 @@ from flask import (Flask, jsonify, Response, abort, flash, redirect, render_temp
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import diagnostics
+import localmatch
 import micfilter
 import mictest
 import refusals
@@ -218,6 +219,7 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "night": "off", "night_start": "23:00", "night_end": "07:00"}
 site = {"accent": DEFAULT_ACCENT, "service": "shazam",   # settings page look, streaming links,
         "auto_update": True,                            # nightly updates (update_worker)
+        "learn": False,                                 # recognize songs here too (localmatch.py)
         "nav_phone": "tabs", "nav_desktop": "dash"}     # the settings page's layout, by window width
 SITE_NAVS = {"tabs": "Three tabs", "list": "Settings list", "dash": "Dashboard"}
 blocked: List[Dict[str, Any]] = []  # "Block" in History: never shown or saved again
@@ -302,6 +304,7 @@ def load_persisted_state():
         site["service"] = state["service"]
     if isinstance(state.get("auto_update"), bool):
         site["auto_update"] = state["auto_update"]
+    site["learn"] = state.get("learn") is True
     for k in ("nav_phone", "nav_desktop"):
         if state.get(k) in SITE_NAVS:
             site[k] = state[k]
@@ -513,8 +516,104 @@ def handle_line(raw_line: str):
     if is_blocked(t):
         log.info("Ignoring blocked song: %s - %s", t["artist"], t["title"])
         return
+    if is_wrong_now(t, time.time()):
+        return
     levels.tell("heard")                 # not silence, however quiet it is
+    if local:
+        local.tell("shazam", {k: v for k, v in t.items() if k in HISTORY_FIELDS or k == "offset"}, t["matched_at"])
     accept_track(t)
+
+
+# "Wrong Song" on the site: Shazam would name it again seconds later, so it's ignored until
+# another song is recognized (or this long).
+WRONG_SECS = 600
+wrong_now: Dict[str, Any] = {"song": None, "until": 0.0}
+
+
+def is_wrong_now(t: Dict[str, Any], now: float) -> bool:
+    if wrong_now["song"] and now < wrong_now["until"] and same_song(t, wrong_now["song"]):
+        return True
+    wrong_now["song"] = None
+    return False
+
+
+# ----- Recognizing songs here (localmatch.py): for now it only watches -----------------
+local: Optional[localmatch.Listener] = None      # running, if it's on
+
+
+def can_learn() -> bool:
+    return os.path.exists(localmatch.LIBRARY)
+
+
+def start_local():
+    global local
+    if site["learn"] and can_learn() and not local:
+        local = localmatch.Listener(localmatch.Store(os.path.join(DATA_DIR, "local.db")), same_song)
+        threading.Thread(target=local.run, name="local", daemon=True).start()
+        log.info("Local songs: %d known. Only watching: nothing it finds is shown.", len(local.known))
+
+
+def set_learn(on: bool):
+    """The "Learn songs" switch. Off stops the listening; what was learned stays."""
+    global local
+    if on == site["learn"]:
+        return
+    relayed = relay_needed()
+    site["learn"] = on
+    save_state()
+    start_local()
+    if not on and local:
+        local.tell("quit")
+        local = None
+        log.info("Local songs: off.")
+    if relayed or relay_needed():        # micfilter.py has to start with it, or without
+        filter_changed.set()
+        terminate_songrec()
+
+
+class LocalStates:
+    """Which songs are confirmed, quick to look up for a page full of them."""
+
+    def __init__(self):
+        self.keys: Dict[str, Dict[str, Any]] = {}
+        self.titles: Dict[str, List[Tuple[set, Dict[str, Any]]]] = {}
+        for s in sorted(local.known if local else [], key=lambda s: not s["state"]):
+            if s["key"]:
+                self.keys.setdefault(s["key"], s)
+            self.titles.setdefault(song_title(s["title"]), []).append((set(song_artists(s["artist"])), s))
+
+    def of(self, t: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        artists = song_artists(t.get("artist"))
+        return self.keys.get(t.get("key") or "-") or next(
+            (s for a, s in self.titles.get(song_title(t.get("title")), []) if a & artists), None)
+
+
+def song_on_now(title: Optional[str], artist: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The song on now, if it's still this one: only then can someone tell if it's right."""
+    with track_lock:
+        if not title or current_track["title"] != title or current_track["artist"] != artist or \
+                time.time() - current_track["updated"] > (IDLE_TIMEOUT if IDLE_TIMEOUT > 0 else 600) + 60:
+            return None
+        last = history[-1] if history and same_song(history[-1], current_track) else {}
+        return dict({k: v for k, v in last.items() if k in HISTORY_FIELDS}, title=title, artist=artist)
+
+
+def wrong_song(title: Optional[str], artist: Optional[str]) -> Optional[Dict[str, Any]]:
+    """"Wrong Song" in the song bar: take this play back, without blocking the song for good."""
+    song = song_on_now(title, artist)
+    if not song:
+        return None
+    with track_lock:
+        wrong_now.update(song=song, until=time.time() + WRONG_SECS)
+        current_track["updated"] = 0
+        if history and same_song(history[-1], song):
+            history.pop()
+        snapshot = list(history)
+    _save_json("history.json", snapshot)
+    log.info("Wrong song: %s - %s", song["artist"], song["title"])
+    if local:
+        local.wrong(song)
+    return song
 
 
 HISTORY_FIELDS = ("title", "artist", "album", "album_art", "shazam", "genre", "key", "label", "year",
@@ -1022,8 +1121,8 @@ def in_background() -> bool:
 def relay_needed() -> bool:
     """Does micfilter.py run between the mic and songrec? For the filter, for the levels the
     visualization shows (the mic can only be read by one program), and once the mic is calibrated
-    to send Shazam nothing in silence."""
-    return bool(mic_filter["on"] or mic_filter["combs"] or mic_filter["time"]) or display["visual"] != "off"
+    to send Shazam nothing in silence. Recognizing songs here needs it too."""
+    return bool(mic_filter["on"] or mic_filter["combs"] or mic_filter["time"] or local) or display["visual"] != "off"
 
 
 def took(secs: float) -> str:
@@ -1074,7 +1173,11 @@ class Levels:
         for line in proc.stdout:
             if line.startswith("{"):
                 if proc is filter_proc:
-                    self.silence(json.loads(line))
+                    d = json.loads(line)
+                    if "points" not in d:
+                        self.silence(d)
+                    elif local:
+                        local.tell("points", d["frames"], d["points"], time.time())
                 continue
             with self.changed:
                 self.line, self.seq = line.strip(), self.seq + 1
@@ -1083,6 +1186,8 @@ class Levels:
     def stopped(self):
         """micfilter.py stopped (muted, Mic Test, new settings): the silence isn't watched any more."""
         self.room = {}
+        if local:
+            local.tell("stopped")
         if self.silent:
             self.silent = False
             log.info("Silence no longer watched: the mic was stopped.")
@@ -1131,7 +1236,7 @@ def start_filter() -> bool:
     filter_proc = subprocess.Popen([sys.executable, micfilter.__file__, "plughw:%d,%d" % mc[:2],
                                     json.dumps(filter_tones()),
                                     json.dumps(mic_filter["quiet"].get(micfilter.setup_name(filter_tones(), mic_filter["combs"]))),
-                                    json.dumps(mic_filter["combs"])],
+                                    json.dumps(mic_filter["combs"]), json.dumps(bool(local))],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     threading.Thread(target=levels.read, args=(filter_proc,), name="levels", daemon=True).start()
     levels.ask()
@@ -1351,7 +1456,7 @@ def songrec_worker():
 def save_state():
     _save_json("state.json", dict(display, muted=muted, accent=site["accent"], service=site["service"],
                                   auto_update=site["auto_update"], nav_phone=site["nav_phone"],
-                                  nav_desktop=site["nav_desktop"]))
+                                  nav_desktop=site["nav_desktop"], learn=site["learn"]))
 
 
 def normalize_hex(value: str) -> str:
@@ -1394,6 +1499,8 @@ def block_song(when: Optional[int], title: Optional[str] = None, artist: Optiona
     _save_json("history.json", snap_h)
     _save_json("blocked.json", snap_b)
     log.info("Blocked: %s - %s", entry["artist"], entry["title"])
+    if local:
+        local.forget(entry)
     return entry
 
 
@@ -1902,6 +2009,9 @@ def current():
     if custom:
         data["joecolor"] = {}   # Apple's palette is for its cover: colors from this one instead
     data["now"] = int(now)
+    data["learn"] = bool(local)
+    song = LocalStates().of(data) if local else None
+    data["confirmed"] = song["state"] if song else ""
     data["setup"] = wifi.read_state()
     data["view"] = kiosk_view(now, data["setup"])
     data["muted"] = muted
@@ -2055,7 +2165,11 @@ def history_days(limit: int, now: float) -> Dict[str, Any]:
         items = [dict(h) for h in reversed(history[-limit:])] if limit > 0 else []
         total = len(history)
     days: List[Dict[str, Any]] = []
+    states = LocalStates()
     for item in items:
+        song = states.of(item)
+        if song:
+            item["local"] = dict(song, day=day_label(song["confirmed"], now) if song["confirmed"] else "")
         item["links"] = streaming_links(item)
         item["custom_art"] = bool(art_override(item))
         item["album_art"] = shown_art(item)
@@ -2134,7 +2248,7 @@ def index():
         track=track, view=kiosk_view(now), muted=muted, mic=mic["present"], hist=history_days(HISTORY_PAGE, now),
         stats=history_stats(request.args.get("stats", "month"), now), blocked=blocked_list,
         saved=wifi.saved_networks(), visible=wifi.visible_networks(), display=display,
-        rotations=ROTATIONS, night_modes=NIGHT_MODES, night_times=NIGHT_TIMES, pi_clock=time.strftime("%H:%M", time.localtime(now)),
+        learn=bool(local), can_learn=can_learn(), rotations=ROTATIONS, night_modes=NIGHT_MODES, night_times=NIGHT_TIMES, pi_clock=time.strftime("%H:%M", time.localtime(now)),
         urls=settings_urls(), auth_user=auth.get("username", ""),
         version=_git("log", "-1", "--format=%h, %cs").stdout.strip() or "unknown",
     )
@@ -2168,6 +2282,47 @@ def history_block():
         return saved("“%s” won't be shown or saved again (unblock it at the bottom of History)."
                      % entry["title"], True, "history")
     return saved("That song isn't in the history any more.", False, "history")
+
+
+@app.route("/song/wrong", methods=["POST"])
+def song_wrong():
+    song = wrong_song(request.form.get("title"), request.form.get("artist"))
+    if not song:
+        return saved("That song isn't on any more.", False, "history")
+    return saved("Took “%s” out of history. It's ignored until another song comes on." % song["title"], True, "history")
+
+
+@app.route("/song/confirm", methods=["POST"])
+def song_confirm():
+    """Confirm Song, only while it's on. Taking it back (undo) works any time, from History."""
+    title, artist, undo = request.form.get("title"), request.form.get("artist"), request.form.get("undo") == "1"
+    if not local:
+        return saved("Turn on Learn Songs on the Microphone page first.", False, "mic")
+    if undo:
+        local.confirm({"title": title, "artist": artist, "key": request.form.get("key", "")}, False, time.time())
+        return saved("“%s” isn't confirmed any more." % title, True, "history")
+    song = song_on_now(title, artist)
+    if not song:
+        return saved("That song isn't on any more.", False, "history")
+    local.confirm(song, True, time.time())
+    return saved("Confirmed “%s”." % title, True, "history")
+
+
+@app.route("/song/forget", methods=["POST"])
+def song_forget():
+    title = request.form.get("title")
+    if local and local.forget({"title": title, "artist": request.form.get("artist"), "key": request.form.get("key", "")}):
+        return saved("Forgot what “%s” sounds like. It'll be learned again from the next play." % title, True, "history")
+    return saved("Nothing was learned about that song.", False, "history")
+
+
+@app.route("/settings/learn", methods=["POST"])
+def settings_learn():
+    on = request.form.get("learn") == "on"
+    if on and not can_learn():
+        return saved("This needs a part that isn't installed yet. Run update.sh on the %s once." % wifi.DEVICE, False, "mic")
+    set_learn(on)
+    return saved("Learning songs from now on." if on else "Not learning songs any more.", True, "mic")
 
 
 @app.route("/art/<name>")
@@ -2929,6 +3084,7 @@ def main():
     load_persisted_state()
     load_auth()
     app.secret_key = secret_key()
+    start_local()
     start_background_threads()
     host = os.environ.get("HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", "80"))

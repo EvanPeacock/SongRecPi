@@ -6,22 +6,49 @@
     <ul class="history">
         {% for item in day["items"] %}
         <li>
-            <div class="art" {% if item.album_art %}style="background-image:url('{{ item.album_art }}')"{% endif %}></div>
-            <div class="meta">
-                <div class="title">{{ item.title }}{% if item.explicit %}<span class="explicit" title="Explicit">E</span>{% endif %}</div>
-                <div class="artist">{{ item.artist }}{% if item.album %} · {{ item.album }}{% endif %}{% if item.year %} ({{ item.year }}){% endif %}</div>
-                <div class="when">{{ item.time | hhmm }}{% if item.genre %} · {{ item.genre }}{% endif %}{% if item.label %} · {{ item.label }}{% endif %}</div>
-            </div>
-            {% if item.preview %}<button type="button" class="icon-btn play" data-src="{{ item.preview }}" aria-label="Play or pause a preview">{{ icon("play") }}</button>{% endif %}
-            <button type="button" class="icon-btn more" aria-expanded="false" aria-label="More for this song">{{ icon("more") }}</button>
+            <button type="button" class="row" aria-expanded="false">
+                <span class="art" {% if item.album_art %}style="background-image:url('{{ item.album_art }}')"{% endif %}></span>
+                <span class="meta">
+                    <span class="title">{{ item.title }}{% if item.explicit %}<span class="explicit" title="Explicit">E</span>{% endif %}</span>
+                    <span class="artist">{{ item.artist }}</span>
+                </span>
+                {% if item.local and item.local.state %}<span class="sure" title="{{ 'Confirmed by you' if item.local.state == 'user' else 'Confirmed automatically' }}">{{ icon("check-circle" if item.local.state == "user" else "check") }}</span>{% endif %}
+                <span class="when">{{ item.time | hhmm }}</span>
+            </button>
             <div class="song-more">
-                {% for link in item.links %}<a href="{{ link.url }}" target="_blank" rel="noopener">{{ link.name }}</a>{% endfor %}
-                {% if item.lyrics and item.key %}<button type="button" class="lyr" data-key="{{ item.key }}">Lyrics</button>{% endif %}
-                <button type="button" class="edit">{{ "Album Art & Version" if item.versions else "Album Art" }}</button>
+                <div class="about">
+                    {% set album = item.album ~ (" (" ~ item.year ~ ")" if item.year else "") if item.album else item.year %}
+                    {{ [album, item.genre, item.label] | select | join(" · ") }}
+                    {% if item.local %}<br>{{ "Confirmed by you" if item.local.state == "user" else "Confirmed automatically" if item.local.state else "Not confirmed yet" }}
+                    {%- if item.local.day %} · {{ item.local.day }}{% endif %}
+                    {%- if item.local.matching %} · {{ item.local.matching }} matching play{{ "" if item.local.matching == 1 else "s" }}{% endif %}
+                    {%- if item.local.flagged %}<br><b class="look">Needs a look: this sound also came up for another song.</b>{% endif %}{% endif %}
+                </div>
+                {% if item.preview %}<button type="button" class="play" data-src="{{ item.preview }}">{{ icon("play") }}Preview</button>{% endif %}
+                {% for link in item.links %}<a href="{{ link.url }}" target="_blank" rel="noopener">{{ icon("open") }}<span>{{ "Open in " if item.links|length == 1 }}{{ link.name }}</span></a>{% endfor %}
+                {% if item.lyrics and item.key %}<button type="button" class="lyr" data-key="{{ item.key }}">{{ icon("lines") }}Lyrics</button>{% endif %}
+                <button type="button" class="edit">{{ icon("image") }}{{ "Art and version" if item.versions else "Album art" }}</button>
+                {% if item.local %}
+                {% if item.local.state %}
+                <form method="POST" action="/song/confirm">
+                    <input type="hidden" name="undo" value="1">
+                    <input type="hidden" name="title" value="{{ item.title }}">
+                    <input type="hidden" name="artist" value="{{ item.artist }}">
+                    <input type="hidden" name="key" value="{{ item.key }}">
+                    <button type="submit">{{ icon("undo") }}Undo confirm</button>
+                </form>
+                {% endif %}
+                <form method="POST" action="/song/forget" data-ask="Forget what “{{ item.title }}” sounds like? It stays in history, and is learned again from its next play.">
+                    <input type="hidden" name="title" value="{{ item.title }}">
+                    <input type="hidden" name="artist" value="{{ item.artist }}">
+                    <input type="hidden" name="key" value="{{ item.key }}">
+                    <button type="submit">{{ icon("erase") }}Forget sound</button>
+                </form>
+                {% endif %}
                 <form method="POST" action="/history/block" class="wrong" data-title="{{ item.title }}">
                     <input type="hidden" name="time" value="{{ item.time }}">
                     <input type="hidden" name="title" value="{{ item.title }}">
-                    <button type="submit" class="block" title="Block: remove this song from history and never show it again">Block</button>
+                    <button type="submit" class="block" title="Remove this song from history and never show it again">{{ icon("ban") }}Block this song</button>
                 </form>
             </div>
             {% if item.lyrics and item.key %}<div class="lyrics" hidden></div>{% endif %}

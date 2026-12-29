@@ -400,6 +400,7 @@ def room_levels(samples: array.array, tones: Sequence[float], combs: Sequence[in
 
 
 # ----- Silence -------------------------------------------------------------------------
+POINTS_EVERY = 20                    # blocks: the points found go to app.py once a second
 GATE_EVERY = 4                       # blocks: the level is looked at every 200 ms
 ROOM_EVERY = 100                     # blocks: app.py is told the level every 5 s
 SILENCE_MIN = 53.0                   # dB (Meter's bands, averaged): anything under this is silence
@@ -477,6 +478,13 @@ def main(argv: List[str]) -> int:
     zero = json.loads(argv[3]) if len(argv) > 3 else None
     meter, mode = Meter(filtered=run is not None, zero=zero), [""]
     silence, blocks = Silence(zero), 0
+    finder, points = None, []                       # for recognizing songs here (localmatch.py)
+    if len(argv) > 5 and json.loads(argv[5]):
+        import localmatch
+        try:
+            finder = localmatch.Finder()
+        except OSError as e:
+            print("Local matching: %s" % e, file=sys.stderr, flush=True)
 
     def listen():                                   # what app.py asks for
         for line in sys.stdin:
@@ -516,8 +524,14 @@ def main(argv: List[str]) -> int:
                 data = out.tobytes()
             card.stdin.write(bytes(len(data)) if silence.closed() else data)
             card.stdin.flush()
+            if finder:
+                found = finder.feed(samples.tobytes())
+                points += [] if silence.closed() else found
             levels = meter.measure(mode[0], samples)
             blocks += 1
+            if finder and blocks % POINTS_EVERY == 0:
+                print(json.dumps({"frames": finder.frames.value, "points": points}, separators=(",", ":")), flush=True)
+                points = []
             change = silence.feed(meter.dbs, GATE_EVERY * BLOCK / RATE) if blocks % GATE_EVERY == 0 else None
             if change or blocks % ROOM_EVERY == 0:
                 print(json.dumps(change or silence.room()), flush=True)

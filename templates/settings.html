@@ -32,11 +32,14 @@
         .now.open .meta { max-width: 100%; }
         .now.open .title { white-space: normal; }
         /* Mute and the arrow stay where they are when it opens */
-        .now.open form { position: absolute; top: 7px; right: 54px; }
-        /* Block: only when it's open; in the other corner, or beside Mute when the cover is there */
-        .now:not(.open) #nowBlock, #nowBlock[hidden] { display: none; }
-        .now.open #nowBlock { left: 0; right: auto; }
-        .now.open.big #nowBlock { left: auto; right: 108px; }
+        .now.open #muteForm { position: absolute; top: 7px; right: 54px; }
+        /* Block, Wrong and Confirm Song: along the bottom when it's open */
+        .now:not(.open) #nowActions, #nowActions[hidden], #nowActions form[hidden] { display: none; }
+        #nowActions { display: flex; gap: 8px; max-width: 1080px; margin: 0 auto; padding: 0 6px 12px 0; }
+        #nowActions form { position: static; flex: 1; min-width: 0; }
+        #nowActions button { width: 100%; min-height: 58px; margin: 0; padding: 6px 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; background: none; color: #ddd; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 10px; font-family: inherit; font-size: 13px; font-weight: 600; }
+        #nowActions button:disabled { opacity: .65; }
+        .now.colored #nowActions button { color: var(--song-p); }
         .now.open #nowToggle { position: absolute; top: 7px; right: 0; }
         /* "Big art" on the Pi: the cover on the left, the song beside it */
         .now.open.big .now-in { grid-template-columns: minmax(110px, 200px) minmax(0, 1fr); gap: 0 16px; justify-content: start; }
@@ -58,9 +61,9 @@
         #nowProgress { transition: left .28s, right .28s, bottom .28s, height .28s, border-radius .28s; overflow: hidden; }
         #nowProgress[hidden] { display: none; }
         /* Open: as on the recognition screen, a rounded bar clear of the edges */
-        .now.open #nowProgress { left: 14px; right: 14px; bottom: 10px; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--song-s, #fff) 25%, transparent); }
+        .now.open #nowProgress { position: relative; left: 0; right: auto; bottom: auto; margin: 0 auto 12px; max-width: 1080px; width: calc(100% - 6px); transform: translateX(-3px); height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--song-s, #fff) 25%, transparent); }
         .now.open #nowProgress span { border-radius: 3px; }
-        .now.open.timed .now-in { padding-bottom: 28px; }
+        .now.open.timed .now-in { padding-bottom: 12px; }
         #nowProgress span { display: block; height: 100%; width: 0; background: var(--song-p, var(--accent)); }
         #nowProgress span.moving { transition: width 1.05s linear; }
         .link-btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; margin-bottom: 14px; border-radius: 10px; background: #262626; color: #eee; font-weight: 600; text-decoration: none; }
@@ -161,7 +164,7 @@
         .nums b { display: block; color: #eee; font-size: 18px; font-variant-numeric: tabular-nums; }
         .check-row { display: flex; gap: 10px; padding: 9px 2px; border-bottom: 1px solid #222; font-size: 14px; }
         .check-row.ok { background: none; color: inherit; border-radius: 0; }
-        .panel form + form { margin-top: 28px; }
+        .panel form + form:not(.song-more *) { margin-top: 28px; }
         .check-row .mark { width: 14px; flex-shrink: 0; color: #777; font-weight: 700; }
         .check-row.ok .mark { color: #5fd068; } .check-row.warn .mark { color: #edc948; } .check-row.bad .mark { color: #ff6b6b; }
         .check-row .name { width: 118px; flex-shrink: 0; color: #aaa; }
@@ -172,7 +175,13 @@
         .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
         .panel-head h3 { margin: 0; }
         .history { list-style: none; padding: 0; margin: 0; }
-        .history li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid #222; }
+        .history li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; border-bottom: 1px solid #222; }
+        .history button.row { flex: 0 0 100%; display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 0; background: none; color: inherit; border-radius: 0; text-align: left; font: inherit; }
+        .history .row .meta { flex: 1; min-width: 0; }
+        .history .row .art, .history .row .title, .history .row .artist { display: block; }
+        .history .row .when { flex-shrink: 0; font-size: 13px; }
+        .history .sure { color: #7ddc8a; flex-shrink: 0; }
+        .history li.open { padding-bottom: 12px; }
         .history li > .lyrics, .history li > .edit-box { flex: 0 0 100%; min-width: 0; box-sizing: border-box; margin-top: 0; }
         .history .art { width: 48px; height: 48px; }
         .history .when { color: #777; font-size: 12px; }
@@ -189,12 +198,17 @@
         .play .i-pause, .play.on .i-play { display: none; }
         .play.on .i-pause { display: inline; }
         .play.on { color: var(--accent); }
-        .song-more { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .song-more { flex: 0 0 100%; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
         .js .song-more { display: none; }
-        .js li.open .song-more { display: flex; }
-        .song-more a, .song-more button { width: auto; min-height: 38px; margin: 0; padding: 0 12px; display: inline-flex; align-items: center; box-sizing: border-box; background: #262626; color: #ddd; border-radius: 8px; font-size: 13px; font-weight: 600; text-decoration: none; }
-        .song-more form { margin: 0; }
-        .song-more button.block { background: none; color: rgb(235,87,87); border: 1px solid rgba(235,87,87,0.6); }
+        .js li.open .song-more { display: grid; }
+        .song-more .about { grid-column: 1 / -1; color: #999; font-size: 13px; line-height: 1.5; }
+        .song-more .look { color: #f0b45a; font-weight: 600; }
+        .song-more a, .song-more button { width: 100%; min-width: 0; min-height: 44px; margin: 0; padding: 0 12px; display: flex; align-items: center; gap: 10px; box-sizing: border-box; background: #262626; color: #ddd; border-radius: 8px; font-family: inherit; font-size: 14px; font-weight: 600; text-align: left; text-decoration: none; }
+        .song-more .ico { width: 18px; height: 18px; }
+        .song-more form { margin: 0; min-width: 0; }
+        .song-more form.wrong { grid-column: 1 / -1; }
+        .song-more button.block { color: rgb(240,120,120); }
+        .song-more .play.on { color: var(--accent); }
         details.day { border-bottom: 1px solid #222; }
         details.day summary { display: flex; justify-content: space-between; align-items: center; padding: 12px 2px; cursor: pointer; font-weight: 600; list-style: none; }
         details.day summary::-webkit-details-marker { display: none; }
@@ -305,13 +319,21 @@
                     <span class="icon-on">{{ icon("mic") }}</span><span class="icon-off">{{ icon("mic-off") }}</span>
                 </button>
             </form>
-            <form method="POST" action="/history/block" id="nowBlock" class="wrong" data-title="" hidden>
-                <input type="hidden" name="title"><input type="hidden" name="artist">
-                <button type="submit" class="icon-btn" aria-label="Block this song" title="Block: remove this song from history and never show it again">{{ icon("ban") }}</button>
-            </form>
             <button type="button" class="icon-btn" id="nowToggle" aria-expanded="false" aria-label="Show or hide the song">{{ icon("down") }}</button>
         </div>
         <div id="nowProgress" hidden><span></span></div>
+        <div id="nowActions" hidden>
+            {% for action, name, sign, tip in [
+                ("/history/block", "Block Song", "ban", "Remove this song from history and never show it again"),
+                ("/song/wrong", "Wrong Song", "x", "That's not what's playing: take this play back"),
+                ("/song/confirm", "Confirm Song", "check", "That's what's playing: learn how it sounds"),
+            ] %}
+            <form method="POST" action="{{ action }}" {% if loop.first %}class="wrong" data-title=""{% endif %} {% if loop.last and not learn %}hidden{% endif %}>
+                <input type="hidden" name="title"><input type="hidden" name="artist">
+                <button type="submit" title="{{ tip }}">{{ icon(sign) }}<span>{{ name }}</span></button>
+            </form>
+            {% endfor %}
+        </div>
     </header>
 
     <div id="notices">
@@ -724,6 +746,13 @@
             <p><b>Uses more CPU</b> while it's on, and could slow the {{ device }} down.</p>
         </div>
         <p>Keep the room quiet to judge the noise, then play music: the waves should grow.</p>
+        <form method="POST" action="/settings/learn" id="learnForm" class="card filter">
+            <label class="filter-row"><span><b>Learn songs</b><small>For now it only watches</small></span>
+                <input type="checkbox" class="switch" name="learn" {{ 'checked' if learn }} {{ 'disabled' if not can_learn and not learn }}></label>
+            <p>The {{ device }} learns what your songs sound like as Shazam names them, and notes what it would have
+                recognized by itself. Nothing it finds is shown yet. It never keeps sound, only points no one can
+                listen to.{% if not can_learn %} <b>This needs a part that isn't installed: run update.sh on the {{ device }} once.</b>{% endif %}</p>
+        </form>
     </section>
 
     <section class="panel" id="panel-diag">
@@ -1197,6 +1226,7 @@
         // "Block": confirm first (the title comes from a data attribute, never from code).
         document.addEventListener('submit', function (e) {
             var f = e.target;
+            if (f.dataset.ask && !confirm(f.dataset.ask)) { e.preventDefault(); return; }
             if (!f.classList.contains('wrong')) return;
             if (!confirm('Block “' + f.dataset.title + '”? It will be removed from history and never shown or saved again. You can unblock it later.')) e.preventDefault();
         });
@@ -1248,10 +1278,10 @@
             var f = e.target, action = f.getAttribute('action');
             if (e.defaultPrevented) return;    // e.g. Block's confirm said no
             if (['/settings/display', '/settings/service', '/settings/updates', '/settings/site', '/settings/layout', '/history/block', '/history/unblock',
-                 '/history/version'].indexOf(action) < 0) return;
+                 '/history/version', '/song/wrong', '/song/confirm', '/song/forget', '/settings/learn'].indexOf(action) < 0) return;
             e.preventDefault();
             saveInBackground(f, e.submitter).then(function (d) {
-                if (['/history/block', '/history/unblock', '/history/version'].indexOf(action) >= 0) { reloadHistory(); reloadStats(); refresh(); }
+                if (['/history/block', '/history/unblock', '/history/version', '/song/wrong', '/song/confirm', '/song/forget', '/settings/learn'].indexOf(action) >= 0) { reloadHistory(); reloadStats(); refresh(); }
                 if (action === '/settings/service' && d.ok) {
                     var sel = f.querySelector('select');
                     el('val-look').textContent = sel.options[sel.selectedIndex].text;
@@ -1301,6 +1331,7 @@
         function submitForm(form) {   // like form.submit(), but through the handler above
             if (form.requestSubmit) form.requestSubmit(); else form.submit();
         }
+        document.getElementById('learnForm').addEventListener('change', function () { submitForm(this); });
         document.getElementById('serviceForm').addEventListener('change', function () { submitForm(this); });
         document.getElementById('layoutForm').addEventListener('change', function () { submitForm(this); });
         document.getElementById('updatesForm').addEventListener('change', function () { submitForm(this); });
@@ -1316,7 +1347,7 @@
                 if (!same) { player.src = b.dataset.src; player.play(); b.classList.add('on'); playing = b; }
                 return;
             }
-            var more = e.target.closest('button.more');
+            var more = e.target.closest('button.row');
             if (more) {
                 var row = more.closest('li'), open = row.classList.toggle('open');
                 more.setAttribute('aria-expanded', open);
@@ -1552,10 +1583,17 @@
                            title: song ? d.title : d.muted ? 'Muted' : d.mic === false ? 'No Mic Found' : d.mic_busy ? 'Mic Test is open' : 'Listening…'};
                 el('nowArt').style.backgroundImage =
                     song && d.album_art ? 'url("' + d.album_art.replace(/["\\\n]/g, '\\$&') + '")' : '';
-                var block = el('nowBlock');
-                block.hidden = !song;
-                block.dataset.title = block.elements.title.value = song ? d.title : '';
-                block.elements.artist.value = song ? d.artist : '';
+                var actions = el('nowActions'), sure = d.confirmed === 'user';
+                actions.hidden = !song;
+                actions.querySelectorAll('form').forEach(function (f) {
+                    f.elements.title.value = song ? d.title : '';
+                    f.elements.artist.value = song ? d.artist : '';
+                    if (f.classList.contains('wrong')) f.dataset.title = f.elements.title.value;
+                });
+                var confirmForm = actions.lastElementChild, confirmBtn = confirmForm.querySelector('button');
+                confirmForm.hidden = !d.learn;
+                confirmBtn.disabled = sure;
+                confirmBtn.querySelector('span').textContent = sure ? 'Confirmed' : 'Confirm Song';
                 drawSong(d, song);
                 drawBarText();
                 setMuted(d.muted);

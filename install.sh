@@ -398,9 +398,19 @@ fi
 
 # ── 4. App files ──────────────────────────────────────────────────────────────
 step 4/10 "App files → $APP_DIR"
-for f in app.py wifi.py diagnostics.py mictest.py micfilter.py refusals.py scripts/wifi-portal-start.sh scripts/kiosk.sh scripts/kiosk-x.sh scripts/self-update.sh; do
+for f in app.py wifi.py diagnostics.py mictest.py micfilter.py localmatch.py refusals.py scripts/wifi-portal-start.sh scripts/kiosk.sh scripts/kiosk-x.sh scripts/self-update.sh; do
     put_file "$APP_DIR/$(basename "$f")" 755 root < "$REPO_DIR/$f" && echo "  updated $(basename "$f")" || true
 done
+# The part of localmatch.py that has to be quick. Without a compiler, only "Learn songs" is missing.
+if put_file "$APP_DIR/peaks.c" 644 root < "$REPO_DIR/peaks.c" || [ ! -e "$APP_DIR/peaks.so" ]; then
+    PEAKS_TMP=$(mktemp)
+    if command -v cc >/dev/null && cc -O2 -shared -fPIC -o "$PEAKS_TMP" "$REPO_DIR/peaks.c" -lm; then
+        put_file "$APP_DIR/peaks.so" 755 root < "$PEAKS_TMP" && echo "  built peaks.so" || true
+    else
+        echo "  couldn't build peaks.so (is gcc installed?): songs can't be learned on this device"
+    fi
+    rm -f "$PEAKS_TMP"
+fi
 for f in splash/boot.html splash/logo.png; do
     put_file "$APP_DIR/$f" 644 root < "$REPO_DIR/$f" && echo "  updated $f" || true
 done
