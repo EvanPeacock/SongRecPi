@@ -427,6 +427,43 @@ class MicTestTests(Base):
         self.assertFalse(t.held())
 
 
+class RefusalTests(Base):
+    LINE = "[2026-12-29T03:58:59Z WARN songrec::cli_main songrec/src/cli_main.rs:200] Your IP has been rate-limited\n"
+
+    def test_runs_and_summary(self):
+        saved = {}
+        r = app.refusals.Refusals(4, saved.__setitem__)
+        t = 1798500000
+        self.assertIsNone(r.summary(t))
+        r.songrec_started(t - 100)
+        r.listened(4000, t)
+        self.assertIn("No requests", r.summary(t)["text"])
+        for at in (0, 4, 8, 60):                       # three in a row, then another
+            r.refused(t + at)
+        r.answered()
+        r.refused(t + 64)                              # a match between: not in a row
+        self.assertEqual([x[2:] for x in r.runs], [[3, 100], [1, 160], [1, 164]])
+        text = r.summary(t + 70)["text"]
+        self.assertIn("Refused 5 of about 1,000 requests in 30 days (0.5%). Longest: 12 s", text)
+        again = app.refusals.Refusals(4, saved.__setitem__)
+        again.load(saved[app.refusals.FILE])
+        self.assertEqual(again.summary(t + 70)["text"], text)
+        for at in range(100, 500, 4):
+            r.refused(t + at)
+        self.assertEqual(r.summary(t + 500)["status"], "warn")
+        self.assertEqual(r.summary(t + 600)["status"], "ok")
+        self.assertIsNone(r.summary(t + 40 * 86400))
+
+    def test_songrec_says_so(self):
+        with mock.patch.object(app.shazam_refusals, "refused") as refused, \
+                mock.patch.object(app.shazam_refusals, "answered") as answered:
+            app.handle_line(self.LINE)
+            app.handle_line("[WARN] something else\n")
+            self.assertEqual((refused.call_count, answered.call_count), (1, 0))
+            app.handle_line(shazam_line("Dreams", "Fleetwood Mac"))
+            self.assertEqual((refused.call_count, answered.call_count), (1, 1))
+
+
 class NoiseFilterTests(Base):
     @staticmethod
     def sound(tones, secs=10, noise=20.0, seed=1):

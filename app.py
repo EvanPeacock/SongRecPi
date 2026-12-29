@@ -70,6 +70,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import diagnostics
 import micfilter
 import mictest
+import refusals
 import wifi
 
 # --------------------------------------------------------------------------------------
@@ -248,6 +249,9 @@ def _save_json(name: str, data):
         log.exception("Could not save %s", name)
 
 
+shazam_refusals = refusals.Refusals(SONGREC_INTERVAL, lambda name, data: _save_json(name, data))
+
+
 def load_persisted_state():
     global muted, history
     state = _load_json("state.json", {})
@@ -296,6 +300,7 @@ def load_persisted_state():
     load_art_state()
     load_filter()
     global blocked
+    shazam_refusals.load(_load_json(refusals.FILE, {}))
     loaded_blocked = _load_json("blocked.json", [])
     blocked = [b for b in loaded_blocked if isinstance(b, dict)] if isinstance(loaded_blocked, list) else []
     loaded = _load_json("history.json", [])
@@ -481,6 +486,8 @@ def handle_line(raw_line: str):
         # songrec's own messages (errors, rate limits): log them, but not the same one
         # over and over.
         line = raw_line.strip()
+        if line.endswith("rate-limited"):
+            shazam_refusals.refused(time.time())
         if line and (line != _songrec_said["line"] or time.time() - _songrec_said["t"] > 600):
             log.info("songrec: %s", line[:300])
             _songrec_said.update(line=line, t=time.time())
@@ -488,6 +495,7 @@ def handle_line(raw_line: str):
     t = parse_track(raw_line)
     if not t:
         return
+    shazam_refusals.answered()
     try:   # Shazam's whole answer for the latest match (in RAM), to see what's in it
         with open(LAST_MATCH_FILE, "w", encoding="utf-8") as f:
             f.write(raw_line.strip() + "\n")
@@ -1133,6 +1141,7 @@ def run_songrec_once():
         errors="replace",
         bufsize=1
     )
+    shazam_refusals.songrec_started(time.time())
     if proc_ref.stdout is None:
         log.error("songrec started without a stdout pipe; aborting this run.")
         terminate_songrec()
@@ -1226,6 +1235,8 @@ def mic_worker():
             log.info("Microphone %s.", "plugged in" if present else "not found: waiting for one")
             mic["present"] = present
             wake_event.set()
+        if proc_ref and proc_ref.poll() is None:
+            shazam_refusals.listened(MIC_POLL, time.time())
         running = filter_proc
         if not present:
             terminate_songrec()
@@ -2513,7 +2524,11 @@ def api_device_setup_cancel():
 def api_device_diagnostics():
     _settings_only()
     version = _git("log", "-1", "--format=%h, %cs").stdout.strip()
-    return jsonify(diagnostics.report(mic["present"], wifi.online(), version))
+    report = diagnostics.report(mic["present"], wifi.online(), version)
+    limits = shazam_refusals.summary(time.time())
+    if limits:
+        report["checks"].append(dict(limits, id="limits", name="Shazam limits"))
+    return jsonify(report)
 
 
 mic_test_from = {"by": "screen"}    # who has the Mic Test open: "screen" or "site"
