@@ -1204,6 +1204,17 @@ function cutOver() {
         // Everything but the dots, which shrink away to nothing where it's quiet. The progress bar is
         // on the color around them (with the others it's on the bars' or hills').
         const w = over.clientWidth, h = over.clientHeight * floor, cell = Math.sqrt(w * over.clientHeight / 384);
+        if (dotsPaint) {
+            if (over.style.clipPath) over.style.clipPath = '';
+            if (!over.style.maskImage) over.style.maskImage = 'paint(song-dots)';
+            const all = [];
+            eachColumn(w, h, cell, 4, (x, rows, lit) => {
+                if (!all.length) all.push((h / rows).toFixed(3), (0.47 * cell).toFixed(2), h.toFixed(1));
+                all.push(x.toFixed(1), rows, lit.toFixed(2));
+            });
+            over.style.setProperty('--song-dots', all.join(' '));
+            return;
+        }
         let path = 'M0 0H' + w + 'V' + over.clientHeight + 'H0Z';
         eachDot(w, h, cell, 4, (x, y, on) => {
             const r = (0.47 * cell * on).toFixed(1);
@@ -1212,6 +1223,7 @@ function cutOver() {
         over.style.clipPath = 'path(evenodd,"' + path + '")';
         return;
     }
+    if (over.style.maskImage) over.style.maskImage = '';       // from the dots
     if (visKind === 'mirror') {                    // from the top edge too, nearly meeting at their loudest
         for (let i = 0; i < n; i++) {
             const y = floor * 0.47 * visNow[i];
@@ -1253,12 +1265,55 @@ function smoothLevels(parts) {
 // A grid of dots about `cell` apart, filled from the bottom up to each frequency's level, the top ones
 // smaller and smaller over `fade` rows: calls each(x, y, how much it's lit: 0..1)
 function eachDot(w, h, cell, fade, each) {
+    eachColumn(w, h, cell, fade, (x, rows, lit) => {
+        for (let j = 0; j < rows; j++) each(x, h - (j + 0.5) * h / rows, Math.max(0, Math.min(1, (lit - j) / fade)));
+    });
+}
+// Its columns: calls each(x, how many rows, lit), where the dot in row j is lit by (lit - j) / fade
+function eachColumn(w, h, cell, fade, each) {
     const cols = Math.max(2, Math.round(w / cell)), rows = Math.max(1, Math.round(h / cell)), last = Math.max(1, visNow.length - 1);
     for (let i = 0; i < cols; i++) {
         const at = i / (cols - 1) * last, k = Math.min(last - 1, Math.floor(at)), a = visNow[k] || 0, b = visNow[k + 1] || 0;
-        const lit = (a + (b - a) * (at - k)) * (rows + fade - 1);
-        for (let j = 0; j < rows; j++) each((i + 0.5) * w / cols, h - (j + 0.5) * h / rows, Math.max(0, Math.min(1, (lit - j) / fade)));
+        each((i + 0.5) * w / cols, rows, (a + (b - a) * (at - k)) * (rows + fade - 1));
     }
+}
+// The background dots as a mask drawn by a paint worklet: a clip-path with hundreds of circles in it
+// took the Pi to 50 fps. What makes this quick is that a column's full dots are one dotted line, not a
+// circle each. Only Chromium has it, and only on the Pi itself (or https): elsewhere it's the clip-path.
+// --song-dots: rows apart, full radius, the bottom, then x, rows and lit for each column
+let dotsPaint = false;
+if (window.CSS && CSS.paintWorklet && CSS.registerProperty) {
+    try {
+        CSS.registerProperty({name: '--song-dots', syntax: '*', inherits: false});    // not for the song inside it
+        CSS.paintWorklet.addModule(URL.createObjectURL(new Blob([`registerPaint('song-dots', class {
+            static get inputProperties() { return ['--song-dots']; }
+            paint(g, size, props) {
+                const [apart, radius, bottom, ...cols] = String(props.get('--song-dots')).trim().split(' ').map(Number);
+                g.fillRect(0, 0, size.width, size.height);
+                g.globalCompositeOperation = 'destination-out';
+                g.lineCap = 'round';
+                g.lineWidth = 2 * radius;
+                g.setLineDash([0, apart]);
+                for (let i = 0; i + 2 < cols.length; i += 3) {
+                    const x = cols[i], rows = cols[i + 1], lit = cols[i + 2], y = (j) => bottom - (j + 0.5) * apart;
+                    const full = Math.max(0, Math.min(rows, Math.floor(lit - 3)));
+                    if (full) {
+                        g.beginPath();
+                        g.moveTo(x, y(0));
+                        g.lineTo(x, y(full - 1) - 0.01);       // a hair further, or the last dot can go missing
+                        g.stroke();
+                    }
+                    for (let j = full; j < rows && lit > j; j++) {
+                        const r = radius * Math.min(1, (lit - j) / 4);
+                        if (r <= 0.4) continue;
+                        g.beginPath();
+                        g.arc(x, y(j), r, 0, 2 * Math.PI);
+                        g.fill();
+                    }
+                }
+            }
+        });`], {type: 'text/javascript'}))).then(() => { dotsPaint = true; }, () => {});
+    } catch (e) { console.warn('no paint worklet:', e); }
 }
 function drawCanvas() {
     const c = document.getElementById('vis'), scale = PAGE_ZOOM * (window.devicePixelRatio || 1);
