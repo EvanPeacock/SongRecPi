@@ -428,27 +428,33 @@ body.qr-open #settingsQr {
 }
 #deviceBtns button.confirm { background:#5a4513; border-color:#a07d22; color:#fff; }
 #deviceBtns button:disabled { color:#777; }
-#diagBtn {
-    width:100%; min-height:44px; padding:6px;
+#testBtns { display:flex; gap:8px; width:100%; }
+#testBtns button {
+    flex:1; min-height:44px; padding:6px;
     border:1px solid #444; border-radius:10px;
     background:#1c1c1c; color:#ddd;
     font:600 0.85rem var(--font, Arial, sans-serif);
 }
+#micWave { flex:1; min-height:0; width:100%; border-radius:8px; background:#0b0b0b; }
+#micNums { display:flex; gap:6px; text-align:center; }
+#micNums div { flex:1; font-size:0.72rem; color:#999; }
+#micNums b { display:block; font-size:1.05rem; color:#fff; font-variant-numeric:tabular-nums; }
+#micName { flex:3; align-self:center; font-size:0.75rem; color:#888; }
 /* Diagnostics: over the settings screen. Large, plain text, to be read out on a video call. */
-#diag { display:none; }
-body.qr-open.diag-open #diag {
+#diag, #micTest { display:none; }
+body.qr-open.diag-open #diag, body.qr-open.mic-open #micTest {
     position:fixed; inset:0; z-index:12;
     display:flex; flex-direction:column; gap:6px;
     padding:8px; box-sizing:border-box;
     background:#000; color:#ddd;
     font-family:var(--font, Arial, sans-serif);
 }
-#diagVerdict { padding:7px 10px; border-radius:8px; background:#222; line-height:1.25; }
-#diagVerdict b { display:block; font-size:1.05rem; color:#fff; }
-#diagVerdict span { font-size:0.85rem; }
-#diagVerdict.ok { background:#1f3d22; }
-#diagVerdict.warn { background:#5a4513; }
-#diagVerdict.bad { background:#6b1f1f; }
+.verdict { padding:7px 10px; border-radius:8px; background:#222; line-height:1.25; }
+.verdict b { display:block; font-size:1.05rem; color:#fff; }
+.verdict span { font-size:0.85rem; }
+.verdict.ok { background:#1f3d22; }
+.verdict.warn { background:#5a4513; }
+.verdict.bad { background:#6b1f1f; }
 #diagList { flex:1; min-height:0; overflow-y:auto; scrollbar-width:none; }
 #diagList::-webkit-scrollbar { display:none; }
 #diagList .row { display:flex; gap:8px; padding:4px 2px; border-bottom:1px solid #222; font-size:0.9rem; line-height:1.25; }
@@ -459,15 +465,15 @@ body.qr-open.diag-open #diag {
 #diagList .name { flex:none; width:8.6em; color:#999; }
 #diagList .text { flex:1; min-width:0; overflow-wrap:anywhere; }
 #diagList .raw { display:block; margin-top:2px; font:0.68rem/1.3 monospace; color:#888; }
-#diagBtns { display:flex; gap:6px; }
-#diagBtns button {
+.diag-btns { display:flex; gap:6px; }
+.diag-btns button {
     flex:1; min-height:46px; padding:4px;
     border:1px solid #444; border-radius:10px;
     background:#1c1c1c; color:#eee;
     font:600 0.8rem var(--font, Arial, sans-serif);
 }
-#diagBtns button.confirm { background:#5a4513; border-color:#a07d22; }
-#diagBtns button:disabled { color:#777; }
+.diag-btns button.confirm { background:#5a4513; border-color:#a07d22; }
+.diag-btns button:disabled { color:#777; }
 #setupCancel {
     position:fixed;
     right:8px; bottom:8px;
@@ -546,20 +552,37 @@ html, body, body * {
               <button id="setupBtn" type="button">Wi-Fi Setup</button>
               <button id="rebootBtn" type="button">Reboot</button>
           </div>
-          <button id="diagBtn" type="button">Diagnostics</button>
+          <div id="testBtns">
+              <button id="diagBtn" type="button">Diagnostics</button>
+              <button id="micBtn" type="button">Mic Test</button>
+          </div>
           <div id="updateMsg"></div>
       </div>
       <button id="qrClose" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/></svg>Close</button>
   </div>
   <div id="diag">
-      <div id="diagVerdict"><b></b><span></span></div>
+      <div id="diagVerdict" class="verdict"><b></b><span></span></div>
       <div id="diagList"></div>
-      <div id="diagBtns">
+      <div id="diagBtns" class="diag-btns">
           <button id="diagFix" type="button">Fix Wi-Fi</button>
           <button id="diagLog" type="button">Log</button>
           <button id="diagAgain" type="button">Test Again</button>
           <button id="diagMore" type="button">More &darr;</button>
           <button id="diagBack" type="button">Back</button>
+      </div>
+  </div>
+  <div id="micTest">
+      <div id="micVerdict" class="verdict"><b></b><span></span></div>
+      <canvas id="micWave"></canvas>
+      <div id="micNums">
+          <div><b id="micLevel"></b>Level now</div>
+          <div><b id="micNoise"></b>Background noise</div>
+          <div><b id="micPeak"></b>Loudest</div>
+          <div><b id="micHum"></b>Hum</div>
+      </div>
+      <div class="diag-btns">
+          <div id="micName"></div>
+          <button id="micBack" type="button">Back</button>
       </div>
   </div>
   <div id="setup">
@@ -596,7 +619,7 @@ function backlightOff() {      // black for 3 s, after the fade: the app may swi
     if (!darkSince) darkSince = Date.now();
     return Date.now() - darkSince > 3000;
 }
-let qrOpen = false;
+let qrOpen = false, micOpen = false;
 let lastTap = 0;
 let expectMuted = null;
 let hasRecent = false;
@@ -631,7 +654,8 @@ function applyView() {
     if (view === 'setup' || view === 'checking' || view === 'loading') qrOpen = false;
     const bottom = hasRecent || labelStyle === 'bottom';
     const off = isOffline();
-    const cls = 'view-' + view + (qrOpen ? ' qr-open' : '') + (qrOpen && diagOpen ? ' diag-open' : '') + (off ? ' offline' : '') +
+    const cls = 'view-' + view + (qrOpen ? ' qr-open' : '') + (qrOpen && diagOpen ? ' diag-open' : '') +
+        (qrOpen && micOpen ? ' mic-open' : '') + (off ? ' offline' : '') +
         (noMic ? ' no-mic' : '') +
         (joeOn ? ' joe' : '') + (panelOff ? ' no-panel' : '') + (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
@@ -1419,12 +1443,14 @@ document.addEventListener('click', (e) => {
     if (view === 'setup' && e.target.closest('#setupCancel')) { cancelSetup(); return; }
     if (view === 'setup' || view === 'checking' || view === 'loading') return;
     if (qrOpen) {
+        if (micOpen) { if (e.target.closest('#micBack')) showMic(false); settingsSeen = Date.now(); return; }
         if (diagOpen) { diagTap(e.target); settingsSeen = Date.now(); return; }
         if (e.target.closest('#qrClose')) { closeSettingsQr(); return; }
         if (e.target.closest('#updateBtn')) updateTap();
         else if (e.target.closest('#setupBtn')) deviceTap('setup');
         else if (e.target.closest('#rebootBtn')) deviceTap('reboot');
         else if (e.target.closest('#diagBtn')) openDiag();
+        else if (e.target.closest('#micBtn')) showMic(true);
         settingsSeen = Date.now();
         return;
     }
@@ -1599,7 +1625,7 @@ async function cancelSetup() {
 const SETTINGS_IDLE_MS = 120000;
 let settingsSeen = 0;
 setInterval(() => {
-    const limit = diagOpen ? DIAG_IDLE_MS : SETTINGS_IDLE_MS;
+    const limit = diagOpen || micOpen ? DIAG_IDLE_MS : SETTINGS_IDLE_MS;
     if (qrOpen && !updatePoll && !diagBusy && Date.now() - settingsSeen > limit) closeSettingsQr();
 }, 5000);
 
@@ -1612,9 +1638,9 @@ function showDiag(open) {
     diagOpen = open;
     applyView();
 }
-function diagVerdict(status, text, hint) {
-    const v = diagEl('diagVerdict');
-    v.className = status;
+function diagVerdict(status, text, hint, id) {
+    const v = diagEl(id || 'diagVerdict');
+    v.className = 'verdict ' + status;
     v.querySelector('b').textContent = text;
     v.querySelector('span').textContent = hint || '';
 }
@@ -1663,8 +1689,8 @@ function diagButtons() {
     diagEl('diagMore').disabled = list.scrollHeight <= list.clientHeight + 2;
     if (!diagFixArmed) { diagEl('diagFix').textContent = 'Fix Wi-Fi'; diagEl('diagFix').className = ''; }
 }
-async function diagPost(url) {
-    const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+async function diagPost(url, body) {
+    const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return res.json();
 }
@@ -1705,7 +1731,7 @@ function openDiag() {
     runDiag();
 }
 function diagTap(target) {
-    const b = target.closest('#diagBtns button');
+    const b = target.closest('.diag-btns button');
     if (!b || b.disabled) return;
     if (b.id === 'diagBack') showDiag(false);
     else if (b.id === 'diagFix') fixWifi();
@@ -1718,9 +1744,74 @@ function diagTap(target) {
     }
 }
 
+// Mic Test (hold menu): the mic's live waveform, noise and hum (mictest.py). songrec is paused
+// while this asks; the app gives the mic back a few seconds after the asking stops.
+const MIC_COLUMNS = 250;      // 5 s across the screen
+let micCols = [], micSeq = 0, micZoom = 1;
+function showMic(open) {
+    if (micOpen === open) return;
+    micOpen = open;
+    applyView();
+    if (!open) { diagPost('/api/device/mic', {stop: true}).catch(() => {}); return; }
+    micCols = []; micSeq = 0; micZoom = 1;
+    diagVerdict('', 'Starting the mic…', 'Songs aren’t recognized while this is open.', 'micVerdict');
+    for (const id of ['micLevel', 'micNoise', 'micPeak', 'micHum']) diagEl(id).textContent = '–';
+    diagEl('micName').textContent = '';
+    drawMic();
+    pollMic();
+}
+async function pollMic() {
+    while (micOpen && qrOpen) {
+        try {
+            const d = await diagPost('/api/device/mic', {since: micSeq});
+            if (!micOpen) return;
+            if (d.seq < micSeq) micCols = [];
+            micSeq = d.seq;
+            micCols = micCols.concat(d.columns).slice(-MIC_COLUMNS);
+            const num = (v) => v === null || v === undefined ? '–' : Math.round(v) + ' dB';
+            diagEl('micLevel').textContent = num(d.level);
+            diagEl('micNoise').textContent = num(d.noise);
+            diagEl('micPeak').textContent = num(d.peak);
+            diagEl('micHum').textContent = d.hum && d.noise !== null ? Math.round(d.hum.share * 100) + '%' : '–';
+            diagEl('micName').textContent = d.name || '';
+            diagVerdict(d.verdict.status, d.verdict.text, d.verdict.hint, 'micVerdict');
+            drawMic();
+        } catch (e) {
+            diagVerdict('bad', 'Lost touch with the app', 'It should come back by itself.', 'micVerdict');
+        }
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    if (micOpen) showMic(false);
+}
+function drawMic() {
+    const c = diagEl('micWave'), ratio = PAGE_ZOOM * (window.devicePixelRatio || 1);
+    const w = Math.round(c.clientWidth * ratio), h = Math.round(c.clientHeight * ratio);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, w, h);
+    let top = 0;
+    for (const [lo, hi] of micCols) top = Math.max(top, hi, -lo);
+    const fit = [1, 2, 4, 8, 16, 32].filter((z) => top * z <= 0.95).pop() || 1;   // quiet sound is magnified
+    micZoom = fit;
+    const mid = h / 2, step = w / MIC_COLUMNS, x0 = w - micCols.length * step;
+    g.fillStyle = '#333';
+    g.fillRect(0, mid, w, 1);
+    g.beginPath();
+    micCols.forEach(([lo, hi], i) => {
+        const y1 = mid - Math.min(1, hi * micZoom) * mid, y2 = mid - Math.max(-1, lo * micZoom) * mid;
+        g.rect(x0 + i * step, y1, Math.max(1, step * 0.8), Math.max(1, y2 - y1));
+    });
+    g.fillStyle = top >= 0.99 ? '#ff6b6b' : '#5fd068';
+    g.fill();
+    g.fillStyle = '#888';
+    g.font = Math.round(11 * ratio) + 'px sans-serif';
+    g.fillText('Zoom ×' + micZoom, 6 * ratio, 15 * ratio);
+}
+
 function closeSettingsQr() {
     qrOpen = false;
     showDiag(false);
+    showMic(false);
 }
 
 async function openSettingsQr() {

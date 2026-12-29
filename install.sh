@@ -398,7 +398,7 @@ fi
 
 # ── 4. App files ──────────────────────────────────────────────────────────────
 step 4/10 "App files → $APP_DIR"
-for f in app.py wifi.py diagnostics.py scripts/wifi-portal-start.sh scripts/kiosk.sh scripts/kiosk-x.sh scripts/self-update.sh; do
+for f in app.py wifi.py diagnostics.py mictest.py scripts/wifi-portal-start.sh scripts/kiosk.sh scripts/kiosk-x.sh scripts/self-update.sh; do
     put_file "$APP_DIR/$(basename "$f")" 755 root < "$REPO_DIR/$f" && echo "  updated $(basename "$f")" || true
 done
 for f in splash/boot.html splash/logo.png; do

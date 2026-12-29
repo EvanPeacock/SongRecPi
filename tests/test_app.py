@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app   # noqa: E402
 import diagnostics  # noqa: E402
+import mictest  # noqa: E402
 import wifi  # noqa: E402
 
 
@@ -362,6 +363,57 @@ class DiagnosticsTests(Base):
             self.assertTrue(diagnostics.fix_wifi()["ok"])
         self.assertIn(("disable", "--now", "dhcpcd.service"), calls)
         self.assertIn(("radio", "wifi", "on"), calls)
+
+
+class MicTestTests(Base):
+    @staticmethod
+    def tone(freq, amp, secs=1.0, offset=0):
+        import math
+        n = int(mictest.RATE * secs)
+        return [int(offset + amp * math.sin(2 * math.pi * freq * i / mictest.RATE)) for i in range(n)]
+
+    def test_level_ignores_a_constant_offset(self):
+        self.assertAlmostEqual(mictest.db(mictest.block_stats(self.tone(400, 3276.8, offset=2000))[2]), -23, delta=0.2)
+        self.assertEqual(mictest.db(mictest.block_stats([1500] * 320)[2]), -100)
+
+    def test_hum_is_told_from_music(self):
+        hz, share = mictest.hum(self.tone(60, 1000))
+        self.assertEqual(hz, 60)
+        self.assertGreater(share, 0.9)
+        self.assertEqual(mictest.hum(self.tone(50, 1000))[0], 50)
+        self.assertLess(mictest.hum(self.tone(440, 1000))[1], 0.05)
+
+    def test_verdicts(self):
+        def text(*a):
+            return mictest.judge(*a)["text"]
+        self.assertIn("clipping", text(1.0, -30, -5, 0, 60))
+        self.assertIn("Listening", text(0.1, None, -30, 0, 60))
+        self.assertIn("No sound", text(0.0, -100, -100, 0, 60))
+        self.assertIn("60 Hz", text(0.1, -30, -28, 0.8, 60))
+        self.assertIn("Noisy", text(0.1, -30, -28, 0.1, 60))
+        self.assertIn("Quiet room", text(0.001, -70, -65, 0, 60))
+        self.assertIn("works", text(0.3, -60, -15, 0, 60))
+
+    def test_screen_only_and_muted_leaves_the_mic_alone(self):
+        c = app.app.test_client()
+        self.assertEqual(c.post("/api/device/mic", json={}, environ_base={"REMOTE_ADDR": "192.168.1.9"}).status_code, 403)
+        app.muted = True
+        with mock.patch.object(app.mic_test, "read") as read, \
+                mock.patch.object(app, "mic_card", lambda: (0, 0, "Mic")):
+            self.assertIn("muted", c.post("/api/device/mic", json={}).get_json()["verdict"]["text"])
+        read.assert_not_called()
+
+    def test_reads_new_columns_and_lets_go(self):
+        import array
+        t = mictest.MicTest()
+        t.thread = mock.Mock(is_alive=lambda: True)
+        for _ in range(120):
+            t.add(array.array("h", self.tone(400, 1000, 0.02)))
+        self.assertEqual(len(t.read(100, "x", None)["columns"]), 20)
+        self.assertTrue(t.held())
+        t.thread = None
+        t.release()
+        self.assertFalse(t.held())
 
 
 class AutoUpdateTests(Base):

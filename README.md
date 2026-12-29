@@ -25,8 +25,9 @@ The kiosk page is laid out for a 320-pixel-high screen; on a taller one `kiosk.s
 
 - **Tap the screen** to mute: songrec stops completely (the microphone isn't read) and "Listening…" turns into a red **Muted**. Tap again to unmute. Mute is remembered across reboots.
 - Muted, the screen stays as it was with a red **Muted** (crossed-out mic) where "Listening…" was.
-- **Hold** anywhere on the screen for a second (a ring fills under your finger) for the settings screen: a QR code for the settings page, **Check for Updates** (see [Updating](#updating)), **Wi-Fi Setup** (starts the setup hotspot now, e.g. to move the Pi to another network; tap **Cancel** on the setup screen to go back) **Reboot** and **Diagnostics** (see below). Wi-Fi Setup and Reboot need two taps. Tap **Close** (top right) to close it; it also closes itself after two idle minutes.
+- **Hold** anywhere on the screen for a second (a ring fills under your finger) for the settings screen: a QR code for the settings page, **Check for Updates** (see [Updating](#updating)), **Wi-Fi Setup** (starts the setup hotspot now, e.g. to move the Pi to another network; tap **Cancel** on the setup screen to go back) **Reboot**, **Diagnostics** and **Mic Test** (see below). Wi-Fi Setup and Reboot need two taps. Tap **Close** (top right) to close it; it also closes itself after two idle minutes.
 - **Diagnostics** (in the settings screen) says what's wrong in plain words, large enough to read out on a video call. It tests, in order, the Wi-Fi, the address from the router, the router, the internet, name lookup and Shazam, then power, clashing network programs, the SD card, the clock and the microphone. **Log** lists known problems from the system log with when, how often and the original line. **Fix Wi-Fi** (two taps) turns off `dhcpcd` if it's running alongside NetworkManager, leaves the setup hotspot, turns the Wi-Fi off and on, and rejoins the saved network.
+- **Mic Test** (in the settings screen) shows the mic's live waveform, its level, its background noise and any 50/60 Hz electrical hum, with a line saying what that means. Keep the room quiet to judge the noise, then play music. Songs aren't recognized while it's open: the mic can only be used by one program at a time.
 - **No internet** for two minutes (songrec needs it to look songs up): "Listening…" turns into an amber **No Internet**, and the settings screen suggests Wi-Fi Setup.
 - The **settings page** is at `http://<hostname>.local` (e.g. `http://vinyl.local`) from any phone or computer on the same network. It has:
   - mute / unmute;
@@ -129,6 +130,7 @@ songrecpi/
 ├── app.py                        # Flask app: SongRec worker, mute, history, kiosk/settings/setup pages
 ├── wifi.py                       # NetworkManager (nmcli) helpers: setup, saved networks, online check
 ├── diagnostics.py                # Hold menu > Diagnostics: live checks, known problems in the log, Fix Wi-Fi
+├── mictest.py                    # Hold menu > Mic Test: live waveform, background noise, mains hum
 ├── install.sh                    # Installer: fresh install, --update (update.sh), menu, --splash, --uninstall
 ├── update.sh                     # git pull + redeploy on an existing Pi
 ├── requirements.txt              # Python dependencies (normally installed via apt)

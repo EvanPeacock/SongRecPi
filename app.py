@@ -69,6 +69,7 @@ from flask import (Flask, jsonify, Response, abort, flash, redirect, render_temp
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import diagnostics
+import mictest
 import wifi
 
 # --------------------------------------------------------------------------------------
@@ -1006,6 +1007,9 @@ def run_songrec_once():
     log.warning("songrec exited (code=%s)", rc)
 
 
+mic_test = mictest.MicTest()
+
+
 def mic_present() -> bool:
     """Is there an audio input (an ALSA capture device)? True where it can't tell (not Linux)."""
     try:
@@ -1030,6 +1034,16 @@ def mic_card() -> Optional[Tuple[int, int, str]]:
     except OSError:
         card_id = str(card)
     return card, dev, card_id
+
+
+def mic_name(card: int) -> str:
+    """The mic's full name ("Bumblebee II USB Microphone"), or ""."""
+    try:
+        with open(os.path.join(ASOUND_DIR, "cards")) as f:
+            m = re.search(r"^\s*%d \[.*?\]: .*? - (.+)$" % card, f.read(), re.M)
+    except OSError:
+        return ""
+    return m.group(1).strip() if m else ""
 
 
 def songrec_device_args(help_text: str) -> List[str]:
@@ -1081,6 +1095,13 @@ def songrec_worker():
                 wake_event.clear()
             backoff = BACKOFF_MIN
             continue
+        if mic_test.held():          # the Mic Test screen has the mic
+            log.info("Mic Test: songrec paused.")
+            while mic_test.held() and not muted and not stop_event.is_set():
+                wake_event.wait(1)
+                wake_event.clear()
+            backoff = BACKOFF_MIN
+            continue
         if not mic_present():
             mic["present"] = False
             while not mic_present() and not muted and not stop_event.is_set():
@@ -1097,7 +1118,7 @@ def songrec_worker():
             log.exception("songrec run failed")
         if stop_event.is_set():
             break
-        if muted:
+        if muted or mic_test.held():
             continue
         if time.monotonic() - started > STABLE_RUN_SECS:
             backoff = BACKOFF_MIN
@@ -2281,6 +2302,28 @@ def api_device_diagnostics():
     _screen_only()
     version = _git("log", "-1", "--format=%h, %cs").stdout.strip()
     return jsonify(diagnostics.report(mic["present"], wifi.online(), version))
+
+
+@app.route("/api/device/mic", methods=["POST"])
+def api_device_mic():
+    """The Mic Test screen, several times a second: {"since": seq} or {"stop": true}."""
+    _screen_only()
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    if body.get("stop"):
+        mic_test.release()
+        return jsonify({"ok": True})
+    card = mic_card()
+    problem = ("The mic is muted", "Go back and tap the screen to unmute it.") if muted else \
+        ("No microphone found", "Unplug it and plug it back in.") if not card else None
+    if problem:
+        mic_test.release()
+        return jsonify({"seq": 0, "columns": [], "name": "",
+                        "verdict": {"status": "bad", "text": problem[0], "hint": problem[1]}})
+    since = body.get("since")
+    out = mic_test.read(since if isinstance(since, int) else 0, "plughw:%d,%d" % card[:2], terminate_songrec)
+    out["name"] = mic_name(card[0]) or card[2]
+    return jsonify(out)
 
 
 @app.route("/api/device/fix-wifi", methods=["POST"])
