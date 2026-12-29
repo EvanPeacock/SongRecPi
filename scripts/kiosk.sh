@@ -1,11 +1,12 @@
 #!/bin/bash
 # kiosk.sh
 #
-# Starts Chromium in kiosk mode on the SongRecPi page.
+# Starts the browser in kiosk mode on the SongRecPi page: Chromium, or Cog if it's picked on the
+# Display page.
 #   Desktop: launched by ~/.config/autostart/songrecpi-kiosk.desktop
 #   Lite:    launched by `startx /opt/songrecpi/kiosk.sh --lite` from ~/.bash_profile
 #
-# Shows the splash page until the Flask app answers, and restarts Chromium if it exits.
+# Shows the splash page until the Flask app answers, and restarts the browser if it exits.
 
 set -u
 
@@ -83,7 +84,7 @@ if [ -n "${WAYLAND_DISPLAY:-}" ]; then
     # the page to the screen (an 800x480 page drawn at 1200x720, off the screen's edges). So
     # Chromium runs at 1x, native pixels, and the kiosk page zooms itself (?zoom=).
     SCALE_ARGS=()
-    case "$URL" in *\?*) URL="$URL&zoom=$SCALE" ;; *) URL="$URL?zoom=$SCALE" ;; esac
+    case "$URL" in *\?*) COG_URL="$URL&scale=$SCALE" URL="$URL&zoom=$SCALE" ;; *) COG_URL="$URL?scale=$SCALE" URL="$URL?zoom=$SCALE" ;; esac
 fi
 if [ "$LITE" = 1 ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then   # (cage makes the window full screen)
     # Chromium reads --window-size in page pixels once --force-device-scale-factor is set, so
@@ -100,8 +101,11 @@ echo "screen ${size:-unknown}, scale $SCALE, window ${win:-full screen}"
 # the app answers, then switches to it. Without it, wait for the app here.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 START=$URL
+COG_START=${COG_URL:-}
+splash_for() { python3 -c 'import sys, urllib.parse; print("file://%s/splash/boot.html?next=%s" % (sys.argv[1], urllib.parse.quote(sys.argv[2], safe="")))' "$HERE" "$1"; }
 if [ -r "$HERE/splash/boot.html" ]; then
-    START="file://$HERE/splash/boot.html?next=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$URL")"
+    START=$(splash_for "$URL")
+    [ -n "$COG_START" ] && COG_START=$(splash_for "$COG_URL")
 else
     for _ in $(seq 1 90); do
         curl -sf -o /dev/null "$BASE/current" && break
@@ -132,7 +136,32 @@ echo "Chromium profile: $PROFILE_DIR"
 # page for assistive tech, redone on every change. Nothing reads it here, and
 # --disable-renderer-accessibility wins over it. --password-store=basic: no keyring prompt.
 PREFS="$PROFILE_DIR/Default/Preferences"
+
+# Cog (WPE WebKit), if the app wrote "cog" to this file (Display page > Browser). It needs cage,
+# and zooms the page itself: with ?zoom= WebKit gets the size of the full-screen layers wrong.
+# ?scale= only tells the page how sharp to draw. Its caches are in memory too.
+CHOICE="${DATA_DIR:-$HOME/.local/state/songrecpi}/browser"
+cog_fails=0
+run_cog() {
+    local store="$HOME/.cache/songrecpi-cog" t0=$SECONDS
+    if [ "${KIOSK_PROFILE_ON_DISK:-0}" != 1 ] && [ -w /dev/shm ]; then
+        store="/dev/shm/songrecpi-cog-$(id -u)"
+        [ -e "$store" ] || mkdir -m 700 "$store" 2>/dev/null
+        if [ ! -d "$store" ] || [ -L "$store" ] || [ ! -O "$store" ]; then store="$HOME/.cache/songrecpi-cog"; fi
+    fi
+    COG_PLATFORM_WL_VIEW_FULLSCREEN=1 XDG_CACHE_HOME="$store" XDG_DATA_HOME="$store" \
+        cog --platform=wl --scale="$SCALE" "$COG_START"
+    echo "Cog exited ($?) at $(date); restarting in 3s"
+    if [ $((SECONDS - t0)) -lt 20 ]; then cog_fails=$((cog_fails + 1)); else cog_fails=0; fi
+}
+
 while true; do
+    # Three quick exits in a row: Chromium instead, until the kiosk starts again.
+    if [ -n "$COG_START" ] && [ "$(cat "$CHOICE" 2>/dev/null)" = cog ] && [ "$cog_fails" -lt 3 ] && command -v cog >/dev/null; then
+        run_cog
+        sleep 3
+        continue
+    fi
     # A killed Chromium otherwise shows a "Restore pages?" bubble on the next start.
     if [ -f "$PREFS" ]; then
         sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' "$PREFS"

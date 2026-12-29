@@ -1,0 +1,11 @@
+# Rendered by install.sh: @APP_DIR@ is replaced.
+# Display page > Browser > Cog starts this if Cog isn't installed yet (the app's user may,
+# without a password: see /etc/sudoers.d/songrecpi).
+[Unit]
+Description=SongRecPi: install the Cog browser
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash @APP_DIR@/install-cog.sh
+TimeoutStartSec=20min

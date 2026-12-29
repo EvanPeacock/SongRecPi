@@ -15,7 +15,7 @@ The kiosk page is laid out for a 320-pixel-high screen; on a taller one `kiosk.s
 
 - [SongRec](https://github.com/marin-m/songrec) runs continuously in the background, piping Shazam recognition results as JSON
 - A Flask app (`songrec.service`, running as your user) reads the JSON stream and serves the kiosk screen at `http://127.0.0.1/kiosk` and a settings page on your network
-- Chromium launches in kiosk mode pointing at the kiosk screen (`/opt/songrecpi/kiosk.sh`)
+- Chromium launches in kiosk mode pointing at the kiosk screen (`/opt/songrecpi/kiosk.sh`). On a weaker Pi you can switch to Cog, a lighter browser, under Display > Browser (needs Trixie Lite and a DSI or HDMI screen; it's downloaded when you pick it, and Chromium stays as the fallback)
 - Album art is fetched from Shazam's CDN. The song screen's colors come from Shazam by default: Apple Music's own palette for the cover, with matching text colors (optionally dark backgrounds only: a light background swaps with the text color). Or (**Pi screen** page) they're mixed from the album art, with or without a dark see-through box behind the song
 - A thin progress bar shows where in the song you are: Shazam says where it matched, and Apple's public lookup gives the song's length. When a song's known end passes (plus 45 seconds) without a new one, the screen goes to Recently Heard right away instead of after 10 minutes
 - After 10 minutes without hearing a new song the screen goes black and shows **Recently Heard** songs (album art, title, artist and album) with a pulsing "Listening…" at the bottom; 5 minutes later the label stops pulsing. Pick the layout on the settings page's **Pi screen** page: three rows (default), one song at a time (as big as the now-playing screen), two columns, **Cover Flow** (covers glide past in 3D, looping, each in front for 10 seconds, and the one in front shows its title, artist and album; **Group by album** shows one cover per album, like "IGOR · 5 songs", and **Shuffle** goes through them in a random order instead of newest first), or off (just "Listening…", big in the center or small at the bottom), and which songs to show: the latest few, or everything from the past hour, day, week, month or all time, cycling every 10 seconds
@@ -157,12 +157,14 @@ songrecpi/
 ├── scripts/
 │   ├── kiosk.sh                  # Runs Chromium in kiosk mode (splash page until the app answers)
 │   ├── kiosk-x.sh                # Lite only: starts a bare X server for kiosk.sh
+│   ├── install-cog.sh            # Installs the Cog browser when it's picked on the Display page
 │   ├── self-update.sh            # Check for Updates on the screen: git pull + install.sh --update
 │   └── wifi-portal-start.sh      # Boot: waits for a network, else starts the setup hotspot
 └── services/
     ├── songrec.service           # Systemd unit template for the Flask app (port 80)
     ├── wifi-portal.service       # Systemd unit template for the boot-time hotspot check
     ├── songrecpi-update.service  # Runs self-update.sh as root when the screen asks for an update
+    ├── songrecpi-cog.service     # Runs install-cog.sh as root when Cog is picked
     └── songrecpi-fbcp.service    # Boot splash only: starts fbcp early so the splash shows on the panel
 ```
 
@@ -181,7 +183,7 @@ Set these in `/etc/default/songrecpi` (one `NAME=value` per line) and run `sudo 
 | `MATCH_LAG` | `14` | Seconds added to Shazam's match position for the progress bar: the clip songrec records (about 12 s) plus the round trip. Raise it if the bar runs behind the song, lower it if ahead |
 | `IDLE_TIMEOUT` | `90` | Seconds without hearing a new song before the Recently Heard / "Listening…" view; `0` disables |
 | `QUIET_AFTER` | `300` | Seconds of "Listening…" before the label dims and stops pulsing; `0` disables |
-| `KIOSK_WATCHDOG_SECS` | `90` | If the Pi's screen hasn't asked the app for an update in this many seconds (Chromium froze, or its page crashed), Chromium is restarted; `0` turns this off |
+| `KIOSK_WATCHDOG_SECS` | `90` | If the Pi's screen hasn't asked the app for an update in this many seconds (the browser froze, or its page crashed), the browser is restarted; `0` turns this off |
 | `NIGHT_BACKLIGHT` | `1` | Night Mode > Screen off also switches the backlight off; `0` keeps it on, and the screen just shows black |
 | `DATA_DIR` | `~/.local/state/songrecpi` | Where settings, history, blocked songs, saved covers and the login are kept |
 

@@ -50,6 +50,7 @@ import hashlib
 import sys
 import json
 import time
+import shutil
 import signal
 import socket
 import ipaddress
@@ -1997,7 +1998,8 @@ def api_art_color():
 def current():
     now = time.time()
     if request.args.get("kiosk") and from_this_pi():
-        kiosk_seen["t"] = time.monotonic()   # the Pi's own screen is alive (kiosk_watchdog)
+        # The Pi's own screen is alive (kiosk_watchdog)
+        kiosk_seen.update(t=time.monotonic(), browser="chromium" if "Chrom" in request.headers.get("User-Agent", "") else "cog")
     with track_lock:
         data = dict(current_track)
     # The cover: a saved copy when there is one. art_id stays the same when the screen could
@@ -2972,42 +2974,158 @@ signal.signal(signal.SIGINT, shutdown_signal)
 # --------------------------------------------------------------------------------------
 # Kiosk watchdog
 # --------------------------------------------------------------------------------------
-kiosk_seen = {"t": 0.0}   # time.monotonic() of the kiosk's last /current; 0: not seen yet
-# The Chromium that kiosk.sh starts (its main process: only that one has --app=).
-CHROMIUM_PATTERN = r"^[^ ]*chromium[^ ]* .*--app=(http://(localhost|127\.0\.0\.1)[:/]|file://)"
+# time.monotonic() of the kiosk's last /current (0: not seen yet), and the browser it's in
+kiosk_seen: Dict[str, Any] = {"t": 0.0, "browser": ""}
+# The browser that kiosk.sh starts (its main process: only that one has --app= or --platform=).
+KIOSK_PATTERN = r"^[^ ]*(chromium[^ ]* .*--app=(http://(localhost|127\.0\.0\.1)[:/]|file://)|cog --platform=wl )"
 
 
 def restart_kiosk():
-    """Ask the kiosk's Chromium to quit (kiosk.sh starts a new one); kill it if it won't."""
+    """Ask the kiosk's browser to quit (kiosk.sh starts a new one); kill it if it won't."""
     me = str(os.getuid())
     def signal_it(sig: str) -> bool:
         try:
-            return subprocess.run(["pkill", "-" + sig, "-u", me, "-f", CHROMIUM_PATTERN],
+            return subprocess.run(["pkill", "-" + sig, "-u", me, "-f", KIOSK_PATTERN],
                                   capture_output=True, timeout=10).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             return False
     if not signal_it("TERM"):
-        log.warning("Kiosk watchdog: no kiosk Chromium found to restart.")
+        log.warning("Kiosk watchdog: no kiosk browser found to restart.")
         return
     for _ in range(10):
         if stop_event.wait(1):
             return
         if not signal_it("0"):   # gone
             return
-    log.warning("Kiosk watchdog: Chromium didn't quit; killing it.")
+    log.warning("Kiosk watchdog: the browser didn't quit; killing it.")
     signal_it("KILL")
 
 
 def kiosk_watchdog():
-    """Restarts the kiosk's Chromium when its page stops asking for /current."""
+    """Restarts the kiosk's browser when its page stops asking for /current."""
     while not stop_event.wait(10):
         seen = kiosk_seen["t"]
         if not seen or time.monotonic() - seen < KIOSK_WATCHDOG_SECS:
             continue
-        log.warning("Kiosk watchdog: the screen hasn't asked for an update in %d s; restarting Chromium.",
+        log.warning("Kiosk watchdog: the screen hasn't asked for an update in %d s; restarting the browser.",
                     int(time.monotonic() - seen))
         kiosk_seen["t"] = 0.0   # wait for the new page before watching again
         restart_kiosk()
+
+
+# --------------------------------------------------------------------------------------
+# The screen's browser (Display page > Browser)
+# --------------------------------------------------------------------------------------
+# Chromium is installed with SongRecPi. Cog is lighter; it's installed when it's first picked. The
+# choice is in a file of its own, for kiosk.sh. If the screen doesn't come back in the new browser
+# within BROWSER_WAIT_SECS, it goes back to Chromium.
+BROWSERS = {"chromium": "Chromium", "cog": "Cog"}
+BROWSER_FILE = os.path.join(DATA_DIR, "browser")
+BROWSER_WAIT_SECS = 100
+browser_job: Dict[str, Any] = {"busy": False, "message": "", "ok": True}
+browser_lock = threading.Lock()
+
+
+def browser_choice() -> str:
+    try:
+        with open(BROWSER_FILE, encoding="utf-8") as f:
+            name = f.read().strip()
+    except OSError:
+        name = ""
+    return name if name in BROWSERS else "chromium"
+
+
+def browser_save(name: str) -> None:
+    with open(BROWSER_FILE + ".tmp", "w", encoding="utf-8") as f:
+        f.write(name + "\n")
+    os.replace(BROWSER_FILE + ".tmp", BROWSER_FILE)
+
+
+def cog_possible() -> bool:
+    """Cog needs cage (kiosk-x.sh runs it for a DSI or HDMI screen on Lite), and Debian 13 or later:
+    older versions of it weren't tried."""
+    try:
+        with open("/etc/os-release", encoding="utf-8") as f:
+            version = re.search(r'^VERSION_ID="?(\d+)', f.read(), re.M)
+        return bool(version and int(version.group(1)) >= 13
+                    and subprocess.run(["pgrep", "-x", "cage"], capture_output=True, timeout=5).returncode == 0)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def cog_install() -> Optional[str]:
+    """Install Cog (songrecpi-cog.service, waits for it). Returns an error message, or None."""
+    try:
+        proc = subprocess.run(wifi.SUDO + ["systemctl", "start", "songrecpi-cog.service"],
+                              capture_output=True, text=True, timeout=1300)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return "Couldn't install Cog (%s)." % e
+    if proc.returncode == 0 and shutil.which("cog"):
+        return None
+    log.warning("Installing Cog failed: %s", proc.stderr.strip())
+    code = subprocess.run(["systemctl", "show", "-p", "ExecMainStatus", "--value", "songrecpi-cog.service"],
+                          capture_output=True, text=True).stdout.strip()
+    if code == "2":
+        return "There isn't enough free space on the %s for Cog (500 MB)." % wifi.DEVICE
+    return "Couldn't download Cog. Check that the %s is online, then try again." % wifi.DEVICE
+
+
+def browser_restart(name: str) -> bool:
+    """Restart the kiosk in this browser; whether its page came back."""
+    browser_save(name)
+    kiosk_seen["t"] = 0.0
+    restart_kiosk()
+    kiosk_seen.update(t=0.0, browser="")
+    end = time.monotonic() + BROWSER_WAIT_SECS
+    while time.monotonic() < end and not stop_event.wait(1):
+        if kiosk_seen["t"] and kiosk_seen["browser"] == name:
+            return True
+    return False
+
+
+def browser_switch(name: str) -> None:
+    """Runs in a thread: browser_job tells the settings page how it goes."""
+    ok, message = False, "Something went wrong. The browser wasn't changed."
+    try:
+        error = None
+        if name == "cog" and not shutil.which("cog"):
+            browser_job["message"] = "Downloading Cog… this takes a few minutes. The screen keeps working."
+            error = cog_install()
+        if error:
+            message = error
+        else:
+            browser_job["message"] = "Restarting the screen in %s…" % BROWSERS[name]
+            ok = browser_restart(name)
+            message = "The screen now uses %s." % BROWSERS[name]
+            if not ok and name != "chromium":
+                browser_restart("chromium")
+                message = "%s didn't start, so the screen went back to Chromium." % BROWSERS[name]
+            elif not ok:
+                message = "The screen hasn't come back yet. Try Reboot if it stays dark."
+    except Exception:
+        log.exception("Changing the browser failed")
+    finally:
+        log.info("Browser: %s", message)
+        browser_job.update(busy=False, ok=ok, message=message)
+
+
+@app.route("/api/browser", methods=["GET", "POST"])
+def api_browser():
+    if request.method == "POST":
+        _settings_only()
+        name = str((request.get_json(silent=True) or {}).get("browser", ""))
+        if name not in BROWSERS or (name == "cog" and not cog_possible()):
+            return jsonify({"error": "That browser can't be used here."})
+        with browser_lock:
+            if browser_job["busy"]:
+                return jsonify({"error": "The browser is already being changed."})
+            if name == browser_choice() and kiosk_seen["browser"] in ("", name):
+                return jsonify({"ok": True})
+            browser_job.update(busy=True, ok=True, message="Starting…")
+        threading.Thread(target=browser_switch, args=(name,), name="browser", daemon=True).start()
+        return jsonify({"ok": True})
+    return jsonify(dict(browser_job, browser=browser_choice(), cog_possible=cog_possible(),
+                        cog_installed=bool(shutil.which("cog"))))
 
 
 # --------------------------------------------------------------------------------------

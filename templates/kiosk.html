@@ -9,6 +9,9 @@ if (PAGE_ZOOM !== 1) document.documentElement.style.zoom = PAGE_ZOOM;
 // CSS zoom scales vw and vh too (100vh is 1.5 screens tall at zoom 1.5), so the styles below
 // size things with --vw and --vh: 1% of the screen, whatever the zoom.
 document.documentElement.style.setProperty('--zoom', PAGE_ZOOM);
+// Screen pixels to a pixel of the page, for canvases and covers. Cog zooms by itself and the page
+// can't tell, so kiosk.sh says by how much (?scale=1.5, without ?zoom=).
+const PIXELS = PAGE_ZOOM * (window.devicePixelRatio || 1) * (+new URLSearchParams(location.search).get('scale') || 1);
 </script>
 <meta charset="UTF-8" />
 <title>SongRec Pi</title>
@@ -211,6 +214,12 @@ body.vis-bg.view-song #visOver { opacity:1; }
 /* Layers of their own: a new edge then only cuts them, instead of painting text and cover again */
 #visOver #panel, #visOver #progress { will-change:transform; }
 body.vis-bg #vis { display:none; }
+/* Dots: #visHoles is the color around them (cutDots), under the copies, and the cover there is the only one */
+#visHoles { display:none; position:absolute; left:0; top:0; width:calc(100 * var(--vw)); height:calc(100 * var(--vh)); color:var(--vis-p, #fff); transition:color .8s ease; }
+body.vis-dots #visHoles { display:block; }
+body.vis-dots #visOver { background:none; }
+body.vis-dots #visOver #panel { position:relative; }      /* above it */
+body.vis-dots > #panel #albumArt { visibility:hidden; }
 body.has-progress #visOver { padding-bottom:calc(28px + var(--sb)); }      /* as body's */
 body.song-big #visOver { padding:calc(10px + var(--st)) calc(10px + var(--sr)) calc(10px + var(--sb)) calc(10px + var(--sl)); }
 body.song-big.has-progress #visOver { padding-bottom:calc(34px + var(--sb)); }
@@ -801,7 +810,7 @@ function applyView() {
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
         (flowColors.on ? ' flow-colors' : '') + (singleBig ? ' single-big' : '') +
         (boldText ? ' bold-text' : '') + (nightShown() ? ' night-' + night : '') +
-        ' song-' + songLayout + (visual === 'off' ? '' : ' vis-on') + (visBg ? ' vis-bg' : '') + (clearArt ? ' clear-art' : '');
+        ' song-' + songLayout + (visual === 'off' ? '' : ' vis-on') + (visBg ? ' vis-bg' + (visual === 'dots' && !dotsPaint ? ' vis-dots' : '') : '') + (clearArt ? ' clear-art' : '');
     if (document.body.className !== cls) {                                 // every poll: only when it changes
         document.body.className = cls;
         runMarquees();
@@ -1197,29 +1206,21 @@ function cutOver() {
     const floor = progressOn ? 1 - (24 + insets.b) * PAGE_ZOOM / window.innerHeight : 0.97;
     const over = document.getElementById('visOver'), n = visNow.length || 1;
     if (visKind === 'dots') {
-        // Everything but the dots, which shrink away to nothing where it's quiet. The progress bar is
-        // on the color around them (with the others it's on the bars' or hills').
         const w = over.clientWidth, h = over.clientHeight * floor, cell = Math.sqrt(w * over.clientHeight / 384);
-        if (dotsPaint) {
-            if (over.style.clipPath) over.style.clipPath = '';
-            if (!over.style.maskImage) over.style.maskImage = 'paint(song-dots)';
-            const all = [];
-            eachColumn(w, h, cell, 4, (x, rows, lit) => {
-                if (!all.length) all.push((h / rows).toFixed(3), (0.47 * cell).toFixed(2), h.toFixed(1));
-                all.push(x.toFixed(1), rows, lit.toFixed(2));
-            });
-            over.style.setProperty('--song-dots', all.join(' '));
-            return;
-        }
-        let path = 'M0 0H' + w + 'V' + over.clientHeight + 'H0Z';
-        eachDot(w, h, cell, 4, (x, y, on) => {
-            const r = (0.47 * cell * on).toFixed(1);
-            if (r > 0.4) path += 'M' + (x - r).toFixed(1) + ' ' + y.toFixed(1) + 'a' + r + ' ' + r + ' 0 1 0 ' + 2 * r + ' 0a' + r + ' ' + r + ' 0 1 0 ' + -2 * r + ' 0Z';
+        if (!dotsPaint) return cutDots(over, w, h, cell);
+        const all = [];
+        eachColumn(w, h, cell, 4, (x, rows, lit) => {
+            if (!all.length) all.push((h / rows).toFixed(3), (0.47 * cell).toFixed(2), h.toFixed(1));
+            all.push(x.toFixed(1), rows, lit.toFixed(2));
         });
-        over.style.clipPath = 'path(evenodd,"' + path + '")';
+        wholeText(over);
+        if (over.style.clipPath) over.style.clipPath = '';
+        if (!over.style.maskImage) over.style.maskImage = 'paint(song-dots)';
+        over.style.setProperty('--song-dots', all.join(' '));
         return;
     }
-    if (over.style.maskImage) over.style.maskImage = '';       // from the dots
+    wholeText(over);                               // from the dots
+    if (over.style.maskImage) over.style.maskImage = '';
     if (visKind === 'mirror') {                    // from the top edge too, nearly meeting at their loudest
         for (let i = 0; i < n; i++) {
             const y = floor * 0.47 * visNow[i];
@@ -1275,7 +1276,7 @@ function eachColumn(w, h, cell, fade, each) {
 }
 // The background dots as a mask drawn by a paint worklet: a clip-path with hundreds of circles in it
 // took the Pi to 50 fps. What makes this quick is that a column's full dots are one dotted line, not a
-// circle each. Only Chromium has it, and only on the Pi itself (or https): elsewhere it's the clip-path.
+// circle each. Only Chromium has it, and only on the Pi itself (or https): elsewhere it's cutDots().
 // --song-dots: rows apart, full radius, the bottom, then x, rows and lit for each column
 let dotsPaint = false;
 if (window.CSS && CSS.paintWorklet && CSS.registerProperty) {
@@ -1308,11 +1309,64 @@ if (window.CSS && CSS.paintWorklet && CSS.registerProperty) {
                     }
                 }
             }
-        });`], {type: 'text/javascript'}))).then(() => { dotsPaint = true; }, () => {});
+        });`], {type: 'text/javascript'}))).then(() => { dotsPaint = true; applyView(); }, () => {});
     } catch (e) { console.warn('no paint worklet:', e); }
 }
+// The background dots without a paint worklet (Cog, Safari). They shrink away to nothing where it's quiet. The progress bar is on the color
+// around them (with the others it's on the bars' or hills').
+// Cutting hundreds of circles out of the whole screen every frame is too much for the Pi here too. So
+// a canvas in #visOver is the color around the dots, with holes for them: the real background shows
+// through, and the text in its color. Only the copy of the text is cut, by the few dots that reach it.
+function wholeText(over) {
+    const text = over.querySelector('.track-info');
+    if (text && text.style.clipPath) text.style.clipPath = '';
+}
+function cutDots(over, w, h, cell) {
+    const c = document.getElementById('visHoles'), all = over.clientHeight, text = over.querySelector('.track-info');
+    if (!c || !text || !w) return;
+    const full = 0.47 * cell, fade = 4;
+    const W = Math.round(w * PIXELS), H = Math.round(all * PIXELS);
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const g = c.getContext('2d');
+    g.setTransform(W / w, 0, 0, H / all, 0, 0);
+    g.globalCompositeOperation = 'copy';
+    g.fillStyle = getComputedStyle(c).color;              // it changes with the song, gradually
+    g.fillRect(0, 0, w, all);
+    g.globalCompositeOperation = 'destination-out';
+    g.lineCap = 'round';
+    g.lineWidth = 2 * full;
+    const o = over.getBoundingClientRect(), t = text.getBoundingClientRect(), k = w / (o.width || w);
+    const left = (t.left - o.left) * k, top = (t.top - o.top) * k, right = left + t.width * k, bottom = top + t.height * k;
+    let path = 'M0 0H' + (right - left).toFixed(1) + 'V' + (bottom - top).toFixed(1) + 'H0Z';
+    eachColumn(w, h, cell, fade, (x, rows, lit) => {
+        const apart = h / rows, y = (j) => h - (j + 0.5) * apart, r = (j) => full * Math.max(0, Math.min(1, (lit - j) / fade));
+        // A column's full dots are one dotted line: much quicker than a circle each
+        const whole = Math.max(0, Math.min(rows, Math.floor(lit - fade + 1)));
+        if (whole) {
+            g.beginPath();
+            g.setLineDash([0, apart]);
+            g.moveTo(x, y(0));
+            g.lineTo(x, y(whole - 1) - 0.01);              // a hair further, or the last dot can go missing
+            g.stroke();
+        }
+        g.beginPath();
+        for (let j = whole; j < rows && r(j) > 0.4; j++) {
+            g.moveTo(x + r(j), y(j));
+            g.arc(x, y(j), r(j), 0, 2 * Math.PI);
+        }
+        g.fill();
+        if (x + full < left || x - full > right) return;
+        for (let j = 0; j < rows && r(j) > 0.4; j++) {
+            const d = r(j).toFixed(1);
+            if (y(j) + full < top || y(j) - full > bottom) continue;
+            path += 'M' + (x - left - d).toFixed(1) + ' ' + (y(j) - top).toFixed(1) + 'a' + d + ' ' + d + ' 0 1 0 ' + 2 * d + ' 0a' + d + ' ' + d + ' 0 1 0 ' + -2 * d + ' 0Z';
+        }
+    });
+    if (over.style.clipPath) over.style.clipPath = '';    // from the others
+    text.style.clipPath = 'path(evenodd,"' + path + '")';
+}
 function drawCanvas() {
-    const c = document.getElementById('vis'), scale = PAGE_ZOOM * (window.devicePixelRatio || 1);
+    const c = document.getElementById('vis'), scale = PIXELS;
     const w = Math.round(c.clientWidth * scale), h = Math.round(c.clientHeight * scale);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const g = c.getContext('2d'), n = visNow.length;
@@ -1599,7 +1653,7 @@ function stockFlow() {
 function drawCover(c) {
     if (!c.isConnected) return;                  // its art came in after the page moved on
     const W = 176, zoom = parseFloat(getComputedStyle(c.parentNode).zoom) || 1;       // the stage's, upright
-    const scale = PAGE_ZOOM * zoom * (window.devicePixelRatio || 1) * 1.09;           // in front it's drawn a bit larger
+    const scale = PIXELS * zoom * 1.09;           // in front it's drawn a bit larger
     c.width = Math.round(W * scale);
     c.height = Math.round(246 * scale);
     const g = c.getContext('2d'), img = c._img, side = img && Math.min(img.naturalWidth, img.naturalHeight);
@@ -1682,7 +1736,7 @@ function fitFlowInfo() {
 // real pixels (176 px x the page zoom; 264 on the 4.3" screen), rounded up to 50, not the full
 // 400. Less to download and, above all, to decode as covers come into view mid-glide.
 function sizedArt(url, cssPx) {
-    const px = Math.ceil(cssPx * PAGE_ZOOM * (window.devicePixelRatio || 1) / 50) * 50;
+    const px = Math.ceil(cssPx * PIXELS / 50) * 50;
     return url.replace(/\/(\d+)x(\d+)([a-z]*)\.(jpg|jpeg|png|webp)$/i,
                        (m, w, h, opts, ext) => +w > px ? '/' + px + 'x' + px + opts + '.' + ext : m);
 }
@@ -2356,7 +2410,7 @@ async function pollMic() {
     if (micOpen) showMic(false);
 }
 function drawMic() {
-    const c = diagEl('micWave'), ratio = PAGE_ZOOM * (window.devicePixelRatio || 1);
+    const c = diagEl('micWave'), ratio = PIXELS;
     const w = Math.round(c.clientWidth * ratio), h = Math.round(c.clientHeight * ratio);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const g = c.getContext('2d');
@@ -2449,9 +2503,11 @@ function setSongText(title, artist) {
     artistEl.replaceChildren(by);
 }
 
+const visHoles = document.createElement('canvas');             // cutDots() draws it
+visHoles.id = 'visHoles';
 function copyToOver() {              // the song as it is now, for "Show in background"
     const ids = visBg ? ['panel', 'progress'] : [];
-    document.getElementById('visOver').replaceChildren(...ids.map((id) => document.getElementById(id).cloneNode(true)));
+    document.getElementById('visOver').replaceChildren(visHoles, ...ids.map((id) => document.getElementById(id).cloneNode(true)));
 }
 function startMarquees() {
     marquees.forEach((m) => m.cancel());

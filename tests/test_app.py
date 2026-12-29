@@ -913,6 +913,63 @@ class DisplayPageTests(Base):
         start.assert_called_once()
 
 
+class BrowserTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        p = mock.patch.object(app, "BROWSER_FILE", os.path.join(self.dir.name, "browser"))
+        p.start()
+        self.addCleanup(p.stop)
+        app.browser_job.update(busy=False, ok=True, message="")
+        self.addCleanup(app.browser_job.update, busy=False, ok=True, message="")
+        self.addCleanup(app.kiosk_seen.update, t=0.0, browser="")
+
+    def test_choice_is_chromium_unless_saved(self):
+        self.assertEqual(app.browser_choice(), "chromium")
+        app.browser_save("cog")
+        self.assertEqual(app.browser_choice(), "cog")
+        app.browser_save("netscape")
+        self.assertEqual(app.browser_choice(), "chromium")
+
+    def test_goes_back_to_chromium_when_cog_does_not_start(self):
+        with mock.patch.object(app.shutil, "which", return_value="/usr/bin/cog"), \
+                mock.patch.object(app, "restart_kiosk"), mock.patch.object(app, "BROWSER_WAIT_SECS", 0):
+            app.browser_switch("cog")
+        self.assertEqual(app.browser_choice(), "chromium")
+        self.assertFalse(app.browser_job["ok"])
+        self.assertFalse(app.browser_job["busy"])
+
+    def test_failed_install_changes_nothing(self):
+        with mock.patch.object(app.shutil, "which", return_value=None), \
+                mock.patch.object(app, "cog_install", return_value="No space"), \
+                mock.patch.object(app, "restart_kiosk") as restart:
+            app.browser_switch("cog")
+        restart.assert_not_called()
+        self.assertEqual((app.browser_choice(), app.browser_job["message"]), ("chromium", "No space"))
+
+    def test_api(self):
+        app.app.secret_key = "test"
+        c = app.app.test_client()
+        with mock.patch.object(app, "cog_possible", return_value=False):
+            self.assertIn("error", c.post("/api/browser", json={"browser": "cog"}).get_json())
+        with mock.patch.object(app, "cog_possible", return_value=True), \
+                mock.patch.object(app.wifi, "in_setup", return_value=False), \
+                mock.patch.object(app.threading, "Thread") as thread:
+            self.assertEqual(c.post("/api/browser", data={"browser": "cog"}).status_code, 403)
+            self.assertIn("error", c.post("/api/browser", json={"browser": "netscape"}).get_json())
+            self.assertEqual(c.post("/api/browser", json={"browser": "cog"}).get_json(), {"ok": True})
+            thread.assert_called_once()
+            self.assertIn("error", c.post("/api/browser", json={"browser": "cog"}).get_json())     # busy
+
+    def test_process_pattern(self):
+        import re
+        for line in ("/usr/lib/chromium/chromium --kiosk --app=file:///opt/x", "cog --platform=wl --scale=1.5 file:///opt/x"):
+            self.assertTrue(re.search(app.KIOSK_PATTERN, line), line)
+        for line in ("/usr/lib/chromium/chromium --type=renderer", "vim cog --platform=wl x", "/usr/libexec/WPEWebProcess 7 9"):
+            self.assertFalse(re.search(app.KIOSK_PATTERN, line), line)
+
+
 class AutoUpdateTests(Base):
     def test_next_is_tonight_or_tomorrow(self):
         import datetime as dt

@@ -218,6 +218,7 @@ kill_kiosk() {
     # merely mentions kiosk.sh or Chromium.
     run pkill -u "$RUN_USER" -f "^(/usr)?/bin/bash $APP_DIR/kiosk\.sh" || true
     run pkill -u "$RUN_USER" -f "^[^ ]*chromium[^ ]* .*--app=(http://(localhost|127\.0\.0\.1)[:/]|file://$APP_DIR/)" || true
+    run pkill -u "$RUN_USER" -f "^[^ ]*cog --platform=wl " || true
 }
 
 # ── uninstall ─────────────────────────────────────────────────────────────────
@@ -234,7 +235,7 @@ if [ "$ACTION" = uninstall ]; then
         as_root nmcli connection delete "$HOTSPOT_CON" && echo "  deleted the $HOTSPOT_CON network profile"
     fi
     as_root rm -f /etc/systemd/system/songrec.service /etc/systemd/system/wifi-portal.service \
-        /etc/systemd/system/songrecpi-update.service
+        /etc/systemd/system/songrecpi-update.service /etc/systemd/system/songrecpi-cog.service
     if [ -f "$STATE/tmp-mount-added" ]; then   # /tmp back on the card from the next boot
         as_root systemctl disable --quiet tmp.mount || true
         as_root rm -f /etc/systemd/system/tmp.mount
@@ -398,7 +399,7 @@ fi
 
 # ── 4. App files ──────────────────────────────────────────────────────────────
 step 4/10 "App files → $APP_DIR"
-for f in app.py wifi.py diagnostics.py mictest.py micfilter.py localmatch.py refusals.py scripts/wifi-portal-start.sh scripts/kiosk.sh scripts/kiosk-x.sh scripts/self-update.sh; do
+for f in app.py wifi.py diagnostics.py mictest.py micfilter.py localmatch.py refusals.py scripts/wifi-portal-start.sh scripts/kiosk.sh scripts/kiosk-x.sh scripts/self-update.sh scripts/install-cog.sh; do
     put_file "$APP_DIR/$(basename "$f")" 755 root < "$REPO_DIR/$f" && echo "  updated $(basename "$f")" || true
 done
 # The part of localmatch.py that has to be quick. Without a compiler, only "Learn songs" is missing.
@@ -441,7 +442,7 @@ render() {
         -e "s|@REPO_DIR@|$REPO_DIR|g" "$1"
 }
 UNITS_CHANGED=0
-for u in songrec wifi-portal songrecpi-update; do
+for u in songrec wifi-portal songrecpi-update songrecpi-cog; do
     if render "$REPO_DIR/services/$u.service" | put_file "/etc/systemd/system/$u.service" 644 root; then
         echo "  updated $u.service"; UNITS_CHANGED=1
     fi
@@ -464,7 +465,7 @@ SUDOERS_TMP=$(mktemp)
 # The mic's noise filter loads the kernel's virtual sound card (the same line as in app.py).
 SYSTEMCTL=$(command -v systemctl)
 MODPROBE=$(PATH="$PATH:/usr/sbin:/sbin" command -v modprobe || echo /usr/sbin/modprobe)
-echo "$RUN_USER ALL=(root) NOPASSWD: $(command -v nmcli || echo /usr/bin/nmcli), $SYSTEMCTL start --no-block songrecpi-update.service, $SYSTEMCTL restart --no-block wifi-portal.service, $SYSTEMCTL stop wifi-portal.service, $SYSTEMCTL disable --now dhcpcd.service, $SYSTEMCTL reboot, $MODPROBE snd-aloop index=7 id=SongRecFilter pcm_substreams=1" > "$SUDOERS_TMP"
+echo "$RUN_USER ALL=(root) NOPASSWD: $(command -v nmcli || echo /usr/bin/nmcli), $SYSTEMCTL start --no-block songrecpi-update.service, $SYSTEMCTL start songrecpi-cog.service, $SYSTEMCTL restart --no-block wifi-portal.service, $SYSTEMCTL stop wifi-portal.service, $SYSTEMCTL disable --now dhcpcd.service, $SYSTEMCTL reboot, $MODPROBE snd-aloop index=7 id=SongRecFilter pcm_substreams=1" > "$SUDOERS_TMP"
 if ! sudo visudo -cqf "$SUDOERS_TMP"; then
     echo "Generated sudoers rule is invalid; not installing it." >&2
 elif put_file /etc/sudoers.d/songrecpi 440 root < "$SUDOERS_TMP"; then

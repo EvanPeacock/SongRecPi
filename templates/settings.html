@@ -709,6 +709,29 @@
                recognition screen puts the cover above the song. The startup logo doesn't turn.</p>
             </div>
             </details>
+            <details class="sect" id="sect-browser">
+            <summary>Browser<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
+            <p>The {{ device }}'s screen is a web page, and this is the program that shows it. Only the
+               {{ device }}'s own screen changes.</p>
+            <label class="choice">
+                <input type="radio" name="browser" value="chromium">
+                <span><b>Chromium</b>The default, and the one SongRecPi is made for and tested with most.</span>
+            </label>
+            <label class="choice" id="cogOpt">
+                <input type="radio" name="browser" value="cog">
+                <span><b>Cog</b>For {{ device }}s with little memory or a weak processor. In our tests it used about
+                    a third less memory, and less of the processor, for the same screens.</span>
+            </label>
+            <p><b>Before you pick Cog:</b> it isn't smoother than Chromium if your {{ device }} already runs well. The
+               edges of Cover Flow's tilted covers are a little rough in it. It's had far less testing here, so other
+               small things may look different, and we don't know yet how it does over weeks. The first time, it downloads about 55 MB and takes up 185 MB. The
+               screen goes dark for a few seconds when you switch, and goes back to Chromium by itself if Cog doesn't start.</p>
+            <p id="cogNot" hidden>Cog can't be used on this {{ device }}: it needs Raspberry Pi OS Lite, version 13
+               (Trixie) or later, and a DSI or HDMI screen.</p>
+            <p id="browserNote" role="status" hidden></p>
+            </div>
+            </details>
             <p>Tip: hold the {{ device }}'s screen for a second to show this page's QR code, Check for Updates,
                Wi-Fi Setup, Diagnostics, Mic Test and Reboot.</p>
             <button type="submit" class="secondary" id="displaySave">Save</button>
@@ -1649,6 +1672,39 @@
             submitForm(displayForm);
         });
         syncLayoutOpts();
+        // Browser: not a display setting like the others. It may have to be downloaded, and the screen restarts.
+        var browserBox = el('sect-browser'), browserNow = '', browserAsked = false;
+        function showBrowser(d) {
+            browserNow = d.browser;
+            browserBox.querySelectorAll('input').forEach(function (i) {
+                i.checked = i.value === d.browser && !d.busy || !!d.busy && i.value === browserAsked;
+                i.disabled = d.busy || (i.value === 'cog' && !d.cog_possible && d.browser !== 'cog');
+            });
+            el('cogOpt').classList.toggle('unavailable', !d.cog_possible);
+            el('cogNot').hidden = d.cog_possible;
+            browserBox.dataset.installed = d.cog_installed ? '1' : '';
+            browserBox.querySelector('summary small').textContent = d.busy ? 'Changing…' : d.browser === 'cog' ? 'Cog' : 'Chromium';
+            el('browserNote').hidden = !d.message;
+            el('browserNote').textContent = d.message;
+        }
+        function loadBrowser() {
+            fetch('/api/browser', {cache: 'no-store'}).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (d) {
+                showBrowser(d);
+                if (d.busy) setTimeout(loadBrowser, 2000);
+                else if (browserAsked) { browserAsked = false; notice(d.message, d.ok); }
+            }).catch(function () { if (browserAsked) setTimeout(loadBrowser, 3000); });
+        }
+        browserBox.addEventListener('change', function (e) {
+            e.stopPropagation();                                          // not saved with the form around it
+            var pick = e.target.value, download = pick === 'cog' && !browserBox.dataset.installed;
+            if (!confirm(download ? 'Download Cog and switch to it? This takes a few minutes, then the {{ device }}\'s screen restarts.'
+                                  : 'Switch to ' + (pick === 'cog' ? 'Cog' : 'Chromium') + ' now? The {{ device }}\'s screen goes dark for a few seconds.')) { loadBrowser(); return; }
+            post('/api/browser', {browser: pick}).then(function (d) {
+                if (d.error) notice(d.error, false); else browserAsked = pick;
+                loadBrowser();
+            }).catch(function () { notice('Couldn\'t change the browser.', false); loadBrowser(); });
+        });
+        loadBrowser();
         // Text size: saved at every tap, without the "saved" note (it would move the buttons)
         var sizeSaving = false, sizeAgain = false;
         function saveSize() {

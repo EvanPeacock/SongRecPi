@@ -56,7 +56,7 @@ echo "- SongRecPi data ($DATA_DIR)"
 rm -rf "${DATA_DIR:?}"/* "${DATA_DIR:?}"/.[!.]* 2>/dev/null
 
 echo "- browser profile, caches, histories"
-pkill -x chromium-browser 2>/dev/null; pkill -x chromium 2>/dev/null
+pkill -x chromium-browser 2>/dev/null; pkill -x chromium 2>/dev/null; pkill -x cog 2>/dev/null
 rm -rf "$HOME/.config/chromium" "$HOME/.cache"/* 2>/dev/null
 rm -f "$HOME/.bash_history" "$HOME/.python_history" "$HOME/.lesshst" "$HOME/.wget-hsts"
 sudo rm -f /root/.bash_history /root/.python_history
