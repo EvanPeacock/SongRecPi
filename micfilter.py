@@ -408,7 +408,8 @@ SILENCE_RISE = 0.5 / 60              # ...which creeps up this many dB a second,
 SILENCE_AFTER = 20.0                 # seconds without sound before it counts as silence
 SILENCE_CHECK = 600.0                # this often in a silence songrec listens anyway, in case this is wrong...
 CHECK_SECS = 18.0                    # ...for this long: its 12 s and a request or two
-HEARD_SECS = 60.0                    # a recognized song isn't silence, however quiet: listen on this long
+HEARD_SECS = 60.0                    # a song recognized under the limit isn't silence: listen on this long
+HEARD_LATE = 16.0                    # seconds: songrec's 12 s and its answer's way back
 
 
 class Silence:
@@ -433,8 +434,10 @@ class Silence:
         return max(SILENCE_MIN, (self.quietest or 0.0) + SILENCE_OVER)
 
     def heard(self):
-        """songrec recognized a song."""
-        self.keep_until = self.now + HEARD_SECS
+        """songrec recognized a song. If it was loud enough to count as sound that changes nothing (it
+        may just have stopped: songrec's answer is about the last 12 s); if not, listen on."""
+        if self.now - self.sound_at > HEARD_LATE:
+            self.keep_until = self.now + HEARD_SECS
 
     def feed(self, dbs: Sequence[float], secs: float) -> Optional[Dict[str, Any]]:
         """The level now, `secs` after the last. Returns what to tell app.py when it changes."""

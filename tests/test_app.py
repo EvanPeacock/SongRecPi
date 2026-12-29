@@ -709,6 +709,16 @@ class NoiseFilterTests(Base):
         self.assertEqual([c["silent"] for c in feed(s, 57, 60)], [True])      # a noise as loud as when calibrated
         louder = micfilter.Silence([58.0] * micfilter.BANDS)
         self.assertEqual(feed(louder, 62, 3600), [])                          # a louder one is sent, to be safe
+        s = micfilter.Silence()                                               # loud music that stops
+        feed(s, 51, 2)
+        feed(s, 65, 60)
+        feed(s, 51, 5)
+        s.heard()                                                             # the last answer, about what was just playing
+        self.assertEqual([c["silent"] for c in feed(s, 51, 18)], [True])
+        s = micfilter.Silence()                                               # a song too quiet to count as sound
+        feed(s, 51, 18)
+        s.heard()
+        self.assertEqual(feed(s, 51, 55), [])
         # A long silence is checked now and then; a song recognized in a check ends it.
         s = micfilter.Silence()
         feed(s, 50, 25)
