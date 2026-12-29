@@ -687,6 +687,57 @@ class NoiseFilterTests(Base):
                 p.terminate()
                 p.communicate(timeout=3)
 
+    def test_silence(self):
+        def feed(s, level, secs):
+            out = []
+            for i in range(int(secs * 5)):
+                change = s.feed([level + (0.3 if i % 2 else -0.3)] * micfilter.BANDS, 0.2)
+                out += [change] if change else []
+            return out
+        s = micfilter.Silence([58.0] * micfilter.BANDS)
+        self.assertEqual(feed(s, 51, 15), [])                                 # not yet: 20 s
+        began = feed(s, 51, 10)
+        self.assertEqual([(c["silent"], c["limit"]) for c in began], [(True, 53.0)])
+        self.assertTrue(s.closed())
+        for _ in range(2):                                                    # a click isn't sound
+            self.assertIsNone(s.feed([80.0] * micfilter.BANDS, 0.2))
+        self.assertEqual(feed(s, 51, 5), [])
+        ended = feed(s, 55, 1)                                                # quiet music, under the calibrated room
+        self.assertEqual([(c["silent"], c["heard"]) for c in ended], [(False, False)])
+        self.assertGreater(ended[0]["secs"], 5)
+        self.assertEqual(feed(s, 65, 1800), [])                               # half an hour of music: never silence
+        self.assertEqual([c["silent"] for c in feed(s, 57, 60)], [True])      # a noise as loud as when calibrated
+        louder = micfilter.Silence([58.0] * micfilter.BANDS)
+        self.assertEqual(feed(louder, 62, 3600), [])                          # a louder one is sent, to be safe
+        # A long silence is checked now and then; a song recognized in a check ends it.
+        s = micfilter.Silence()
+        feed(s, 50, 25)
+        opened = []
+        for _ in range(700 * 5):
+            s.feed([50.0] * micfilter.BANDS, 0.2)
+            opened.append(not s.closed())
+        self.assertAlmostEqual(sum(opened) / 5, micfilter.CHECK_SECS, delta=1)
+        s.heard()
+        self.assertEqual([(c["silent"], c["heard"]) for c in feed(s, 50, 2)], [(False, True)])
+        self.assertEqual(feed(s, 50, 50), [])                                 # listens on for a minute
+        self.assertEqual([c["silent"] for c in feed(s, 50, 40)], [True])
+
+    def test_silence_is_logged_and_sends_nothing(self):
+        proc = mock.Mock(stdout=['{"silent": true, "level": 51.2, "limit": 53.0, "secs": 0, "heard": false}\n', "[3,4]\n"])
+        with mock.patch.object(app, "filter_proc", proc), self.assertLogs(app.log, "INFO") as logs:
+            app.levels.read(proc)
+            self.assertTrue(app.levels.silent)
+            self.assertEqual(app.levels.line, "[3,4]")                        # the levels don't get it
+            app.levels.silence({"level": 51.0, "limit": 53.0})                # every few seconds: not logged
+            self.assertEqual((app.filter_state()["silent"], app.filter_state()["room"]), (True, {"level": 51.0, "limit": 53.0}))
+            app.levels.silence({"silent": False, "level": 60.0, "limit": 53.0, "secs": 3725, "heard": False})
+            app.levels.silence({"silent": True, "level": 51.2, "limit": 53.0, "secs": 0, "heard": False})
+            app.levels.stopped()
+        self.assertFalse(app.levels.silent)
+        self.assertEqual([m.split(":")[2].split(" (")[0] for m in logs.output],
+                         ["Silence began", "Silence ended after 1 h 2 min", "Silence began", "Silence no longer watched"])
+        self.assertEqual([app.took(x) for x in (9, 75, 7500)], ["9 s", "1 min 15 s", "2 h 5 min"])
+
     def test_visual_setting_and_stream(self):
         c = app.app.test_client()
         self.assertEqual(c.get("/api/levels").status_code, 404)

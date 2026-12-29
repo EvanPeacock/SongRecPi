@@ -18,6 +18,10 @@ filtered sound, or with the filter off of the sound as it is, which it then pass
 (tones: null). app.py writes what to work out to its stdin, a line each time ("bars", "wave" or
 nothing), and reads the levels from its stdout.
 
+In silence (Silence) it passes on nothing but zeros: songrec asks Shazam nothing while its last 12
+seconds are all zeros. It tells app.py when a silence begins and ends (a line with a JSON object;
+the levels are lists), and app.py tells it ("heard") when songrec has recognized a song.
+
 It's a process of its own to keep the work (some 15% of one core) out of the web server's way.
 Plain Python: there's no numpy on the Pi.
 """
@@ -293,15 +297,18 @@ class Meter:
         self.loud: List[float] = []          # ...and its peak
         self.level = self.quiet = 0.0        # all bands together: now, and at its quietest
         self.idle = 0
+        self.dbs: List[float] = []           # the bands as last measured (at least every GATE_EVERY blocks)
 
     def measure(self, mode: str, samples: array.array) -> Optional[List[int]]:
         self.tail = (self.tail + samples)[-METER_SIZE:]
         if not mode:
             self.idle += 1
+            if self.idle % GATE_EVERY == 0:
+                self.dbs = self.spectrum()
             if self.idle % 20 == 0:
-                self.follow(self.spectrum(), 1.0)
+                self.follow(self.dbs, 1.0)
             return None
-        dbs = self.spectrum()
+        dbs = self.dbs = self.spectrum()
         playing = self.follow(dbs, BLOCK / RATE)
         if mode == "wave":
             if self.clean:
@@ -392,6 +399,73 @@ def room_levels(samples: array.array, tones: Sequence[float], combs: Sequence[in
     return out
 
 
+# ----- Silence -------------------------------------------------------------------------
+GATE_EVERY = 4                       # blocks: the level is looked at every 200 ms
+ROOM_EVERY = 100                     # blocks: app.py is told the level every 5 s
+SILENCE_MIN = 53.0                   # dB (Meter's bands, averaged): anything under this is silence
+SILENCE_OVER = 1.5                   # dB: so is anything less than this over the quietest it has been...
+SILENCE_RISE = 0.5 / 60              # ...which creeps up this many dB a second, for a new steady noise
+SILENCE_AFTER = 20.0                 # seconds without sound before it counts as silence
+SILENCE_CHECK = 600.0                # this often in a silence songrec listens anyway, in case this is wrong...
+CHECK_SECS = 18.0                    # ...for this long: its 12 s and a request or two
+HEARD_SECS = 60.0                    # a recognized song isn't silence, however quiet: listen on this long
+
+
+class Silence:
+    """Is the room silent? From the level of the sound songrec would get, so after the filters.
+
+    The mic's noise isn't always the same (a buzz comes and goes), so there are two limits: a fixed
+    one, SILENCE_MIN, and one just over the quietest it has been lately. That one never goes higher
+    than the calibrated quiet room (`zero`): a noise louder than that counts as sound, since sending
+    too much is better than missing a song."""
+
+    def __init__(self, zero: Optional[Sequence[float]] = None):
+        self.most = sum(zero) / len(zero) if zero else None
+        self.recent: List[float] = []
+        self.quietest: Optional[float] = None
+        self.level = 0.0
+        self.now = 0.0                       # seconds of sound so far
+        self.sound_at = self.began = 0.0
+        self.keep_until = 0.0
+        self.silent = False
+
+    def limit(self) -> float:
+        return max(SILENCE_MIN, (self.quietest or 0.0) + SILENCE_OVER)
+
+    def heard(self):
+        """songrec recognized a song."""
+        self.keep_until = self.now + HEARD_SECS
+
+    def feed(self, dbs: Sequence[float], secs: float) -> Optional[Dict[str, Any]]:
+        """The level now, `secs` after the last. Returns what to tell app.py when it changes."""
+        self.now += secs
+        self.recent = (self.recent + [sum(dbs) / len(dbs)])[-5:]
+        if len(self.recent) < 5:
+            return None
+        self.level = sorted(self.recent)[2]              # the median of a second: a click isn't sound
+        steady = sum(self.recent) / 5
+        self.quietest = steady if self.quietest is None else min(steady, self.quietest + SILENCE_RISE * secs)
+        if self.most is not None:
+            self.quietest = min(self.quietest, self.most)
+        sound, heard = self.level > self.limit(), self.now < self.keep_until
+        if sound or heard:
+            self.sound_at = self.now
+        was, self.silent = self.silent, self.now - self.sound_at >= SILENCE_AFTER
+        if was == self.silent:
+            return None
+        if self.silent:
+            self.began = self.now
+        return {"silent": self.silent, "level": round(self.level, 1), "limit": round(self.limit(), 1),
+                "secs": 0 if self.silent else round(self.now - self.began), "heard": heard and not sound}
+
+    def room(self) -> Dict[str, float]:
+        return {"level": round(self.level, 1), "limit": round(self.limit(), 1)}
+
+    def closed(self) -> bool:
+        """Does songrec get zeros now?"""
+        return self.silent and (self.now - self.began) % SILENCE_CHECK < SILENCE_CHECK - CHECK_SECS
+
+
 # ----- The program: mic -> filter -> virtual sound card -------------------------------
 def main(argv: List[str]) -> int:
     device, tones = argv[1], json.loads(argv[2])
@@ -399,10 +473,14 @@ def main(argv: List[str]) -> int:
     run = None if tones is None and not combs else make_filter([float(t) for t in tones or []], combs)
     zero = json.loads(argv[3]) if len(argv) > 3 else None
     meter, mode = Meter(filtered=run is not None, zero=zero), [""]
+    silence, blocks = Silence(zero), 0
 
     def listen():                                   # what app.py asks for
         for line in sys.stdin:
-            mode[0] = line.strip()
+            if line.strip() == "heard":
+                silence.heard()
+            else:
+                mode[0] = line.strip()
     threading.Thread(target=listen, daemon=True).start()
     fmt = ["-f", "S16_LE", "-r", str(RATE), "-c", "1", "-t", "raw"]
     mic = subprocess.Popen(["arecord", "-q", "-D", device, "--buffer-time=500000", "--period-time=50000"] + fmt,
@@ -433,9 +511,13 @@ def main(argv: List[str]) -> int:
                 if sys.byteorder == "big":
                     out.byteswap()
                 data = out.tobytes()
-            card.stdin.write(data)
+            card.stdin.write(bytes(len(data)) if silence.closed() else data)
             card.stdin.flush()
             levels = meter.measure(mode[0], samples)
+            blocks += 1
+            change = silence.feed(meter.dbs, GATE_EVERY * BLOCK / RATE) if blocks % GATE_EVERY == 0 else None
+            if change or blocks % ROOM_EVERY == 0:
+                print(json.dumps(change or silence.room()), flush=True)
             if levels is not None:
                 print(json.dumps(levels, separators=(",", ":")), flush=True)
     except (BrokenPipeError, OSError):

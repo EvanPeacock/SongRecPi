@@ -513,6 +513,7 @@ def handle_line(raw_line: str):
     if is_blocked(t):
         log.info("Ignoring blocked song: %s - %s", t["artist"], t["title"])
         return
+    levels.tell("heard")                 # not silence, however quiet it is
     accept_track(t)
 
 
@@ -1008,7 +1009,8 @@ def set_filter(**changes):
 
 
 def filter_state() -> Dict[str, Any]:
-    return {"on": mic_filter["on"], "time": mic_filter["time"], "tones": len(mic_filter["tones"]), "combs": mic_filter["combs"], "error": filter_error}
+    return {"on": mic_filter["on"], "time": mic_filter["time"], "tones": len(mic_filter["tones"]), "combs": mic_filter["combs"], "error": filter_error,
+            "silent": levels.silent, "room": levels.room}
 
 
 def in_background() -> bool:
@@ -1018,9 +1020,16 @@ def in_background() -> bool:
 
 
 def relay_needed() -> bool:
-    """Does micfilter.py run between the mic and songrec? For the filter, or for the levels the
-    visualization shows (the mic can only be read by one program)."""
-    return bool(mic_filter["on"] or mic_filter["combs"]) or display["visual"] != "off"
+    """Does micfilter.py run between the mic and songrec? For the filter, for the levels the
+    visualization shows (the mic can only be read by one program), and once the mic is calibrated
+    to send Shazam nothing in silence."""
+    return bool(mic_filter["on"] or mic_filter["combs"] or mic_filter["time"]) or display["visual"] != "off"
+
+
+def took(secs: float) -> str:
+    """75 -> "1 min 15 s", 7500 -> "2 h 5 min"."""
+    m, s = divmod(int(secs), 60)
+    return "%d h %d min" % divmod(m, 60) if m >= 60 else "%d min %d s" % (m, s) if m else "%d s" % s
 
 
 class Levels:
@@ -1030,24 +1039,53 @@ class Levels:
     def __init__(self):
         self.changed = threading.Condition()
         self.line, self.seq, self.watchers = "", 0, 0
+        self.silent = False              # the room is, so songrec gets nothing to send
+        self.room: Dict[str, float] = {}         # its level, and what's silence (micfilter.Silence)
 
     def ask(self):
         """Tell micfilter.py what to work out now."""
+        self.tell(display["visual"] if self.watchers and display["visual"] != "off" else "")
+
+    def tell(self, line: str):
         with self.changed:
             proc = filter_proc
             if proc and proc.stdin:
                 try:
-                    proc.stdin.write((display["visual"] if self.watchers and display["visual"] != "off" else "") + "\n")
+                    proc.stdin.write(line + "\n")
                     proc.stdin.flush()
                 except (OSError, ValueError):
                     pass                 # it stopped: mic_worker sees to it
 
+    def silence(self, d: Dict[str, Any]):
+        """micfilter.py says how loud the room is and, with "silent", that a silence began or ended."""
+        self.room = {k: d[k] for k in ("level", "limit")}
+        if "silent" not in d:
+            return
+        self.silent = d["silent"]
+        if self.silent:
+            log.info("Silence began: nothing goes to Shazam until there's sound (level %s, silence is under %s).",
+                     d["level"], d["limit"])
+        else:
+            log.info("Silence ended after %s: %s (level %s, silence is under %s).", took(d["secs"]),
+                     "a song was recognized in a check" if d["heard"] else "sound", d["level"], d["limit"])
+
     def read(self, proc):
         """Runs in a thread as long as that micfilter.py does."""
         for line in proc.stdout:
+            if line.startswith("{"):
+                if proc is filter_proc:
+                    self.silence(json.loads(line))
+                continue
             with self.changed:
                 self.line, self.seq = line.strip(), self.seq + 1
                 self.changed.notify_all()
+
+    def stopped(self):
+        """micfilter.py stopped (muted, Mic Test, new settings): the silence isn't watched any more."""
+        self.room = {}
+        if self.silent:
+            self.silent = False
+            log.info("Silence no longer watched: the mic was stopped.")
 
     def watch(self):
         """The levels as server-sent events, until the watcher leaves or it's switched off."""
@@ -1103,6 +1141,7 @@ def start_filter() -> bool:
 def stop_filter():
     global filter_proc
     proc, filter_proc = filter_proc, None
+    levels.stopped()
     if proc and proc.poll() is None:
         proc.terminate()                 # it stops its arecord and aplay
         try:
@@ -1245,7 +1284,8 @@ def mic_worker():
             mic["present"] = present
             wake_event.set()
         if proc_ref and proc_ref.poll() is None:
-            shazam_refusals.listened(MIC_POLL, time.time())
+            if not levels.silent:                # nothing is sent then
+                shazam_refusals.listened(MIC_POLL, time.time())
         running = filter_proc
         if not present:
             terminate_songrec()
