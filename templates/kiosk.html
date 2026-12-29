@@ -2576,9 +2576,10 @@ function textLines(box) {
     const range = document.createRange(), walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
     for (let node; (node = walk.nextNode());) {
         const inside = node.parentElement.closest('.mq, .lines'), edge = inside && inside.getBoundingClientRect();   // only what shows
+        const dots = inside && inside.matches('.lines') && inside.scrollHeight > inside.clientHeight + 4 ? edge.width : 0;   // cut short: up to its "…"
         range.selectNodeContents(node);
         for (const r of range.getClientRects()) {
-            const left = edge ? Math.max(r.left, edge.left) : r.left, right = edge ? Math.min(r.right, edge.right) : r.right;
+            const left = edge ? Math.max(r.left, edge.left) : r.left, right = edge ? Math.min(r.right + dots, edge.right) : r.right;
             if (right <= left || !r.height || (edge && r.top + r.height / 2 > edge.bottom)) continue;
             out.push([left - screen.left, r.top - screen.top + r.height * 0.12, right - screen.left, r.bottom - screen.top - r.height * 0.12].map((v) => v * k));
         }
