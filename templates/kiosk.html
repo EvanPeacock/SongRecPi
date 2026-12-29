@@ -358,8 +358,10 @@ body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding:cal
 /* A cover is one canvas: the art with its reflection under it, drawn once by drawCover(). As a flipped
    element with a mask, the reflection was faded again every frame: the costliest thing in the glide. */
 .cf-cover {
-    position:absolute; left:50%; top:0; width:176px; height:246px; margin-left:-88px;
-    transform-origin:88px 88px;                /* the middle of the art */
+    /* The art is 176px. Around everything are 2 empty pixels: a tilted picture that's opaque to its
+       edge gets a jagged one. */
+    position:absolute; left:50%; top:-2px; width:180px; height:250px; margin-left:-90px;
+    transform-origin:90px 90px;                /* the middle of the art */
     /* Placed frame by frame by placeFlow(): no CSS transitions. */
     will-change: transform;
     backface-visibility:hidden;
@@ -1654,10 +1656,11 @@ function drawCover(c) {
     if (!c.isConnected) return;                  // its art came in after the page moved on
     const W = 176, zoom = parseFloat(getComputedStyle(c.parentNode).zoom) || 1;       // the stage's, upright
     const scale = PIXELS * zoom * 1.09;           // in front it's drawn a bit larger
-    c.width = Math.round(W * scale);
-    c.height = Math.round(246 * scale);
+    c.width = Math.round(180 * scale);
+    c.height = Math.round(250 * scale);
     const g = c.getContext('2d'), img = c._img, side = img && Math.min(img.naturalWidth, img.naturalHeight);
-    g.scale(c.width / W, c.height / 246);
+    g.scale(c.width / 180, c.height / 250);
+    g.translate(2, 2);
     const art = () => {
         g.beginPath();
         g.roundRect(0, 0, W, W, 4);
