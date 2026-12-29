@@ -440,6 +440,58 @@
         <a class="link-btn" href="/display">{{ icon("expand") }}Show on this device</a>
         {{ title(device|replace("d", "D", 1) ~ " screen") }}
         <form method="POST" action="/settings/display" id="displayForm">
+            <details class="sect" id="sect-text">
+            <summary>Text<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
+            <h3>Text size</h3>
+            <div class="stepper">
+                <button type="button" class="secondary" data-step="-10" aria-label="Smaller text">A−</button>
+                <output id="textSizeShown">{{ display.text_size }}%</output>
+                <button type="button" class="secondary" data-step="10" aria-label="Bigger text">A+</button>
+                <input type="hidden" name="text_size" id="textSize" value="{{ display.text_size }}">
+            </div>
+            <p>The song and artist on the Song Recognition screen only. Everything else here is for every screen.</p>
+            <h3>Long titles and artists</h3>
+            {% for value, name, desc in [
+                ("wrap", "Wrap", "Onto as many lines as fit, or cut short where there's room for one."),
+                ("loop", "Marquee, loop", "On one line. Long ones scroll by and come around again."),
+                ("bounce", "Marquee, back and forth", "On one line. Long ones slide to the end and back."),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="long_text" value="{{ value }}" {% if display.long_text == value %}checked{% endif %}>
+                <span><b>{{ name }}</b>{{ desc }}</span>
+            </label>
+            {% endfor %}
+            <h3>Parentheses in titles</h3>
+            <p>For a song like “Stylo (feat. Mos Def and Bobby Womack)”.</p>
+            {% for value, name, preview in [
+                ("inline", "Inline", "<b>Stylo (feat. Mos Def and Bobby Womack)</b>"),
+                ("newline", "New line", "<b>Stylo<br>feat. Mos Def and Bobby Womack</b>"),
+                ("subtitle", "Subtitle", "<b>Stylo</b><small>feat. Mos Def and Bobby Womack</small>"),
+                ("hidden", "Hidden", "<b>Stylo</b>"),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="titles" value="{{ value }}" {% if display.titles == value %}checked{% endif %}>
+                <span><b>{{ name }}</b><span class="title-preview">{{ preview|safe }}</span></span>
+            </label>
+            {% endfor %}
+            <h3>Font</h3>
+            <p>For everything on the {{ device }}'s screen. For the first few, your phone shows the closest font it has.</p>
+            <div class="fonts">
+                {% for value, (name, stack) in fonts.items() %}
+                <label class="choice font-choice">
+                    <input type="radio" name="font" value="{{ value }}" {% if display.font == value %}checked{% endif %}>
+                    <span style="font-family: {{ stack }}"><b>{{ name }}</b>Redbone · Childish Gambino</span>
+                </label>
+                {% endfor %}
+            </div>
+            <label class="choice">
+                <input type="checkbox" name="bold_text" {% if display.bold_text %}checked{% endif %}>
+                <span><b>Bold text</b><span style="font-weight: 700">Artists, albums, labels and subtitles in bold,
+                    easier to read from across the room.</span></span>
+            </label>
+            </div>
+            </details>
             <details class="sect" id="sect-recent">
             <summary>Recently Heard<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
@@ -448,7 +500,7 @@
                 ("rows", "Rows", "Three songs at a time in a list."),
                 ("single", "One at a time", "One song at a time, as big as the now-playing screen."),
                 ("columns", "Two columns", "Two songs side by side with large album art."),
-                ("coverflow", "Cover Flow", "Album art glides past in 3D, looping; the one in front shows its title."),
+                ("coverflow", "Cover Flow", "Album art glides past in 3D, looping; the one in front shows its song and album."),
                 ("off", "Off", "Just “Listening…”, no songs."),
             ] %}
             <label class="choice">
@@ -613,58 +665,6 @@
                 sync();
             })();
             </script>
-            </div>
-            </details>
-            <details class="sect" id="sect-text">
-            <summary>Text<small></small>{{ icon("down") }}</summary>
-            <div class="sect-in">
-            <h3>Text size</h3>
-            <div class="stepper">
-                <button type="button" class="secondary" data-step="-10" aria-label="Smaller text">A−</button>
-                <output id="textSizeShown">{{ display.text_size }}%</output>
-                <button type="button" class="secondary" data-step="10" aria-label="Bigger text">A+</button>
-                <input type="hidden" name="text_size" id="textSize" value="{{ display.text_size }}">
-            </div>
-            <p>The song and artist on this screen only, not Recently Heard. The {{ device }} follows within a second.</p>
-            <h3>Long titles and artists</h3>
-            {% for value, name, desc in [
-                ("wrap", "Wrap", "Onto as many lines as fit; the rest is cut off."),
-                ("loop", "Marquee, loop", "On one line. Long ones scroll by and come around again."),
-                ("bounce", "Marquee, back and forth", "On one line. Long ones slide to the end and back."),
-            ] %}
-            <label class="choice">
-                <input type="radio" name="long_text" value="{{ value }}" {% if display.long_text == value %}checked{% endif %}>
-                <span><b>{{ name }}</b>{{ desc }}</span>
-            </label>
-            {% endfor %}
-            <h3>Parentheses in titles</h3>
-            <p>For a song like “Stylo (feat. Mos Def and Bobby Womack)”.</p>
-            {% for value, name, preview in [
-                ("inline", "Inline", "<b>Stylo (feat. Mos Def and Bobby Womack)</b>"),
-                ("newline", "New line", "<b>Stylo<br>feat. Mos Def and Bobby Womack</b>"),
-                ("subtitle", "Subtitle", "<b>Stylo</b><small>feat. Mos Def and Bobby Womack</small>"),
-                ("hidden", "Hidden", "<b>Stylo</b>"),
-            ] %}
-            <label class="choice">
-                <input type="radio" name="titles" value="{{ value }}" {% if display.titles == value %}checked{% endif %}>
-                <span><b>{{ name }}</b><span class="title-preview">{{ preview|safe }}</span></span>
-            </label>
-            {% endfor %}
-            <h3>Font</h3>
-            <p>For everything on the {{ device }}'s screen. For the first few, your phone shows the closest font it has.</p>
-            <div class="fonts">
-                {% for value, (name, stack) in fonts.items() %}
-                <label class="choice font-choice">
-                    <input type="radio" name="font" value="{{ value }}" {% if display.font == value %}checked{% endif %}>
-                    <span style="font-family: {{ stack }}"><b>{{ name }}</b>Redbone · Childish Gambino</span>
-                </label>
-                {% endfor %}
-            </div>
-            <label class="choice">
-                <input type="checkbox" name="bold_text" {% if display.bold_text %}checked{% endif %}>
-                <span><b>Bold text</b><span style="font-weight: 700">Artists, albums, labels and subtitles in bold,
-                    easier to read from across the room.</span></span>
-            </label>
             </div>
             </details>
             </div>
