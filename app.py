@@ -97,8 +97,8 @@ SONG_END_GRACE = 45     # the screen goes idle this long after a song's known en
 # songrec has recorded the clip (about 12 s) and the request has gone there and back.
 MATCH_LAG = float(os.environ.get("MATCH_LAG", "14"))
 # Idle screen ("Recently Heard"): layout -> songs per page, and how far back to cycle.
-IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "coverflow": 1, "off": 1}
-COVERFLOW_LATEST = 12   # Cover Flow on "latest": enough covers for a good loop
+IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "covers": 1, "off": 1}
+COVERS_LATEST = 12   # Covers on "latest": enough covers for a good loop
 IDLE_LABELS = ("center", "bottom")   # "Listening..." when Recently Heard is off
 # Night: between two times (the Pi's clock) the screen dims or goes dark; a tap brings it back
 # for a minute.
@@ -109,22 +109,27 @@ NIGHT_TIMES = tuple("%02d:%02d" % (m // 60, m % 60) for m in range(0, 24 * 60, 1
 IDLE_RANGES = {"latest": 0, "hour": 3600, "day": 86400, "week": 7 * 86400,
                "month": 30 * 86400, "all": -1}
 LATEST_COUNT = 3
+IDLE_ROWS = (2, 3, 4)      # songs at a time in Rows
 # A title's trailing "(feat. ...)" / "[Remastered]" on the Pi's screen: as is, on its own
 # line without the brackets, on its own line in smaller, subtitle-style text, or left out.
 TITLE_MODES = ("inline", "newline", "subtitle", "hidden")
 TEXT_SIZES = range(70, 301, 10)   # percent
 VISUALS = ("off", "bars", "mirror", "hills", "dots", "wave")   # sound visualization on the song screen
-# Long titles: smaller until they fit (song screen only), on more lines, or scrolling on one
+# Long titles: smaller until they fit, on more lines, or scrolling on one. Recently Heard has its
+# own choice and text size (idle_long_text, idle_text_size).
 LONG_TEXT = ("shrink", "wrap", "loop", "bounce")
 # The song screen's arrangements (layoutSong() in kiosk.html), and which side the cover is on.
 SONG_LAYOUTS = ("standard", "beside", "fade", "full", "first", "text")
 ART_SIDES = ("left", "right")
-# What it says about the song besides its title: a yes/no setting each, in this order.
-SONG_DETAILS = ("show_artist", "show_album", "show_year", "show_genre", "show_track", "show_length", "show_heard")
+# What a screen says about a song besides its title: a yes/no setting each, in this order, for the
+# song screen (show_) and for Recently Heard (idle_).
+DETAILS = ("artist", "album", "year", "genre", "track", "length", "heard")
+SONG_DETAILS = tuple("show_" + d for d in DETAILS)
+IDLE_DETAILS = tuple("idle_" + d for d in DETAILS)
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
-DISPLAY_FLAGS = SONG_DETAILS + (
+DISPLAY_FLAGS = SONG_DETAILS + IDLE_DETAILS + (
                  "progress", "dark_only", "flow_colors", "flow_reflections",
-                 "single_big", "bold_text", "visual_bg", "visual_swap", "clear_art", "flow_albums", "flow_shuffle")   # the yes/no display settings
+                 "single_big", "bold_text", "visual_bg", "visual_swap", "clear_art", "idle_albums", "flow_shuffle")   # the yes/no display settings
 # Fonts for the Pi's screen. The first seven are on Raspberry Pi OS already (install.sh adds any
 # Lite lacks); the rest of each of their stacks is for a phone previewing them on the settings
 # page. The others come with SongRecPi (fonts/, served from /fonts), so a phone shows them too.
@@ -210,10 +215,14 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "colors": "shazam", "font": "classic", "progress": True,
            "dark_only": False,   # Shazam colors: a light background swaps with the text color
            "flow_colors": False,  # Recently Heard in the songs' colors (Shazam's or the art's)
-           "flow_reflections": True,   # Cover Flow: the covers' reflections
-           "flow_albums": False,       # Cover Flow: one cover per album ("IGOR · 5 songs")
-           "flow_shuffle": False,      # Cover Flow: in random order, not newest first
+           "flow_reflections": True,   # Covers: the covers' reflections
+           "flow_shuffle": False,      # Covers: in random order, not newest first
            "single_big": False,        # One at a time: the cover as tall as the screen
+           "idle_rows": 3,             # Rows: this many songs at a time
+           "idle_text_size": 100, "idle_long_text": "shrink",      # Recently Heard's own text_size and long_text
+           "idle_artist": True, "idle_album": True, "idle_year": False, "idle_genre": False,
+           "idle_track": False, "idle_length": False, "idle_heard": False,
+           "idle_albums": False,       # the songs of an album as one ("IGOR · 5 songs")
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
            "titles": "inline", "song_layout": "beside", "long_text": "shrink", "visual": "off",
            "art_side": "left",
@@ -245,7 +254,7 @@ def _load_json(name: str, default):
 _save_lock = threading.Lock()   # two threads saving one file would share its .tmp file
 # Bumped whenever what Recently Heard shows is saved (a play, a block, a cover or version
 # picked in History), so the kiosk knows to fetch it again.
-REV_FILES = ("history.json", "covers.json", "versions.json")
+REV_FILES = ("history.json", "covers.json", "versions.json", "apple.json")
 data_rev = 0
 
 
@@ -272,6 +281,9 @@ def load_persisted_state():
     state = _load_json("state.json", {})
     state = state if isinstance(state, dict) else {}
     muted = bool(state.get("muted"))
+    if state.get("layout") == "coverflow":       # their names before December 30, 2026
+        state["layout"] = "covers"
+        state.setdefault("idle_albums", state.get("flow_albums"))     # (it was only for that layout)
     if state.get("layout") in IDLE_LAYOUTS:
         display["layout"] = state["layout"]
     if state.get("range") in IDLE_RANGES:
@@ -294,12 +306,19 @@ def load_persisted_state():
         display["titles"] = state["titles"]
     if state.get("long_text") in LONG_TEXT:
         display["long_text"] = state["long_text"]
+    # (saved before Recently Heard had its own: it goes on with the one for every screen)
+    if state.get("idle_long_text", state.get("long_text")) in LONG_TEXT:
+        display["idle_long_text"] = state.get("idle_long_text", state.get("long_text"))
+    if state.get("idle_text_size") in TEXT_SIZES:
+        display["idle_text_size"] = state["idle_text_size"]
+    if state.get("idle_rows") in IDLE_ROWS:
+        display["idle_rows"] = state["idle_rows"]
     if state.get("visual") in VISUALS:
         display["visual"] = state["visual"]
     display["visual_bg"] = state.get("visual_bg") is True
     display["visual_swap"] = state.get("visual_swap") is True
     display["clear_art"] = state.get("clear_art") is True
-    display["flow_albums"] = state.get("flow_albums") is True
+    display["idle_albums"] = state.get("idle_albums") is True
     display["flow_shuffle"] = state.get("flow_shuffle") is True
     if state.get("text_size") in TEXT_SIZES:
         display["text_size"] = state["text_size"]
@@ -312,7 +331,7 @@ def load_persisted_state():
     for k in ("night_start", "night_end"):
         if state.get(k) in NIGHT_TIMES:
             display[k] = state[k]
-    for flag in SONG_DETAILS + ("progress", "dark_only", "flow_colors", "flow_reflections", "single_big",
+    for flag in SONG_DETAILS + IDLE_DETAILS + ("progress", "dark_only", "flow_colors", "flow_reflections", "single_big",
                                 "bold_text"):
         if isinstance(state.get(flag), bool):
             display[flag] = state[flag]
@@ -325,6 +344,7 @@ def load_persisted_state():
         if state.get(k) in SITE_NAVS:
             site[k] = state[k]
     site["accent"] = normalize_hex(state.get("accent", "")) or DEFAULT_ACCENT
+    load_apple_details()
     load_art_state()
     load_filter()
     global blocked
@@ -656,19 +676,70 @@ def save_lyrics(t: Dict[str, Any]):
                    {"lines": t["lyrics"], "footer": t.get("lyrics_footer", "")})
 
 
-# Song lengths (for the progress bar) from Apple's free lookup API, by Apple Music id.
+# Song lengths (for the progress bar) from Apple's free lookup API, by Apple Music id. 0: not found.
 durations: Dict[str, float] = {}
-# The rest of its answer: {"track": 4, "tracks": 14, "album": ..., "year": ...}, what's known of it.
+# Its answers: {"secs": 177.0, "track": 4, "tracks": 14, "album": ..., "year": ...}, what's known of it
+# ({}: it doesn't have the song). Kept in apple.json, so Recently Heard has them for older songs.
 apple_details: Dict[str, Dict[str, Any]] = {}
+APPLE_MAX = 5000
+APPLE_BATCH = 100          # songs per request (it takes up to 200)
+APPLE_RETRY_SECS = 600
+apple_fill: Dict[str, Any] = {"busy": False, "after": 0.0}
 
 
 def lookup_details(results: Any) -> Dict[str, Any]:
     song = next((x for x in results if isinstance(x, dict) and x.get("trackTimeMillis")), {})
     number, count = song.get("trackNumber"), song.get("trackCount")
     year = str(song.get("releaseDate") or "")[:4]
-    found = {"album": str(song.get("collectionName") or ""), "year": year if year.isdigit() else "",
+    ms = song.get("trackTimeMillis")
+    found = {"secs": round(ms / 1000, 1) if isinstance(ms, (int, float)) else 0, "album": str(song.get("collectionName") or ""), "year": year if year.isdigit() else "",
              "track": number if isinstance(number, int) else 0, "tracks": count if isinstance(count, int) else 0}
     return {k: v for k, v in found.items() if v}
+
+
+def save_apple_details():
+    for old in list(apple_details)[:-APPLE_MAX]:
+        apple_details.pop(old, None)
+    _save_json("apple.json", dict(apple_details))
+
+
+def load_apple_details():
+    saved_details = _load_json("apple.json", {})
+    for k, v in (saved_details if isinstance(saved_details, dict) else {}).items():
+        if isinstance(v, dict):
+            apple_details[k] = v
+            if v.get("secs"):
+                durations[k] = v["secs"]
+
+
+def fill_apple_details(ids: List[str]):
+    """Runs in a thread: looks up songs heard before their track number and length were kept, for
+    Recently Heard. It shows them once they're in (apple.json is one of REV_FILES)."""
+    try:
+        for i in range(0, len(ids), APPLE_BATCH):
+            some = ids[i:i + APPLE_BATCH]
+            results = _get_json("https://itunes.apple.com/lookup?id=" + ",".join(some), timeout=20).get("results") or []
+            by_id = {str(r.get("trackId")): r for r in results if isinstance(r, dict)}
+            for k in some:
+                apple_details[k] = lookup_details([by_id[k]] if k in by_id else [])
+            save_apple_details()
+            if stop_event.wait(4):           # Apple takes about 20 requests a minute
+                return
+    except Exception as e:                   # offline, rate-limited, unexpected answer
+        log.info("Looking up older songs failed: %s", e)
+        apple_fill["after"] = time.time() + APPLE_RETRY_SECS
+    finally:
+        apple_fill["busy"] = False
+
+
+def want_apple_details(items: List[Dict[str, Any]]):
+    """Have what's missing for these songs looked up, if Recently Heard shows any of it."""
+    if not (display["idle_track"] or display["idle_length"]) or apple_fill["busy"] or time.time() < apple_fill["after"]:
+        return
+    ids = [i for i in dict.fromkeys(str(x.get("adamid") or "") for x in items) if i.isdigit() and i not in apple_details]
+    if ids:
+        apple_fill["busy"] = True
+        threading.Thread(target=fill_apple_details, args=(ids[:APPLE_MAX],), name="apple", daemon=True).start()
 
 
 def lookup_duration(adamid: str):
@@ -677,9 +748,9 @@ def lookup_duration(adamid: str):
     try:
         with urllib.request.urlopen("https://itunes.apple.com/lookup?id=%s" % adamid, timeout=8) as r:
             results = json.loads(r.read().decode("utf-8")).get("results") or []
-        ms = next((x.get("trackTimeMillis") for x in results if x.get("trackTimeMillis")), 0)
-        secs = float(ms) / 1000 if ms else 0.0
         apple_details[adamid] = lookup_details(results)
+        secs = apple_details[adamid].get("secs", 0.0)
+        save_apple_details()
     except Exception as e:   # offline, rate-limited, unexpected answer: no progress bar
         log.info("Song length lookup failed (%s): %s", adamid, e)
     durations[adamid] = secs
@@ -700,14 +771,27 @@ def times_heard(track: Dict[str, Any]) -> int:
         return heard_count["n"]
 
 
-def song_details(track: Dict[str, Any]) -> Dict[str, Any]:
-    """What the song screen says under the title, as picked in the settings: the artist, the album
-    (with the year after it) and a line of the rest. Shazam's album and year, or Apple's if it had none."""
+class HeardCounts:
+    """times_heard() for many songs at once."""
+
+    def __init__(self, plays: List[Dict[str, Any]]):
+        self.by_title: Dict[str, List[Dict[str, Any]]] = {}
+        for p in plays:
+            self.by_title.setdefault(song_title(p.get("title")), []).append(p)
+
+    def of(self, song: Dict[str, Any]) -> int:
+        return sum(1 for p in self.by_title.get(song_title(song.get("title")), []) if same_song(p, song))
+
+
+def song_details(track: Dict[str, Any], screen: str = "show_", heard: Optional[int] = None) -> Dict[str, Any]:
+    """What a screen ("show_": the song's, "idle_": Recently Heard) says under the title, as picked
+    in the settings: the artist, the album (with the year after it) and a line of the rest.
+    Shazam's album and year, or Apple's if it had none. heard: how often, if it's known (0: leave it out)."""
     apple = apple_details.get(track.get("adamid") or "", {})
-    show = {k[5:]: display[k] for k in SONG_DETAILS}
+    show = {k: display[screen + k] for k in DETAILS}
     album = (track.get("album") or apple.get("album", "")) if show["album"] else ""
     year = (track.get("year") or apple.get("year", "")) if show["year"] else ""
-    secs, more = int(round(track.get("duration") or 0)), []
+    secs, more = int(round(track.get("duration") or apple.get("secs") or 0)), []
     if year and not album:
         more.append(year)
     if show["genre"] and track.get("genre"):
@@ -717,9 +801,9 @@ def song_details(track: Dict[str, Any]) -> Dict[str, Any]:
     if show["length"] and secs:
         more.append("%d:%02d:%02d" % (secs // 3600, secs // 60 % 60, secs % 60) if secs >= 3600 else
                     "%d:%02d" % (secs // 60, secs % 60))
-    if show["heard"]:
-        n = times_heard(track)
-        more.append("Heard %d times" % n if n > 1 else "First time heard")
+    if show["heard"] and heard != 0:
+        n = heard or times_heard(track)
+        more.append("Heard %d times" % n if n > 1 else "Heard once" if heard else "First time heard")
     return {"artist": track["artist"] if show["artist"] else "", "album": album,
             "year": year if album else "", "more": more}
 
@@ -1584,6 +1668,7 @@ def unblock_song(index: int) -> bool:
 DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
                    "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES,
                    "song_layout": SONG_LAYOUTS, "art_side": ART_SIDES, "long_text": LONG_TEXT, "text_size": TEXT_SIZES,
+                   "idle_long_text": LONG_TEXT, "idle_text_size": TEXT_SIZES, "idle_rows": IDLE_ROWS,
                    "visual": VISUALS, "rotate": ROTATIONS, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
                    "night_end": NIGHT_TIMES}
 
@@ -1649,17 +1734,22 @@ class Albums:
         return out
 
 
+def recent_per_page() -> int:
+    """How many songs Recently Heard shows at a time."""
+    return display["idle_rows"] if display["layout"] == "rows" else IDLE_LAYOUTS[display["layout"]]
+
+
 def recent_items(now: float) -> List[Dict[str, Any]]:
     """Songs for the idle screen, newest first, each song once (its latest play)."""
     if display["layout"] == "off":
         return []
     secs = IDLE_RANGES[display["range"]]
-    # "latest": one screenful (3 rows, 2 columns), or 3 songs taking turns in the single layout
-    latest = {"columns": 2, "coverflow": COVERFLOW_LATEST}.get(display["layout"], LATEST_COUNT)
+    # "latest": one screenful (rows, 2 columns), or 3 songs taking turns in the single layout
+    latest = {"rows": display["idle_rows"], "columns": 2, "covers": COVERS_LATEST}.get(display["layout"], LATEST_COUNT)
     limit = latest if secs == 0 else HISTORY_MAX
     with track_lock:
         items, seen, albums = [], set(), Albums()
-        by_album = display["flow_albums"] and display["layout"] == "coverflow"
+        by_album = display["idle_albums"]
         for h in reversed(history):
             if secs > 0 and now - h.get("time", 0) > secs:
                 break
@@ -1667,19 +1757,28 @@ def recent_items(now: float) -> List[Dict[str, Any]]:
             if key in seen:
                 continue
             seen.add(key)
-            items.append({k: h.get(k, "") for k in ("title", "artist", "album", "album_art", "time", "joecolor")})
+            items.append({k: h.get(k, "") for k in ("title", "artist", "album", "year", "genre", "adamid", "album_art", "time", "joecolor")})
             if by_album:
                 albums.add(items[-1], limit)
             elif len(items) >= limit:
                 break
         if by_album:
             items = albums.items()
+        counts = HeardCounts(history) if display["idle_heard"] else None
+    want_apple_details(items)
     for item in items:
         if art_override(item):
             item["joecolor"] = {}   # Apple's palette is for Shazam's cover, not this one
         add_art_colors(item)
         item["album_art"] = shown_art(item)
-        item.update(item.pop("group", {}))      # last: covers are looked up by the song's own title
+        group = item.pop("group", None)
+        if group:       # last: covers are looked up by the song's own title. An album has no track or length.
+            item.update(group, details=song_details({k: v for k, v in dict(item, **group).items() if k in ("artist", "year", "genre")},
+                                                    "idle_", heard=0))
+        else:
+            item["details"] = song_details(item, "idle_", counts.of(item) if counts else 0)
+        for k in ("year", "genre", "adamid"):
+            del item[k]
     return items
 
 
@@ -2033,7 +2132,7 @@ def api_page_error():
     return "", 204
 
 
-kiosk_frames: Dict[str, Any] = {}   # the kiosk's last Cover Flow glide, as it measured it
+kiosk_frames: Dict[str, Any] = {}   # the kiosk's last Covers glide, as it measured it
 
 
 @app.route("/api/kiosk/frames", methods=["GET", "POST"])
@@ -2122,9 +2221,10 @@ def current():
     # version picked in History, and every minute for a range that slides (Past hour...).
     slides = IDLE_RANGES.get(display["range"], 0) > 0
     data["idle"] = {"layout": display["layout"], "range": display["range"], "label": display["label"],
-                    "rev": "%s|%s|%d|%d|%d|%d|%d|%d" % (display["layout"], display["range"], display["flow_albums"],
-                                                  display["flow_shuffle"], count, last,
-                                                  data_rev, int(now // 60) if slides else 0)}
+                    "text_size": display["idle_text_size"], "long_text": display["idle_long_text"],
+                    "rev": "|".join(str(v) for v in (
+                        display["layout"], display["range"], display["idle_rows"], display["idle_albums"], display["flow_shuffle"],
+                        "".join(str(int(display[k])) for k in IDLE_DETAILS), count, last, data_rev, int(now // 60) if slides else 0))}
     return jsonify(data)
 
 
@@ -2139,7 +2239,7 @@ def api_levels():
 @app.route("/api/recent")
 def api_recent():
     return jsonify({"layout": display["layout"], "range": display["range"], "shuffle": display["flow_shuffle"],
-                    "per_page": IDLE_LAYOUTS[display["layout"]], "items": recent_items(time.time())})
+                    "per_page": recent_per_page(), "items": recent_items(time.time())})
 
 
 def saved(message: str, ok: bool = True, tab: str = "", **extra):
@@ -2164,13 +2264,17 @@ def settings_display():
                      visual=f.get("visual", display["visual"]), visual_bg=f.get("visual_bg") == "on",
                      visual_swap=f.get("visual_swap") == "on", clear_art=f.get("clear_art") == "on",
                      text_size=f.get("text_size", display["text_size"], type=int),
+                     idle_text_size=f.get("idle_text_size", display["idle_text_size"], type=int),
+                     idle_long_text=f.get("idle_long_text", display["idle_long_text"]),
+                     idle_rows=f.get("idle_rows", display["idle_rows"], type=int),
+                     **{k: f.get(k) == "on" for k in IDLE_DETAILS},
                      progress=f.get("progress") == "on",
                      # (the form leaves it out while the visualization is the background)
                      dark_only=display["dark_only"] if f.get("visual_bg") == "on" and f.get("visual", "off") != "off"
                      and f.get("song_layout") != "full" else f.get("dark_only") == "on",
                      flow_colors=f.get("flow_colors") == "on",
                      flow_reflections=f.get("flow_reflections") == "on",
-                     flow_albums=f.get("flow_albums") == "on", flow_shuffle=f.get("flow_shuffle") == "on",
+                     idle_albums=f.get("idle_albums") == "on", flow_shuffle=f.get("flow_shuffle") == "on",
                      single_big=f.get("single_big") == "on",
                      bold_text=f.get("bold_text") == "on",
                      rotate=f.get("rotate", display["rotate"], type=int),
@@ -2794,7 +2898,7 @@ def logout():
 
 @app.context_processor
 def site_vars():
-    return {"device": wifi.DEVICE, "text_sizes": TEXT_SIZES, "accent": site["accent"], "accent_text": accent_text(site["accent"]),
+    return {"device": wifi.DEVICE, "text_sizes": TEXT_SIZES, "idle_rows": IDLE_ROWS, "accent": site["accent"], "accent_text": accent_text(site["accent"]),
             "services": SERVICES, "service": site["service"], "fonts": FONTS,
             "auto_update": site["auto_update"], "auto_update_hour": AUTO_UPDATE_HOUR,
             "auto_update_last": auto_update_last,

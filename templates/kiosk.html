@@ -60,10 +60,10 @@ body {
 .track-info { position:absolute; display:flex; flex-direction:column; }
 .track-info > div { flex:none; color:var(--song-s, #fff); text-wrap:balance; }
 .track-info > div:empty { display:none; }
-.track-info.anywhere { overflow-wrap:anywhere; }        /* a word wider than the screen, or cut short */
-.track-info.cut { overflow:hidden; }
-.track-info .lines { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:var(--lines, 6); overflow:hidden; text-wrap:wrap; }
-.track-info .mq { line-height:1.2; }                     /* or its edge cuts off a "g" */
+.track-info.anywhere, .rh-text.anywhere { overflow-wrap:anywhere; }        /* a word wider than the screen, or cut short */
+.track-info.cut, .rh-text.cut { overflow:hidden; }
+.track-info .lines, .rh-text .lines { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:var(--lines, 6); overflow:hidden; text-wrap:wrap; }
+.track-info .mq, .rh-text .mq { line-height:1.2; }                     /* or its edge cuts off a "g" */
 .track-info .track-title { color:var(--song-p, #fff); font-weight:600; line-height:1.1; }
 .track-artist { line-height:1.16; margin-top:0.3em; }
 .track-album { line-height:1.16; margin-top:0.2em; opacity:0.85; }
@@ -80,14 +80,13 @@ body {
 .rows .paren-newline::before, .rows .paren-subtitle::before { content:'\00B7'; margin:0 0.4em; }
 /* "Bold text" (Display tab): artists, albums, labels and subtitles in the font's bold, and a
    little less faded, for thin fonts read from across the room. */
-body.bold-text .track-artist, body.bold-text .track-album, body.bold-text .track-more, body.bold-text .rh-a, body.bold-text .rh-al, body.bold-text .rh-label,
+body.bold-text .track-artist, body.bold-text .track-album, body.bold-text .track-more, body.bold-text .rh-a, body.bold-text .rh-al, body.bold-text .rh-more, body.bold-text .rh-label,
 body.bold-text #idle, body.bold-text .paren-subtitle { font-weight:700; }
-body.bold-text .rh-al { color:rgba(255,255,255,0.7); }
+body.bold-text .rh-al, body.bold-text .rh-more { color:rgba(255,255,255,0.7); }
 body.bold-text .paren-subtitle { opacity:0.9; }
 /* "Long titles" (Display tab) as a marquee: one line each, sliding if it's too long */
 .track-info { --mq-fade:14px; }
 #recentPage { --mq-fade:14px; }
-#recentPage .rh-t.one-line { display:block; overflow:visible; }
 {% include "_marquee.html" %}
 
 /* Where in the song we are (when Apple knows its length): a bar along the bottom of the
@@ -191,7 +190,7 @@ body.label-bottom:not(.view-checking) #idle {
     padding:0 14px calc(8px + var(--sb));
     font-size:0.9rem;
 }
-/* With Recently Heard (every layout, as in Cover Flow) the header and status share the top
+/* With Recently Heard (every layout, as in Covers) the header and status share the top
    row: header left, status right, leaving the rest of the screen to the songs. */
 body.has-recent.label-bottom:not(.view-checking) #idle {
     justify-content:flex-end; align-items:flex-start; line-height:1.4;
@@ -231,45 +230,41 @@ body.has-recent.view-muted #recent { opacity:1; visibility:visible; }
 .rh-dots i { width:7px; height:7px; border-radius:50%; background:#444; }
 .rh-dots i.on { background:#bbb; }
 .rh-art { background:#222 center/cover no-repeat; flex-shrink:0; }
-.rh-t, .rh-a, .rh-al { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* A song's text: fitIdle() sizes it, as big as fits up to the "Text size" for this screen */
+.rh-text { min-width:0; }
+.rh-text > div { text-wrap:balance; }
+.rh-t { font-weight:600; line-height:1.18; }
+.rh-a { line-height:1.18; margin-top:0.18em; }
+.rh-al { line-height:1.18; margin-top:0.14em; }
+.rh-more { line-height:1.2; margin-top:0.2em; color:rgba(255,255,255,0.55); }
+.rh-more .part { white-space:nowrap; }
 .rh-a  { color:rgba(255,255,255,0.85); }
 .rh-al { color:rgba(255,255,255,0.55); }
 /* A: rows */
 .rows { align-self:stretch; display:flex; flex-direction:column; gap:10px; padding:0 14px; }
 .rows .r { display:flex; gap:14px; align-items:center; min-width:0; }
-.rows .rh-art { width:82px; height:82px; border-radius:8px; box-shadow:0 3px 10px rgba(0,0,0,0.5); }
-.rows .m { min-width:0; }
-.rows .rh-t  { font-size:1.4rem; font-weight:600; }
-.rows .rh-a  { font-size:1.05rem; margin-top:3px; }
-.rows .rh-al { font-size:0.9rem; margin-top:2px; }
+.rows .rh-art { width:var(--row, 82px); height:var(--row, 82px); border-radius:8px; box-shadow:0 3px 10px rgba(0,0,0,0.5); }
+.rows .m { flex:1; }
 /* B: one song at a time, at the song screen's sizes */
 .single { display:flex; gap:18px; align-items:center; padding:0 18px; max-width:100%; box-sizing:border-box; }
 .single .rh-art { width:170px; height:170px; border-radius:12px; box-shadow:0 4px 14px rgba(0,0,0,0.5); }
-.single .m { min-width:0; }
-.single .rh-t { font-size:2rem; font-weight:600; line-height:1.18; white-space:normal;
-                display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; word-break:break-word; }
-.single .rh-a  { font-size:1.05rem; margin-top:8px; }
-.single .rh-al { font-size:0.95rem; margin-top:4px; }
+.single .rh-a { margin-top:0.4em; }
+.single .rh-al { margin-top:0.25em; }
 /* One at a time, "Big art": as on the song screen, the cover as tall as the space under the top
    row, near the left edge, the song in what's left on the right. */
 body.single-big .single { align-self:stretch; gap:16px; padding:0 14px; }
 body.single-big .single .rh-art { width:calc(100 * var(--vh) - 50px - var(--st) - var(--sb)); height:calc(100 * var(--vh) - 50px - var(--st) - var(--sb));
                                   border-radius:10px; }
 body.single-big .single .m { flex:1; }
-body.single-big .single .rh-t { font-size:1.6rem; }
-body.single-big .single .rh-a { font-size:1rem; }
 /* C: two columns */
-.columns { display:flex; gap:20px; padding:0 16px; max-width:100%; box-sizing:border-box; }
-.columns .c { width:210px; min-width:0; text-align:center; }
+.columns { display:flex; justify-content:center; gap:20px; padding:0 16px; width:100%; box-sizing:border-box; }
+.columns .c { flex:0 1 250px; min-width:0; text-align:center; }
 .columns .rh-art { width:150px; height:150px; margin:0 auto 8px; border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,0.5); }
-.columns .rh-t  { font-size:1.3rem; font-weight:600; }
-.columns .rh-a  { font-size:1.05rem; margin-top:3px; }
-.columns .rh-al { font-size:0.9rem; margin-top:2px; }
 
-/* D: Cover Flow. Covers sit on a 3D stage; the centered one faces forward. */
+/* D: Covers. Covers sit on a 3D stage; the centered one faces forward. */
 .cf-label { position:fixed; top:calc(8px + var(--st)); left:calc(14px + var(--sl)); line-height:1.4; }
 /* Pinned below the top row instead of centered, so the covers keep clear of it. */
-body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding:calc(42px + var(--st)) 0 calc(8px + var(--sb)); }   /* the covers run to both edges */
+body.layout-covers #recent { justify-content:flex-start; inset:0; padding:calc(42px + var(--st)) 0 calc(8px + var(--sb)); }   /* the covers run to both edges */
 .cf-stage { position:relative; width:100%; height:182px; perspective:520px; }
 /* A cover is one canvas: the art with its reflection under it, drawn once by drawCover(). As a flipped
    element with a mask, the reflection was faded again every frame: the costliest thing in the glide. */
@@ -282,21 +277,20 @@ body.layout-coverflow #recent { justify-content:flex-start; inset:0; padding:cal
     will-change: transform;
     backface-visibility:hidden;
 }
-.cf-info { text-align:center; padding:0 24px; max-width:100%; box-sizing:border-box;
-           margin-top:2px; transform-origin:top; transition:opacity .4s ease-in-out; }
+.cf-info { text-align:center; padding:0 24px; width:100%; box-sizing:border-box;
+           margin-top:2px; transition:opacity .4s ease-in-out;
+           position:relative; z-index:1; }          /* over the reflections, which reach down behind it */
 .cf-info.out { opacity:0; }
-/* Up to four lines (title, its parentheses, artist, album) in the 80 px under the covers: tight, and
-   fitFlowInfo() makes them smaller if a font still needs more. */
-.cf-info .rh-t { font-size:1.35rem; font-weight:600; line-height:1.2; }
+/* Up to four lines (title, its parentheses, artist, album) in the 80 px under the covers: tight */
 .cf-info .paren-subtitle { line-height:1.2; margin-top:0.1em; }
+.cf-count { white-space:nowrap; }
 .cf-album { display:flex; justify-content:center; gap:0.35em; }
 .cf-album > span { flex:none; }
 .cf-album > span:first-child { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
-.cf-info .rh-a { font-size:1rem; line-height:1.2; margin-top:2px; }
-.cf-info .rh-al { font-size:0.85rem; line-height:1.2; margin-top:1px; }
+.cf-info .rh-a, .cf-info .rh-al, .cf-info .rh-more { margin-top:0.1em; }
 /* Recently Heard in the songs' colors: two full-screen layers behind the songs take turns,
    the new one fading in over the old (opacity only, so the GPU does the fade). Each song's
-   text takes its own colors (--sp, --ss); Cover Flow's title the front cover's. */
+   text takes its own colors (--sp, --ss); Covers' title the front cover's. */
 #flowBg { position:fixed; inset:0; pointer-events:none; opacity:0; transition:opacity 1.5s ease; }
 #flowBg i { position:absolute; inset:0; opacity:0; transition:opacity .8s ease; will-change:opacity; }
 #flowBg i.on { opacity:1; }
@@ -305,7 +299,7 @@ body.flow-colors.has-recent.view-listening #flowBg,
 body.flow-colors.has-recent.view-quiet #flowBg { opacity:1; }
 body.flow-colors:not(.view-muted) #recentPage .rh-t { color:var(--sp, var(--flow-p, #fff)); }
 body.flow-colors:not(.view-muted) #recentPage .rh-a { color:var(--ss, var(--flow-s, rgba(255,255,255,0.85))); }
-body.flow-colors:not(.view-muted) #recentPage .rh-al { color:var(--ss, var(--flow-s, rgba(255,255,255,0.85))); opacity:0.75; }
+body.flow-colors:not(.view-muted) #recentPage .rh-al, body.flow-colors:not(.view-muted) #recentPage .rh-more { color:var(--ss, var(--flow-s, rgba(255,255,255,0.85))); opacity:0.75; }
 body.flow-colors:not(.view-muted) .cf-label { color:var(--flow-s, #fff); opacity:0.75; }
 body.flow-colors:not(.view-muted) .rh-dots i { background:currentColor; opacity:0.35; }
 body.flow-colors:not(.view-muted) .rh-dots i.on { opacity:1; }
@@ -506,9 +500,9 @@ html, body, body * {
 /* Taller than wide (a phone held upright, or a screen that is or was turned that way): the songs
    heard with the cover on top (layoutSong() does the song screen) */
 @media (orientation:portrait) {
-    body.layout-coverflow #recent { justify-content:center; }
+    body.layout-covers #recent { justify-content:center; }
     .cf-stage { zoom:1.3; }
-    .cf-info { margin-top:16px; height:6rem; }      /* room for four lines, so the covers stay put with fewer */
+    .cf-info { margin-top:16px; }      /* fitIdle() keeps it one height, so the covers stay put */
     .single, body.single-big .single { flex-direction:column; align-self:auto; text-align:center; gap:20px; padding:0 14px; }
     .single .rh-art, body.single-big .single .rh-art { --s:min(calc(74 * var(--vw)), calc(100 * var(--vh) - 210px - var(--st) - var(--sb))); width:var(--s); height:var(--s); }
     body.single-big .single .rh-art { --s:min(calc(100 * var(--vw) - 28px), calc(100 * var(--vh) - 200px - var(--st) - var(--sb))); }
@@ -527,7 +521,7 @@ html, body, body * {
     .qr-cell img { --s:min(calc(50 * var(--vw)), calc(27 * var(--vh))); width:var(--s); height:var(--s); }
     #setup { padding-bottom:56px; box-sizing:border-box; }
     .columns { flex-direction:column; align-items:center; }
-    .columns .c { width:280px; }
+    .columns .c { flex:none; width:280px; }
     .columns .rh-art { --s:min(190px, calc((100 * var(--vh) - 240px - var(--st) - var(--sb)) / 2)); width:var(--s); height:var(--s); }
 }
 
@@ -654,7 +648,7 @@ let labelStyle = 'center';     // "Listening..." without Recently Heard: center 
 let recentPage = 0;
 let recentTimer = 0;
 const PAGE_SECS = 10;          // each page of Recently Heard stays this long
-const FLOW_SECS = 10;          // Cover Flow: each cover stays in front this long, between glides
+const FLOW_SECS = 10;          // Covers: each cover stays in front this long, between glides
 
 let lastAnswer = Date.now();
 const LOST_MS = 15000;         // another device: say so when the Pi stops answering
@@ -764,7 +758,7 @@ function applyFont(stack) {
     if (!stack || stack === fontStack) return;
     fontStack = stack;
     document.documentElement.style.setProperty('--font', stack);
-    const refit = () => { fitPanel(); fitFlowInfo(); slideIdle(); };
+    const refit = () => { fitPanel(); fitIdle(); };
     if (!document.fonts) return refit();
     // A font that comes with SongRecPi (fonts.css) only loads once it's asked for: load the
     // weights the screen uses before measuring, then refit (once more when everything is in).
@@ -811,7 +805,6 @@ function render(data) {
     }
     if (data.long_text && data.long_text !== longText) {      // part of trackId: the song is drawn again
         longText = data.long_text;
-        if (recent.items && recent.items.length) drawRecent(false);
     }
     visHeard = !!data.updated && data.now - data.updated < VIS_HEARD_SECS;
     visual = (!calmMotion.matches && data.visual) || 'off';
@@ -829,12 +822,11 @@ function render(data) {
         flowCovers.forEach(drawCover);
     }
     if ((data.night || '') !== night) { night = data.night || ''; nightWakeUntil = 0; }
-    singleBig = !!data.single_big;
     if (!!data.bold_text !== boldText) {
         boldText = !!data.bold_text;
         applyView();
         fitPanel();
-        slideIdle();
+        fitIdle();
     }
     const settling = Date.now() - lastTap < TAP_SETTLE && data.muted !== expectMuted;
     const flowKey = !!data.flow_colors + '|' + data.colors + '|' + data.dark_only;
@@ -847,6 +839,16 @@ function render(data) {
     }
     if (data.idle) {
         labelStyle = data.idle.label || 'center';
+        const key = JSON.stringify([data.idle.text_size, data.idle.long_text, !!data.single_big]);
+        if (key !== idleKey) {
+            idleKey = key;
+            idleScale = (data.idle.text_size || 100) / 100;
+            idleLong = data.idle.long_text || 'shrink';
+            singleBig = !!data.single_big;
+            applyView();
+            if (recent.layout === 'covers') { setFlowInfo(); slideIdle(); }     // the covers stay as they are
+            else if (recent.items.length) drawRecent(false);
+        }
         if (data.idle.rev !== recentRev) loadRecent(data.idle.rev);
     }
     if (!settling) view = data.view || 'listening';
@@ -1337,11 +1339,13 @@ function drawCanvas() {
 }
 
 // ----- Recently Heard (idle screen) -----
+// Recently Heard's own text settings (render() keeps them current)
+let idleKey = '', idleScale = 1, idleLong = 'shrink';
 const RANGE_LABELS = {latest: '', hour: 'Past hour', day: 'Past day', week: 'Past week',
                       month: 'Past month', all: 'All time'};
 
 let recentText = '', recentLoading = false;   // the last /api/recent answer, as sent
-// "Shuffle" (Cover Flow): by a number worked out from each song and flowSeed, so a refresh doesn't
+// "Shuffle" (Covers): by a number worked out from each song and flowSeed, so a refresh doesn't
 // change the order and a new song just gets its own place in it.
 let flowSeed = Math.random();
 const sameItem = (a, b) => a.title === b.title && a.artist === b.artist;
@@ -1366,14 +1370,14 @@ async function loadRecent(rev) {
         const text = await res.text();
         recentRev = rev;
         // Nothing changed (the minute tick of a sliding range, say): keep the page as it is
-        // rather than rebuild it, which redraws every cover (and restarts Cover Flow's turn).
+        // rather than rebuild it, which redraws every cover (and restarts Covers' turn).
         if (text === recentText) return;
         recentText = text;
         const next = JSON.parse(text);
         const sameLayout = next.layout === recent.layout && next.range === recent.range;
         const shown = ['listening', 'quiet', 'muted'].includes(view);
         const front = shown && recent.items[recentPage];
-        if (next.layout === 'coverflow') {
+        if (next.layout === 'covers') {
             // While it's on screen the same cover stays in front; each time it comes back it starts
             // over, from the newest or in another order.
             if (!shown) flowSeed = Math.random();
@@ -1388,7 +1392,7 @@ async function loadRecent(rev) {
         drawRecent(false);
         clearInterval(recentTimer);
         recentTimer = pageCount() > 1
-            ? setInterval(nextRecentPage, recent.layout === 'coverflow' ? FLOW_SECS * 1000 + FLOW_GLIDE_MS : PAGE_SECS * 1000) : 0;
+            ? setInterval(nextRecentPage, recent.layout === 'covers' ? FLOW_SECS * 1000 + FLOW_GLIDE_MS : PAGE_SECS * 1000) : 0;
     } catch (e) {
         console.warn('recent failed:', e);
     } finally {
@@ -1404,7 +1408,7 @@ function nextRecentPage() {
     if (!['listening', 'quiet', 'muted'].includes(view) || qrOpen) return;   // not on screen
     if (night === 'blank' && nightShown()) return;                          // dark overnight
     recentPage = (recentPage + 1) % pageCount();
-    if (recent.layout === 'coverflow') return advanceFlow();
+    if (recent.layout === 'covers') return advanceFlow();
     drawRecent(true);
 }
 
@@ -1421,11 +1425,38 @@ function artEl(item) {
     return a;
 }
 
-function metaEls(item, parent) {
-    parent.appendChild(setTitle(el('div', 'rh-t'), item.title || ''));
-    parent.appendChild(el('div', 'rh-a', item.artist || ''));
-    parent.appendChild(el('div', 'rh-al', item.album || '\u00a0'));   // keeps rows aligned
-    return oneLines(parent);
+// A song's text, put in `box`: the title and what "Show with the title" has with it. Each line is a
+// block in an element of its own (.rh-t, .rh-a, .rh-al, .rh-more), ready to be sized, cut short or slid.
+function metaEls(item, box) {
+    const slides = oneLine(idleLong), rows = recent.layout === 'rows', lines = [];
+    const title = setTitle(el('div', 'rh-t'), item.title || ''), extra = title.querySelector('span'), main = el('div');
+    if (item.songs) {                            // an album, with its number of songs
+        const name = el('span', '', title.firstChild.textContent.trim());
+        title.firstChild.remove();
+        main.append(name, ...(slides ? [] : [document.createTextNode(' ')]), el('span', 'cf-count', '· ' + item.songs + ' songs'));
+        if (slides) { main.className = 'cf-album'; marqueeLine(name, name.textContent); }
+        else lines.push(main);
+    } else {
+        // In Rows the part in parentheses is on the title's line
+        main.append(...(rows ? [...title.childNodes] : [title.firstChild]));
+        lines.push(main);
+    }
+    title.prepend(main);
+    if (extra && !rows) lines.push(extra);
+    box.appendChild(title);
+    const d = item.details;                      // what the settings have it show
+    for (const [cls, text] of [['rh-a', d.artist], ['rh-al', albumLine(d)], ['rh-more', d.more]]) {
+        if (!text.length) continue;
+        const line = cls === 'rh-more' ? el('div') : el('div', '', text);
+        if (cls === 'rh-more') line.append(...detailParts(text));
+        box.appendChild(el('div', cls)).appendChild(line);
+        lines.push(line);
+    }
+    lines.forEach((line) => {
+        if (slides) marqueeLine(line, ...line.childNodes);
+        else if (idleLong === 'wrap') line.classList.add('lines');
+    });
+    return box;
 }
 
 function labelEl() {
@@ -1446,36 +1477,68 @@ function labelEl() {
     return label;
 }
 
-// Every layout puts the header where Cover Flow does: top left, the status top right.
+// Every layout puts the header where Covers does: top left, the status top right.
 function topLabel() {
     const label = labelEl();
     label.classList.add('cf-label');
     return label;
 }
 
-// The marquee on Recently Heard: each line of a song on one line of its own (in Rows the part in
-// parentheses is on the title's), then slid by slideIdle() once they're on the page.
 let idleSlides = [];
-function oneLines(parent) {
-    if (!oneLine()) return parent;
-    const title = parent.querySelector('.rh-t'), album = title.querySelector('.cf-album');
-    title.classList.add('one-line');
-    if (album) marqueeLine(album.firstChild, album.firstChild.textContent);       // not its number of songs
-    else if (recent.layout === 'rows') marqueeLine(title.appendChild(el('div')), ...[...title.childNodes].slice(0, -1));
-    else {
-        const main = el('div');
-        marqueeLine(main, title.firstChild.textContent);
-        title.replaceChild(main, title.firstChild);
-    }
-    const extra = recent.layout !== 'rows' && title.querySelector('.paren-newline, .paren-subtitle');
-    if (extra) marqueeLine(extra, extra.textContent);
-    parent.querySelectorAll('.rh-a, .rh-al').forEach((line) => marqueeLine(line, line.textContent));
-    return parent;
-}
 function slideIdle() {
     idleSlides.forEach((m) => m.cancel());
-    idleSlides = slideLines(document.getElementById('recentPage'), longText);
+    idleSlides = slideLines(document.getElementById('recentPage'), idleLong);
     runMarquees();
+}
+
+// The title's size in px at 100%, and the shares of it that the artist, the album and the rest get
+const IDLE_TEXT = {rows: [22.4, 0.75, 0.64, 0.56], single: [32, 0.55, 0.48, 0.42], big: [25.6, 0.63, 0.56, 0.5],
+                   columns: [20.8, 0.8, 0.69, 0.62], covers: [21.6, 0.74, 0.63, 0.56]};
+const ROW_GAP = 10;
+function fitIdle() {
+    fitIdleText();
+    slideIdle();
+}
+// Every song's text as big as fits where the layout has it (at most "Text size"). The covers don't
+// move or shrink for it.
+function fitIdleText() {
+    const page = document.getElementById('recentPage'), layout = recent.layout, boxes = [...page.querySelectorAll('.rh-text')];
+    if (!boxes.length) return;
+    const W = window.innerWidth / PAGE_ZOOM - insets.l - insets.r, up = window.innerHeight > window.innerWidth;
+    const H = window.innerHeight / PAGE_ZOOM - insets.t - insets.b - 44;           // under the header
+    let [size, ...shares] = IDLE_TEXT[layout === 'single' && singleBig ? 'big' : layout], room = H;
+    if (layout === 'rows') {
+        const n = recent.per_page;
+        room = (H - ROW_GAP * (n - 1)) / n - 1;
+        const art = Math.floor(up ? Math.min(room, W * 0.27) : room);
+        page.style.setProperty('--row', art + 'px');
+        size *= Math.max(0.7, Math.min(1.3, art / 84));
+    } else if (layout === 'covers') {
+        const info = boxes[0];
+        if (up) {
+            room = Math.min(96 * Math.max(1, idleScale), H - info.previousSibling.getBoundingClientRect().height / PAGE_ZOOM - 32);
+            info.style.height = room + 'px';
+        } else {
+            info.style.height = '';
+            room = document.getElementById('recent').clientHeight - info.offsetTop - insets.b - 3;
+        }
+    } else {
+        const art = page.querySelector('.rh-art').offsetHeight;
+        if (layout === 'columns') room = up ? (H - 20) / 2 - art - 8 : H - art - 8;
+        else if (up) room = H - art - 20;
+    }
+    const most = size * idleScale, share = (e) => ({'rh-a': shares[0], 'rh-al': shares[1], 'rh-more': shares[2]})[e.className] || 1;
+    boxes.forEach((box) => fitLines(box, [...box.children], room, most, share, Math.min(most * 0.36, 14 * unit), idleLong));
+    if (layout === 'single') {
+        // Wrapped text leaves its box wider than its lines: the cover and the text in the middle anyway
+        const row = boxes[0].parentNode;
+        row.style.transform = '';
+        if (!singleBig && !up && !oneLine(idleLong)) {
+            const lines = textLines(boxes[0]), box = boxes[0].getBoundingClientRect(), k = boxes[0].offsetWidth / (box.width || 1);
+            const spare = (box.right - document.getElementById('panel').getBoundingClientRect().left) * k - Math.max(...lines.map((l) => l[2]));
+            if (lines.length && spare > 2) row.style.transform = 'translateX(' + (spare / 2).toFixed(1) + 'px)';
+        }
+    }
 }
 
 function drawRecent(fade) {
@@ -1488,19 +1551,19 @@ function drawRecent(fade) {
             for (const item of items) {
                 const r = el('div', 'r');
                 r.appendChild(artEl(item));
-                r.appendChild(metaEls(item, el('div', 'm')));
+                r.appendChild(metaEls(item, el('div', 'm rh-text')));
                 rows.appendChild(r);
             }
             page.appendChild(topLabel());
             page.appendChild(rows);
-        } else if (recent.layout === 'coverflow') {
+        } else if (recent.layout === 'covers') {
             buildFlow(page);
         } else if (recent.layout === 'single') {
             page.appendChild(topLabel());
             const row = el('div', 'single');
             if (items[0]) {
                 row.appendChild(artEl(items[0]));
-                row.appendChild(metaEls(items[0], el('div', 'm')));
+                row.appendChild(metaEls(items[0], el('div', 'm rh-text')));
             }
             page.appendChild(row);
         } else {
@@ -1509,12 +1572,13 @@ function drawRecent(fade) {
             for (const item of items) {
                 const c = el('div', 'c');
                 c.appendChild(artEl(item));
-                cols.appendChild(metaEls(item, c));
+                c.appendChild(metaEls(item, el('div', 'm rh-text')));
+                cols.appendChild(c);
             }
             page.appendChild(cols);
         }
-        if (recent.layout !== 'coverflow') applyFlowColors();   // Cover Flow's build does its own
-        slideIdle();
+        fitIdle();
+        if (recent.layout !== 'covers') applyFlowColors();   // where the songs are now; Covers' build does its own
         preloadNextPage();
         page.classList.remove('fading');
     };
@@ -1523,12 +1587,12 @@ function drawRecent(fade) {
     setTimeout(draw, 500);
 }
 
-// ----- Cover Flow -----
+// ----- Covers -----
 // Every cover is one element, placed from one continuous position along the loop (flowPos):
 // each cover's distance from it ("offset", wrapped so the list has no ends) sets its slide,
 // turn, depth and stacking order. A glide animates flowPos one step, frame by frame, so the
 // stacking always matches where the covers are: the incoming cover passes in front of the
-// outgoing one exactly when it's the nearer to the middle, as in Apple's Cover Flow.
+// outgoing one exactly when it's the nearer to the middle.
 const FLOW_FIRST = 150;   // px from the middle to the first side cover: a gap around the front one
 const FLOW_STEP = 38;     // px between the side covers
 const FLOW_ANGLE = 62;    // degrees a side cover is turned
@@ -1624,27 +1688,9 @@ function placeFlow() {
 function setFlowInfo() {
     const info = document.getElementById('cfInfo');
     if (!info || !recent.items.length) return;
-    const item = flowItem(flowFront);
     info.textContent = '';
-    const title = setTitle(el('div', 'rh-t'), item.title || '');
-    if (item.songs) {                       // an album: a long name is cut short, not the count
-        const line = el('div', 'cf-album');
-        line.appendChild(el('span', '', title.firstChild.textContent.trim()));
-        line.appendChild(el('span', '', '· ' + item.songs + ' songs'));
-        title.firstChild.replaceWith(line);
-    }
-    info.appendChild(title);
-    info.appendChild(el('div', 'rh-a', item.artist || ''));
-    if (!item.songs && item.album) info.appendChild(el('div', 'rh-al', item.album));
-    oneLines(info);
-    fitFlowInfo();
-}
-// The covers never move for the text: it gets smaller instead when it's taller than the room under them.
-function fitFlowInfo() {
-    const info = document.getElementById('cfInfo');
-    if (!info) return;
-    const room = document.getElementById('recent').clientHeight - info.offsetTop - insets.b - 3;
-    info.style.transform = info.offsetHeight > room && room > 0 ? 'scale(' + (room / info.offsetHeight).toFixed(3) + ')' : '';
+    metaEls(flowItem(flowFront), info);
+    fitIdleText();
 }
 
 // Apple's art URLs end in their size ("/400x400cc.jpg"): ask for what a cover is drawn at, in
@@ -1667,7 +1713,7 @@ function buildFlow(page) {
     flowFront = recentPage;
     flowPos = flowFront;
     page.appendChild(stage);
-    page.appendChild(el('div', 'cf-info'));
+    page.appendChild(el('div', 'cf-info rh-text'));
     page.lastChild.id = 'cfInfo';
     stockFlow();
     setFlowInfo();
@@ -1677,7 +1723,7 @@ function buildFlow(page) {
 // Recently Heard in the songs' colors (Display tab), from the same source as the song screen:
 // Apple's palette from Shazam (or the cover's own color when a song has none), or the cover's
 // color. A cover's color is worked out once and sent to the Pi, which keeps it with the cover.
-// The background fades once per page (in Cover Flow along with the glide), by CSS, never by script:
+// The background fades once per page (in Covers along with the glide), by CSS, never by script:
 // one song's colors fill the screen; with several on screen they blend from one song to the
 // next, each song's text in its own colors.
 const flowColors = {on: false, mode: 'shazam', darkOnly: false, key: '', token: 0, swap: 0, shown: '', layer: 0,
@@ -1722,7 +1768,7 @@ function itemColors(item) {
 }
 function shownItems() {
     if (!recent.items || !recent.items.length) return [];
-    if (recent.layout === 'coverflow') return [flowItem(flowFront)];
+    if (recent.layout === 'covers') return [flowItem(flowFront)];
     return recent.items.slice(recentPage * recent.per_page, (recentPage + 1) * recent.per_page);
 }
 // Several songs on screen: each song's color solid behind its own row or card (from the screen's
@@ -1765,7 +1811,7 @@ function blendBackground(cs, els) {
     return 'linear-gradient(' + (across ? '90deg' : '180deg') + ',' + stops.join(',') + ')';
 }
 
-// With `glide` (Cover Flow turning to the next cover) the background fades exactly as the covers
+// With `glide` (Covers turning to the next cover) the background fades exactly as the covers
 // move, and the text changes color halfway, while the title is out of sight.
 function applyFlowColors(glide) {
     if (!flowColors.on) return;
@@ -1775,7 +1821,7 @@ function applyFlowColors(glide) {
     const token = ++flowColors.token;
     Promise.all(items.map(itemColors)).then(cs => {
         if (token !== flowColors.token) return;
-        // Each song's text in its own colors (Cover Flow's one title uses the page's).
+        // Each song's text in its own colors (Covers' one title uses the page's).
         const songEls = document.querySelectorAll('#recentPage .rows .r, #recentPage .columns .c, #recentPage .single');
         songEls.forEach((e, i) => {
                 const c = cs[Math.min(i, cs.length - 1)];
@@ -1852,7 +1898,7 @@ function advanceFlow() {
 }
 
 function preloadNextPage() {
-    if (recent.layout === 'coverflow') return;   // stockFlow() does
+    if (recent.layout === 'covers') return;   // stockFlow() does
     const start = ((recentPage + 1) % pageCount()) * recent.per_page;
     for (const item of recent.items.slice(start, start + recent.per_page)) {
         if (item.album_art) new Image().src = item.album_art;
@@ -2401,8 +2447,14 @@ async function openSettingsQr() {
 // too long: "loop" (a second copy follows the first) or "bounce" (to the end and back).
 let longText = 'shrink', marquees = [];
 let plainText = false;             // the marquee failed: wrapped instead
-const oneLine = () => (longText === 'loop' || longText === 'bounce') && !plainText && !calmMotion.matches;
+const oneLine = (mode = longText) => (mode === 'loop' || mode === 'bounce') && !plainText && !calmMotion.matches;
 
+const albumLine = (d) => d.album ? d.album + (d.year ? '\u00a0· ' + d.year : '') : '';
+// ["Pop", "3:41"] as a line: each in one piece, the dot at the line's end
+const detailParts = (texts) => texts.flatMap((text, i) => {
+    const part = el('span', 'part', text + (i < texts.length - 1 ? ' ·' : ''));
+    return i ? [document.createTextNode(' '), part] : [part];
+});
 // d: {artist, album, year, more: [...]}, what the settings have it show ("" for what's left out)
 function setSongText(title, d) {
     const get = (id) => document.getElementById(id), titleEl = get('trackTitle');
@@ -2410,13 +2462,8 @@ function setSongText(title, d) {
     marquees = [];
     setTitle(titleEl, title);
     get('trackArtist').textContent = d.artist || '';
-    get('trackAlbum').textContent = d.album ? d.album + (d.year ? '\u00a0· ' + d.year : '') : '';
-    get('trackMore').replaceChildren();
-    (d.more || []).forEach((text, i, all) => {         // each in one piece, the dot at the line's end
-        const part = document.createElement('span');
-        part.textContent = text + (i < all.length - 1 ? ' ·' : '');
-        get('trackMore').append(...(i ? [' ', part] : [part]));
-    });
+    get('trackAlbum').textContent = albumLine(d);
+    get('trackMore').replaceChildren(...detailParts(d.more || []));
     const extra = titleEl.querySelector('span'), main = document.createElement('div');
     main.textContent = titleEl.firstChild.textContent;
     titleEl.replaceChild(main, titleEl.firstChild);
@@ -2458,6 +2505,7 @@ function setInsets(t, r, b, l) {
     insets = {t, r, b, l};
     Object.keys(insets).forEach((k) => document.documentElement.style.setProperty('--s' + k, insets[k] + 'px'));
     fitPanel();
+    fitIdle();
 }
 
 // ----- The song screen's layout -----
@@ -2543,13 +2591,19 @@ function layoutSong() {
 // Put these lines in a box [left, top, width, height] as big as they fit, the title at most `most`
 function fitText(box, lines, [x, y, w, h], most, align, place) {
     Object.assign(box.style, {left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', textAlign: align, justifyContent: place});
+    fitLines(box, lines, h, most, (el) => TEXT_SHARE[el.id], Math.min(38.4 * unit * textScale * 0.36, 14 * unit), longText);
+    if (box.classList.contains('cut')) box.style.justifyContent = 'flex-start';
+}
+// Size these lines, one under the other in box, to fit its width and a height of h: the title at
+// most `most`, each its share of that but no smaller than `small`. mode: as longText. Recently Heard uses it too.
+function fitLines(box, lines, h, most, share, small, mode) {
     box.classList.remove('anywhere', 'cut');
     if (!lines.length) return;
-    const small = Math.min(38.4 * unit * textScale * 0.36, 14 * unit), last = lines[lines.length - 1];
-    const size = (px) => lines.forEach((el) => { el.style.fontSize = Math.max(px * TEXT_SHARE[el.id], Math.min(small, px)).toFixed(2) + 'px'; });
+    const last = lines[lines.length - 1], slides = oneLine(mode);
+    const size = (px) => lines.forEach((el) => { el.style.fontSize = Math.max(px * share(el), Math.min(small, px)).toFixed(2) + 'px'; });
     const lowEnough = () => last.offsetTop + last.offsetHeight - lines[0].offsetTop <= h;
-    const wraps = !oneLine() && longText === 'wrap';
-    const fits = () => lowEnough() && (wraps || oneLine() || lines.every((el) => el.scrollWidth <= el.clientWidth + 1));
+    const wraps = !slides && mode === 'wrap';
+    const fits = () => lowEnough() && (wraps || slides || lines.every((el) => el.scrollWidth <= el.clientWidth + 1));
     const biggest = () => {
         size(most);
         if (fits()) return true;
@@ -2561,14 +2615,13 @@ function fitText(box, lines, [x, y, w, h], most, align, place) {
     if (wraps) {              // at the size asked for: fewer and fewer lines, the title's last
         box.classList.add('anywhere');
         size(most);
-        const clamp = (title, rest) => box.querySelectorAll('.lines').forEach((el) => el.style.setProperty('--lines', el.matches('.track-title > div') ? title : rest));
+        const clamp = (title, rest) => box.querySelectorAll('.lines').forEach((el) => el.style.setProperty('--lines', el.matches('.track-title > div, .rh-t > div') ? title : rest));
         for (const [title, rest] of [[6, 2], [5, 2], [4, 2], [3, 2], [3, 1], [2, 1], [1, 1]]) { clamp(title, rest); if (lowEnough()) break; }
     }
     if (biggest()) return;
     box.classList.add('anywhere');                     // a very long word: broken up after all
     if (biggest()) return;
     box.classList.add('cut');
-    box.style.justifyContent = 'flex-start';
 }
 // The lines of text in there as drawn: [left, top, right, bottom] in the page's pixels
 function textLines(box) {
@@ -2638,8 +2691,7 @@ function extractAndApplyDominantColor(url, key) {
 fetchTrack();
 window.addEventListener('resize', () => {
     fitPanel();
-    fitFlowInfo();
-    slideIdle();
+    fitIdle();
     flowCovers.forEach(drawCover);                           // turned upright they're larger
     if (recent.layout === 'columns') applyFlowColors();      // turned: the colors run the other way
 });

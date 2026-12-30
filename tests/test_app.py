@@ -46,7 +46,9 @@ class Base(unittest.TestCase):
                            show_artist=True, show_album=False, show_year=False, show_genre=False, show_track=False, show_length=False, show_heard=False,
                            visual="off", visual_bg=False, visual_swap=False, clear_art=False,
                            progress=True, colors="art", dark_only=False, flow_colors=False,
-                           flow_reflections=True, flow_albums=False, flow_shuffle=False, rotate=0, single_big=False, bold_text=False,
+                           flow_reflections=True, idle_albums=False, flow_shuffle=False, rotate=0, single_big=False, bold_text=False,
+                           idle_rows=3, idle_text_size=100, idle_long_text="shrink", idle_artist=True, idle_album=True, idle_year=False,
+                           idle_genre=False, idle_track=False, idle_length=False, idle_heard=False,
                            night="off", night_start="23:00", night_end="07:00")
         app.muted = False
 
@@ -1129,12 +1131,12 @@ class RecentAndStatsTests(Base):
         app.display.update(layout="off")
         self.assertEqual(app.recent_items(now), [])
 
-    def test_recent_coverflow_counts(self):
+    def test_recent_covers_counts(self):
         now = 10_000_000
         for i in range(60):
             app.history.append({"title": "S%d" % i, "artist": "X", "time": now - 60 + i})
-        app.display.update(layout="coverflow", range="latest")
-        self.assertEqual(len(app.recent_items(now)), app.COVERFLOW_LATEST)
+        app.display.update(layout="covers", range="latest")
+        self.assertEqual(len(app.recent_items(now)), app.COVERS_LATEST)
         app.display.update(range="all")
         self.assertEqual(len(app.recent_items(now)), 60)              # no limit
 
@@ -1156,10 +1158,10 @@ class RecentAndStatsTests(Base):
 
     def test_shuffle_setting(self):
         c = app.app.test_client()
-        app.display.update(layout="coverflow")
+        app.display.update(layout="covers")
         self.assertFalse(c.get("/api/recent").get_json()["shuffle"])
         rev = c.get("/current").get_json()["idle"]["rev"]
-        c.post("/settings/display", data={"layout": "coverflow", "flow_shuffle": "on"})
+        c.post("/settings/display", data={"layout": "covers", "flow_shuffle": "on"})
         self.assertTrue(c.get("/api/recent").get_json()["shuffle"])
         self.assertNotEqual(c.get("/current").get_json()["idle"]["rev"], rev)       # the screen fetches it again
         app.display["flow_shuffle"] = False
@@ -1175,14 +1177,18 @@ class RecentAndStatsTests(Base):
         for i, (title, artist, album, art) in enumerate(plays):
             app.history.append({"title": title, "artist": artist, "album": album, "time": now - 100 + i,
                                 "album_art": art and "https://example.com/" + art})
-        app.display.update(layout="coverflow", range="all", flow_albums=True)
+        app.display.update(layout="covers", range="all", idle_albums=True)
         self.assertEqual([(i["title"], i["artist"], i.get("songs")) for i in app.recent_items(now)],
                          [("Gold", "Queen", 2), ("Hit", "Abba", None), ("IGOR", "Tyler, The Creator", 3),
                           ("Medley", "Someone", None), ("Old", "Solo", None)])
-        app.display.update(layout="rows")                       # Cover Flow only
+        for layout in ("rows", "single", "columns"):            # every layout has it
+            app.display.update(layout=layout)
+            self.assertEqual([i.get("songs") for i in app.recent_items(now)], [2, None, 3, None, None])
+        app.display.update(idle_albums=False)
         self.assertEqual(len(app.recent_items(now)), 8)
-        with mock.patch.object(app, "COVERFLOW_LATEST", 3):     # albums past the limit are left out, their songs too
-            app.display.update(layout="coverflow", range="latest")
+        app.display.update(idle_albums=True)
+        with mock.patch.object(app, "COVERS_LATEST", 3):     # albums past the limit are left out, their songs too
+            app.display.update(layout="covers", range="latest")
             self.assertEqual([i.get("songs") for i in app.recent_items(now)], [2, None, 3])
 
     def test_stats(self):
@@ -1478,7 +1484,7 @@ class FlowColorsTests(Base):
         c = app.app.test_client()
         app.app.secret_key = b"x" * 32
         app.auth.clear()
-        c.post("/settings/display", data={"layout": "coverflow", "flow_colors": "on", "progress": "on"})
+        c.post("/settings/display", data={"layout": "covers", "flow_colors": "on", "progress": "on"})
         self.assertTrue(app.display["flow_colors"])
         self.assertTrue(c.get("/current").get_json()["flow_colors"])
         line = json.loads(shazam_line("Song", "Band"))
@@ -1489,7 +1495,7 @@ class FlowColorsTests(Base):
         html = c.get("/").get_data(as_text=True)
         self.assertIn('name="flow_colors" checked', html)
         self.assertIn('class="mini"', html)
-        c.post("/settings/display", data={"layout": "coverflow"})
+        c.post("/settings/display", data={"layout": "covers"})
         self.assertFalse(app.display["flow_colors"])
 
     def test_layout_options(self):
@@ -1505,6 +1511,79 @@ class FlowColorsTests(Base):
         self.assertNotIn('data-for="single" hidden', html)   # the picked layout's options show
         self.assertIn('data-for="rows" hidden', html)
         self.assertEqual(html.count('id="flowColorsOpt"'), 1)
+
+    def test_recently_heard_text_and_rows(self):
+        c = app.app.test_client()
+        app.app.secret_key = b"x" * 32
+        app.auth.clear()
+        with mock.patch.object(app, "_save_json"):
+            for i in range(6):
+                app.accept_track(app.parse_track(shazam_line("Song %d" % i, "Band %d" % i, key=str(i))), now=1000 + i)
+        rev = c.get("/current").get_json()["idle"]["rev"]
+        c.post("/settings/display", data={"layout": "rows", "idle_rows": "4", "idle_text_size": "150", "text_size": "80",
+                                          "idle_long_text": "wrap", "long_text": "loop", "idle_artist": "on", "idle_year": "on"})
+        d = c.get("/current").get_json()
+        self.assertEqual((d["text_size"], d["long_text"]), (80, "loop"))              # Song Recognition's own
+        self.assertEqual((d["idle"]["text_size"], d["idle"]["long_text"]), (150, "wrap"))
+        self.assertNotEqual(d["idle"]["rev"], rev)
+        r = c.get("/api/recent").get_json()
+        self.assertEqual((r["per_page"], len(r["items"])), (4, 4))             # "latest": one screenful
+        self.assertEqual(r["items"][0]["details"], {"artist": "Band 5", "album": "", "year": "", "more": ["1977"]})
+        for bad in ({"idle_rows": 5}, {"idle_text_size": 135}, {"idle_long_text": "spin"}):
+            self.assertFalse(app.set_display(**bad))
+        app.display.update(layout="columns")
+        self.assertEqual(c.get("/api/recent").get_json()["per_page"], 2)
+        html = c.get("/").get_data(as_text=True)
+        self.assertIn('name="idle_text_size" value="150"', html)
+        self.assertIn('name="idle_long_text" value="wrap" checked', html)
+
+    def test_recently_heard_details(self):
+        now = 10_000_000
+        for i, (title, adamid) in enumerate([("Song (Live)", "7"), ("Song", "7"), ("Other", "8"), ("Local", "")]):
+            app.history.append({"title": title, "artist": "Band", "album": "LP", "year": "1999", "genre": "Rock", "adamid": adamid, "time": now - 9 + i})
+        app.display.update({k: True for k in app.IDLE_DETAILS}, range="all")
+        answer = {"results": [{"trackId": 7, "trackTimeMillis": 61000, "trackNumber": 2, "trackCount": 9}]}
+        with mock.patch.dict(app.apple_details, clear=True), mock.patch.dict(app.apple_fill, busy=False, after=0.0), \
+                mock.patch.object(app, "_save_json") as save, mock.patch.object(app, "_get_json", return_value=answer) as get, \
+                mock.patch.object(app.stop_event, "wait", return_value=False), \
+                mock.patch.object(app.threading, "Thread", side_effect=lambda target, args, **kw: mock.Mock(start=lambda: target(*args))):
+            app.recent_items(now)                                 # has what's missing looked up, in one request
+            app.recent_items(now)
+            self.assertEqual([c.args[0].split("=")[1] for c in get.call_args_list], ["8,7"])
+            self.assertEqual(app.apple_details["8"], {})          # Apple doesn't have it: not asked again
+            self.assertEqual(save.call_args[0][0], "apple.json")
+            self.assertEqual([i["details"]["more"] for i in app.recent_items(now)],
+                             [["Rock", "Heard once"], ["Rock", "Heard once"], ["Rock", "Track 2 of 9", "1:01", "Heard 2 times"],
+                              ["Rock", "Track 2 of 9", "1:01", "Heard 2 times"]])
+            app.display["idle_albums"] = True
+            album = app.recent_items(now)[0]
+            self.assertEqual((album["title"], album["songs"], album["details"]),
+                             ("LP", 4, {"artist": "Band", "album": "", "year": "", "more": ["1999", "Rock"]}))
+            app.display["idle_albums"] = False
+            app.apple_details.clear()
+            get.side_effect = OSError("offline")
+            app.recent_items(now)
+            app.recent_items(now)
+            self.assertEqual(get.call_count, 2)                   # not again for a while
+            self.assertFalse(app.apple_fill["busy"])
+
+    def test_recently_heard_settings_saved_and_from_before(self):
+        state = {"long_text": "bounce", "show_artist": True}
+        with mock.patch.object(app, "_load_json", side_effect=lambda name, d: dict(state) if name == "state.json" else d):
+            app.load_persisted_state()
+            self.assertEqual(app.display["idle_long_text"], "bounce")        # it had the one for every screen
+            state.update(idle_long_text="wrap", idle_text_size=130, idle_rows=2, idle_album=False, idle_year=True)
+            app.load_persisted_state()
+            self.assertEqual([app.display[k] for k in ("long_text", "idle_long_text", "idle_text_size", "idle_rows", "idle_album", "idle_year")],
+                             ["bounce", "wrap", 130, 2, False, True])
+            for layout, grouped in (("coverflow", True), ("rows", False)):      # grouping was only for that layout
+                before = {"layout": layout, "flow_albums": True}
+                with mock.patch.object(app, "_load_json", side_effect=lambda name, d: dict(before) if name == "state.json" else d):
+                    app.load_persisted_state()
+                self.assertEqual((app.display["layout"], app.display["idle_albums"]), ("covers" if grouped else "rows", grouped))
+            state.update(idle_long_text="spin", idle_text_size=5, idle_rows=9)          # not valid: left as they are
+            app.load_persisted_state()
+            self.assertEqual([app.display[k] for k in ("idle_long_text", "idle_text_size", "idle_rows")], ["wrap", 130, 2])
 
     def test_cover_color_kept(self):
         c = app.app.test_client()
