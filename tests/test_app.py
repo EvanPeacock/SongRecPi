@@ -42,7 +42,7 @@ class Base(unittest.TestCase):
         app.art_colors.clear()
         app.current_track.update(title="-", artist="-", album_art="", updated=0, matched_at=0.0,
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
-        app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", song_layout="standard", art_side="left", long_text="wrap", text_size=100,
+        app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", idle_titles="inline", song_layout="standard", art_side="left", long_text="wrap", text_size=100,
                            show_artist=True, show_album=False, show_year=False, show_genre=False, show_track=False, show_length=False, show_heard=False,
                            visual="off", visual_bg=False, visual_swap=False, clear_art=False,
                            progress=True, colors="art", dark_only=False, flow_colors=False,
@@ -1536,6 +1536,30 @@ class FlowColorsTests(Base):
         html = c.get("/").get_data(as_text=True)
         self.assertIn('name="idle_text_size" value="150"', html)
         self.assertIn('name="idle_long_text" value="wrap" checked', html)
+
+    def test_display_page_sections(self):
+        c = app.app.test_client()
+        app.app.secret_key = b"x" * 32
+        app.auth.clear()
+        html = c.get("/").get_data(as_text=True)
+        order = ["sect-font", "sect-recent", "sect-recent-layout", "sect-recent-text", "sect-recent-colors",
+                 "sect-song", "sect-song-layout", "sect-song-text", "sect-song-colors", "sect-night"]
+        places = [html.index('id="%s"' % s) for s in order]
+        self.assertEqual(places, sorted(places))
+        font = html[places[0]:places[1]]
+        self.assertIn('name="font"', font)
+        self.assertIn('name="bold_text"', font)
+        self.assertNotIn('name="text_size"', font)
+        for name, section in (("idle_titles", 3), ("titles", 7), ("flow_colors", 4), ("colors", 8)):
+            self.assertIn('name="%s"' % name, html[places[section]:places[section + 1]])
+        c.post("/settings/display", data={"idle_titles": "hidden", "titles": "subtitle"})
+        d = c.get("/current").get_json()
+        self.assertEqual((d["titles"], d["idle"]["titles"]), ("subtitle", "hidden"))
+        c.post("/settings/display", data={"idle_titles": "sideways"})
+        self.assertEqual(app.display["idle_titles"], "hidden")       # a bad value changes nothing
+        with mock.patch.object(app, "_load_json", side_effect=lambda name, d: {"titles": "newline"} if name == "state.json" else d):
+            app.load_persisted_state()
+        self.assertEqual(app.display["idle_titles"], "newline")      # it had the one for both screens
 
     def test_recently_heard_details(self):
         now = 10_000_000

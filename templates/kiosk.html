@@ -226,6 +226,8 @@ body.has-recent.view-muted #recent { opacity:1; visibility:visible; }
     gap:8px;
     white-space:nowrap;
 }
+.rh-label.tight { letter-spacing:0.04em; }
+.rh-label.short .rh-range { display:none; }
 .rh-dots { display:inline-flex; gap:6px; }
 .rh-dots i { width:7px; height:7px; border-radius:50%; background:#444; }
 .rh-dots i.on { background:#bbb; }
@@ -727,6 +729,7 @@ function applyView() {
                  off ? 'offline' : 'listening';
     if (kind !== labelKind) {
         labelKind = kind;
+        requestAnimationFrame(fitHeader);          // the status is another length now
         document.getElementById('idle').innerHTML =
             kind === 'checking' ? '<span>Connecting to Wi-Fi…</span>' :
             kind === 'muted' ? '<span>' + MIC_OFF + 'Muted</span>' :
@@ -773,14 +776,14 @@ let insets = {t: 0, r: 0, b: 0, l: 0};
 let textScale = 1, visual = 'off', visBg = false, visSwap = false, clearArt = false;
 let titleMode = 'inline', songLayout = 'beside', artSide = 'left';
 let reflOn = true, singleBig = false, boldText = false;   // Display tab, applied by applyView()
-function setTitle(elem, title) {
+function setTitle(elem, title, mode = titleMode) {       // mode: "Parentheses in titles", the song screen's by default
     elem.textContent = '';
-    let [main, extra] = titleMode === 'inline' ? [title, ''] : splitTitle(title);
-    if (titleMode === 'hidden') extra = '';
+    let [main, extra] = mode === 'inline' ? [title, ''] : splitTitle(title);
+    if (mode === 'hidden') extra = '';
     elem.appendChild(document.createTextNode(main));
     if (extra) {
         const sub = document.createElement('span');
-        sub.className = 'paren-' + titleMode;
+        sub.className = 'paren-' + mode;
         sub.textContent = extra;
         elem.appendChild(sub);
     }
@@ -795,10 +798,7 @@ function render(data) {
         applyView();
         fitPanel();
     }
-    if (data.titles && data.titles !== titleMode) {
-        titleMode = data.titles;
-        if (recent.items && recent.items.length) drawRecent(false);
-    }
+    if (data.titles) titleMode = data.titles;        // part of trackId: the song is drawn again
     if (data.text_size && data.text_size / 100 !== textScale) {
         textScale = data.text_size / 100;
         fitPanel();
@@ -839,11 +839,12 @@ function render(data) {
     }
     if (data.idle) {
         labelStyle = data.idle.label || 'center';
-        const key = JSON.stringify([data.idle.text_size, data.idle.long_text, !!data.single_big]);
+        const key = JSON.stringify([data.idle.text_size, data.idle.long_text, data.idle.titles, !!data.single_big]);
         if (key !== idleKey) {
             idleKey = key;
             idleScale = (data.idle.text_size || 100) / 100;
             idleLong = data.idle.long_text || 'shrink';
+            idleTitles = data.idle.titles || 'inline';
             singleBig = !!data.single_big;
             applyView();
             if (recent.layout === 'covers') { setFlowInfo(); slideIdle(); }     // the covers stay as they are
@@ -1340,7 +1341,7 @@ function drawCanvas() {
 
 // ----- Recently Heard (idle screen) -----
 // Recently Heard's own text settings (render() keeps them current)
-let idleKey = '', idleScale = 1, idleLong = 'shrink';
+let idleKey = '', idleScale = 1, idleLong = 'shrink', idleTitles = 'inline';
 const RANGE_LABELS = {latest: '', hour: 'Past hour', day: 'Past day', week: 'Past week',
                       month: 'Past month', all: 'All time'};
 
@@ -1429,7 +1430,7 @@ function artEl(item) {
 // block in an element of its own (.rh-t, .rh-a, .rh-al, .rh-more), ready to be sized, cut short or slid.
 function metaEls(item, box) {
     const slides = oneLine(idleLong), rows = recent.layout === 'rows', lines = [];
-    const title = setTitle(el('div', 'rh-t'), item.title || ''), extra = title.querySelector('span'), main = el('div');
+    const title = setTitle(el('div', 'rh-t'), item.title || '', idleTitles), extra = title.querySelector('span'), main = el('div');
     if (item.songs) {                            // an album, with its number of songs
         const name = el('span', '', title.firstChild.textContent.trim());
         title.firstChild.remove();
@@ -1464,8 +1465,8 @@ function labelEl() {
     const label = el('div', 'rh-label');
     const range = RANGE_LABELS[recent.range];
     // "All time" isn't recent: that range gets its own heading.
-    label.appendChild(el('span', '', recent.range === 'all' ? 'All Songs Heard'
-                                     : 'Recently Heard' + (range ? ' · ' + range : '')));
+    const name = label.appendChild(el('span', 'rh-name', recent.range === 'all' ? 'All Songs Heard' : 'Recently Heard'));
+    if (range && recent.range !== 'all') name.appendChild(el('span', 'rh-range', ' · ' + range));
     const pages = pageCount();
     if (pages > 6) {
         label.appendChild(el('span', '', (recentPage + 1) + '/' + pages));
@@ -1497,7 +1498,25 @@ const IDLE_TEXT = {rows: [22.4, 0.75, 0.64, 0.56], single: [32, 0.55, 0.48, 0.42
 const ROW_GAP = 10;
 function fitIdle() {
     fitIdleText();
+    fitHeader();
     slideIdle();
+}
+// The header (top left) and the status (top right) share the top row. When they'd touch (a narrow
+// screen, a wide font, a long status like "Mic in use on the website"): the letters closer together,
+// then without the range ("· Past month"), then smaller.
+function fitHeader() {
+    const label = document.querySelector('#recentPage .cf-label'), status = document.querySelector('#idle span');
+    if (!label) return;
+    label.classList.remove('tight', 'short');
+    label.style.fontSize = '';
+    if (!document.body.classList.contains('label-bottom')) return;          // the status isn't up there
+    const room = () => status.getBoundingClientRect().left - label.getBoundingClientRect().left - 12 * PAGE_ZOOM;
+    const wide = () => label.getBoundingClientRect().width;
+    for (const step of ['tight', 'short']) {
+        if (wide() <= room()) return;
+        label.classList.add(step);
+    }
+    if (wide() > room() && room() > 0) label.style.fontSize = (parseFloat(getComputedStyle(label).fontSize) * room() / wide()).toFixed(2) + 'px';
 }
 // Every song's text as big as fits where the layout has it (at most "Text size"). The covers don't
 // move or shrink for it.

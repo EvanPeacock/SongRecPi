@@ -224,7 +224,7 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "idle_track": False, "idle_length": False, "idle_heard": False,
            "idle_albums": False,       # the songs of an album as one ("IGOR · 5 songs")
            "bold_text": False,         # artists, albums and labels in bold (thin fonts)
-           "titles": "inline", "song_layout": "beside", "long_text": "shrink", "visual": "off",
+           "titles": "inline", "idle_titles": "inline", "song_layout": "beside", "long_text": "shrink", "visual": "off",
            "art_side": "left",
            "show_artist": True, "show_album": True, "show_year": True, "show_genre": False,
            "show_track": False, "show_length": False, "show_heard": False,
@@ -304,6 +304,8 @@ def load_persisted_state():
         display["art_side"] = state["art_side"]
     if state.get("titles") in TITLE_MODES:
         display["titles"] = state["titles"]
+    if state.get("idle_titles", state.get("titles")) in TITLE_MODES:     # (one for both screens, before)
+        display["idle_titles"] = state.get("idle_titles", state.get("titles"))
     if state.get("long_text") in LONG_TEXT:
         display["long_text"] = state["long_text"]
     # (saved before Recently Heard had its own: it goes on with the one for every screen)
@@ -1666,7 +1668,7 @@ def unblock_song(index: int) -> bool:
 
 
 DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
-                   "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES,
+                   "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES, "idle_titles": TITLE_MODES,
                    "song_layout": SONG_LAYOUTS, "art_side": ART_SIDES, "long_text": LONG_TEXT, "text_size": TEXT_SIZES,
                    "idle_long_text": LONG_TEXT, "idle_text_size": TEXT_SIZES, "idle_rows": IDLE_ROWS,
                    "visual": VISUALS, "rotate": ROTATIONS, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
@@ -2221,7 +2223,7 @@ def current():
     # version picked in History, and every minute for a range that slides (Past hour...).
     slides = IDLE_RANGES.get(display["range"], 0) > 0
     data["idle"] = {"layout": display["layout"], "range": display["range"], "label": display["label"],
-                    "text_size": display["idle_text_size"], "long_text": display["idle_long_text"],
+                    "text_size": display["idle_text_size"], "long_text": display["idle_long_text"], "titles": display["idle_titles"],
                     "rev": "|".join(str(v) for v in (
                         display["layout"], display["range"], display["idle_rows"], display["idle_albums"], display["flow_shuffle"],
                         "".join(str(int(display[k])) for k in IDLE_DETAILS), count, last, data_rev, int(now // 60) if slides else 0))}
@@ -2257,6 +2259,7 @@ def settings_display():
     ok = set_display(layout=f.get("layout", display["layout"]), range=f.get("range", display["range"]),
                      label=f.get("label", display["label"]), colors=f.get("colors", display["colors"]),
                      font=f.get("font", display["font"]), titles=f.get("titles", display["titles"]),
+                     idle_titles=f.get("idle_titles", display["idle_titles"]),
                      song_layout=f.get("song_layout", display["song_layout"]),
                      art_side=f.get("art_side", display["art_side"]),
                      **{k: f.get(k) == "on" for k in SONG_DETAILS},

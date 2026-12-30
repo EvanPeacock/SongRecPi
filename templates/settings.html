@@ -446,7 +446,7 @@
 {%- endif -%}
 </svg>
 {%- endmacro %}
-{# Song Recognition and Recently Heard each have these: text size and long titles, and what shows #}
+{# Song Recognition and Recently Heard each have these, in their Text sections #}
 {% macro text_fit(size, long) %}
             <h3>Text size</h3>
             <div class="stepper">
@@ -466,6 +466,21 @@
             <label class="choice">
                 <input type="radio" name="{{ long }}" value="{{ value }}" {% if display[long] == value %}checked{% endif %}>
                 <span><b>{{ name }}</b>{{ desc }}</span>
+            </label>
+            {% endfor %}
+{% endmacro %}
+{% macro parentheses(name) %}
+            <h3>Parentheses in titles</h3>
+            <p>For a song like “Stylo (feat. Mos Def and Bobby Womack)”.</p>
+            {% for value, label, preview in [
+                ("inline", "Inline", "<b>Stylo (feat. Mos Def and Bobby Womack)</b>"),
+                ("newline", "New line", "<b>Stylo<br>feat. Mos Def and Bobby Womack</b>"),
+                ("subtitle", "Subtitle", "<b>Stylo</b><small>feat. Mos Def and Bobby Womack</small>"),
+                ("hidden", "Hidden", "<b>Stylo</b>"),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="{{ name }}" value="{{ value }}" {% if display[name] == value %}checked{% endif %}>
+                <span><b>{{ label }}</b><span class="title-preview">{{ preview|safe }}</span></span>
             </label>
             {% endfor %}
 {% endmacro %}
@@ -490,25 +505,9 @@
         <a class="link-btn" href="/display">{{ icon("expand") }}Show on this device</a>
         {{ title(device|replace("d", "D", 1) ~ " screen") }}
         <form method="POST" action="/settings/display" id="displayForm">
-            <details class="sect" id="sect-text">
-            <summary>Text<small></small>{{ icon("down") }}</summary>
+            <details class="sect" id="sect-font">
+            <summary>Font<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
-            <p>Text size and long titles here are for Song Recognition; Recently Heard has its own, in its section. The rest is for every screen.</p>
-            {{ text_fit("text_size", "long_text") }}
-            <h3>Parentheses in titles</h3>
-            <p>For a song like “Stylo (feat. Mos Def and Bobby Womack)”.</p>
-            {% for value, name, preview in [
-                ("inline", "Inline", "<b>Stylo (feat. Mos Def and Bobby Womack)</b>"),
-                ("newline", "New line", "<b>Stylo<br>feat. Mos Def and Bobby Womack</b>"),
-                ("subtitle", "Subtitle", "<b>Stylo</b><small>feat. Mos Def and Bobby Womack</small>"),
-                ("hidden", "Hidden", "<b>Stylo</b>"),
-            ] %}
-            <label class="choice">
-                <input type="radio" name="titles" value="{{ value }}" {% if display.titles == value %}checked{% endif %}>
-                <span><b>{{ name }}</b><span class="title-preview">{{ preview|safe }}</span></span>
-            </label>
-            {% endfor %}
-            <h3>Font</h3>
             <p>For everything on the {{ device }}'s screen. For the first few, your phone shows the closest font it has.</p>
             <div class="fonts">
                 {% for value, (name, stack) in fonts.items() %}
@@ -529,6 +528,9 @@
             <summary>Recently Heard<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
             <p>Shown when nothing has been heard for a while.</p>
+            <details class="sect" id="sect-recent-layout">
+            <summary>Layout<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
             {% for value, name, desc in [
                 ("rows", "Rows", "Two to four songs at a time in a list."),
                 ("single", "One at a time", "One song at a time, as big as the now-playing screen."),
@@ -542,18 +544,8 @@
                 <span><b>{{ name }}</b>{{ desc }}</span>
             </label>
             {% if value != "off" %}
-            {# This layout's own options, shown only while it's picked. The colors option is one
-               setting for every layout: it moves under the picked one. #}
+            {# This layout's own options, shown only while it's picked #}
             <div class="layout-subs" data-for="{{ value }}" {% if display.layout != value %}hidden{% endif %}>
-                {% if value == (display.layout if display.layout != "off" else "rows") %}
-                <label class="choice sub-choice" id="flowColorsOpt">
-                    <input type="checkbox" name="flow_colors" {% if display.flow_colors %}checked{% endif %}>
-                    {{ mini("flow_colors") }}
-                    <span><b>In the songs' colors</b>The background and text match the songs on screen, from the
-                        same source as Song Recognition (Colors, below). With several songs on screen
-                        the background blends from one song's color to the next.</span>
-                </label>
-                {% endif %}
                 {% if value == "rows" %}
                 <label class="field">Songs at a time
                     <select name="idle_rows">
@@ -606,15 +598,38 @@
                 <span><b>Group by album</b>Songs from the same album take one place together, with how many were heard, like
                     “IGOR · 5 songs”. In every layout.</span>
             </label>
+            </div>
+            </div>
+            </details>
+            <details class="sect" id="sect-recent-text">
+            <summary>Text<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
             {{ text_fit("idle_text_size", "idle_long_text") }}
             <p>In Rows, fewer songs at a time leave room for bigger text.</p>
+            {{ parentheses("idle_titles") }}
             {{ details("idle_") }}
             <p>A grouped album shows its artist, year and genre.</p>
             </div>
+            </details>
+            <details class="sect" id="sect-recent-colors">
+            <summary>Colors<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
+            <label class="choice" id="flowColorsOpt">
+                <input type="checkbox" name="flow_colors" {% if display.flow_colors %}checked{% endif %}>
+                {{ mini("flow_colors") }}
+                <span><b>In the songs' colors</b>The background and text match the songs on screen. With several songs on
+                    screen the background blends from one song's color to the next. Off: white text on black.</span>
+            </label>
+            <p>From the same source as Song Recognition: Shazam's colors or the album art's, under its Colors.</p>
+            </div>
+            </details>
             </div>
             </details>
             <details class="sect" id="sect-song">
             <summary>Song Recognition<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
+            <details class="sect" id="sect-song-layout">
+            <summary>Layout<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
             <h3>Layout</h3>
             {% for value, name, desc in [
@@ -643,8 +658,6 @@
                 <input type="checkbox" name="clear_art" {% if display.clear_art %}checked{% endif %}>
                 <span><b>Transparent album art</b>Lets a little of the background show through the cover.</span>
             </label>
-            {{ details("show_") }}
-            <p>The less you show, the bigger the title can be.</p>
             <h3>Progress bar</h3>
             <label class="choice">
                 <input type="checkbox" name="progress" {% if display.progress %}checked{% endif %}>
@@ -696,7 +709,18 @@
                 document.addEventListener('DOMContentLoaded', sync);
             })();
             </script>
-            <details class="sect" id="sect-colors">
+            </div>
+            </details>
+            <details class="sect" id="sect-song-text">
+            <summary>Text<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
+            {{ text_fit("text_size", "long_text") }}
+            {{ parentheses("titles") }}
+            {{ details("show_") }}
+            <p>The less you show, the bigger the title can be.</p>
+            </div>
+            </details>
+            <details class="sect" id="sect-song-colors">
             <summary>Colors<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
             {% for value, name, desc, flag, flag_name, flag_desc in [
@@ -1710,22 +1734,23 @@
             document.getElementById('rangeOpts').style.display = off ? 'none' : '';
             var picked = displayForm.querySelector('input[name=layout]:checked');
             displayForm.querySelectorAll('.layout-subs').forEach(function (box) {
-                var on = !!picked && box.dataset.for === picked.value;
-                box.hidden = !on;
-                if (on) box.insertBefore(document.getElementById('flowColorsOpt'), box.firstChild);
+                box.hidden = !picked || box.dataset.for !== picked.value;
             });
+            el('sect-recent-text').hidden = el('sect-recent-colors').hidden = off;    // nothing to size or color
         }
         // The current choice beside each section's name, and in the menu.
         function syncValues() {
             function picked(name) { return displayForm.querySelector('input[name=' + name + ']:checked').closest('label').querySelector('b').textContent; }
             var night = el('nightMode');
             function size(name) { var v = displayForm.elements[name].value; return v === '100' ? '' : ', ' + v + '%'; }
-            var recent = picked('layout');
-            var values = {recent: recent + (recent === 'Off' ? '' : size('idle_text_size')), song: picked('song_layout'), colors: picked('colors'), text: picked('font') + size('text_size'),
+            var recent = picked('layout'), song = picked('song_layout'), colored = displayForm.elements.flow_colors.checked;
+            var values = {recent: recent, 'recent-layout': recent, 'recent-text': picked('idle_long_text') + size('idle_text_size'), 'recent-colors': colored ? "Songs' colors" : 'Black',
+                          song: song, 'song-layout': song, 'song-text': picked('long_text') + size('text_size'), 'song-colors': picked('colors'),
+                          font: picked('font') + (displayForm.elements.bold_text.checked ? ', bold' : ''),
                           night: night.options[night.selectedIndex].text,
                           rotate: el('rotate').options[el('rotate').selectedIndex].text};
             for (var k in values) document.querySelector('#sect-' + k + ' > summary small').textContent = values[k];
-            el('val-display').textContent = recent + ', ' + values.song.toLowerCase();
+            el('val-display').textContent = recent + ', ' + song.toLowerCase();
         }
         syncValues();
         displayForm.addEventListener('change', function () {
