@@ -1402,7 +1402,30 @@ def start_filter() -> bool:
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     threading.Thread(target=levels.read, args=(filter_proc,), name="levels", daemon=True).start()
     levels.ask()
+    if not filter_playing(filter_proc):
+        log.warning("Noise filter: its sound hadn't started after %d s; songrec starts anyway.", FILTER_START_SECS)
     return True
+
+
+FILTER_START_SECS = 8
+
+
+def filter_playing(proc: subprocess.Popen, secs: float = FILTER_START_SECS) -> bool:
+    """Wait until micfilter.py plays into its virtual card. songrec has to open the card after that:
+    opened first, the card goes at songrec's tiny buffer, which then overflows with every one of the
+    filter's much bigger chunks, over and over, so songrec hears nothing at all (and says nothing)."""
+    status = os.path.join(ASOUND_DIR, micfilter.CARD, "pcm0p", "sub0", "status")
+    end = time.monotonic() + secs
+    while True:
+        try:
+            with open(status) as f:
+                if f.read().startswith("state: RUNNING"):
+                    return True
+        except OSError:
+            pass
+        if proc.poll() is not None or stop_event.is_set() or time.monotonic() > end:
+            return False
+        time.sleep(0.1)
 
 
 def stop_filter():

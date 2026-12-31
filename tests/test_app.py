@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -879,6 +880,27 @@ class NoiseFilterTests(Base):
             self.assertEqual(app.songrec_device_args("--list-devices"), [])
             with mock.patch.object(app, "filter_proc", mock.Mock()):
                 self.assertEqual(app.songrec_device_args("--list-devices"), ["--audio-device", app.FILTER_DEVICE])
+
+    def test_songrec_waits_for_the_filter(self):
+        with tempfile.TemporaryDirectory() as d:
+            sub = os.path.join(d, micfilter.CARD, "pcm0p", "sub0")
+            os.makedirs(sub)
+            proc = mock.Mock(**{"poll.return_value": None})
+            with mock.patch.object(app, "ASOUND_DIR", d):
+                with open(os.path.join(sub, "status"), "w") as f:
+                    f.write("closed\n")
+                threading.Timer(0.3, lambda: open(os.path.join(sub, "status"), "w").write("state: RUNNING\nowner_pid : 9\n")).start()
+                started = time.monotonic()
+                self.assertTrue(app.filter_playing(proc, secs=5))
+                self.assertGreater(time.monotonic() - started, 0.25)        # it waited for it
+                proc.poll.return_value = 1                                   # it's gone: no waiting
+                with open(os.path.join(sub, "status"), "w") as f:
+                    f.write("closed\n")
+                self.assertFalse(app.filter_playing(proc, secs=5))
+                proc.poll.return_value = None
+                started = time.monotonic()
+                self.assertFalse(app.filter_playing(proc, secs=0.3))          # not forever
+                self.assertLess(time.monotonic() - started, 1)
 
     def test_without_the_card_songrec_gets_the_mic(self):
         app.mic_filter.update(on=True, tones=[], time=1)
