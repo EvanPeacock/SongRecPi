@@ -98,6 +98,7 @@ SONG_END_GRACE = 45     # the screen goes idle this long after a song's known en
 MATCH_LAG = float(os.environ.get("MATCH_LAG", "14"))
 # Idle screen ("Recently Heard"): layout -> songs per page, and how far back to cycle.
 IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "covers": 1, "off": 1}
+FLOW_TEXT = ("below", "above")   # Covers: the song's text under the covers, or over them
 COVERS_LATEST = 12   # Covers on "latest": enough covers for a good loop
 IDLE_LABELS = ("center", "bottom")   # "Listening..." when Recently Heard is off
 # Night: between two times (the Pi's clock) the screen dims or goes dark; a tap brings it back
@@ -127,9 +128,12 @@ DETAILS = ("artist", "album", "year", "genre", "track", "length", "heard")
 SONG_DETAILS = tuple("show_" + d for d in DETAILS)
 IDLE_DETAILS = tuple("idle_" + d for d in DETAILS)
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
+# How Apple's palette is used: as it comes, background and title changing places, or (with the
+# visualization in the background) the darkest of its colors behind and the lightest in the bars
+COLOR_STYLES = ("normal", "reversed", "smart")
 DISPLAY_FLAGS = SONG_DETAILS + IDLE_DETAILS + (
                  "progress", "dark_only", "flow_colors", "flow_reflections",
-                 "single_big", "bold_text", "visual_bg", "visual_swap", "clear_art", "idle_albums", "flow_shuffle")   # the yes/no display settings
+                 "single_big", "bold_text", "visual_bg", "clear_art", "idle_albums", "flow_shuffle")   # the yes/no display settings
 # Fonts for the Pi's screen. The first seven are on Raspberry Pi OS already (install.sh adds any
 # Lite lacks); the rest of each of their stacks is for a phone previewing them on the settings
 # page. The others come with SongRecPi (fonts/, served from /fonts), so a phone shows them too.
@@ -214,8 +218,10 @@ muted = False
 display = {"layout": "rows", "range": "week", "label": "center",   # idle screen (settings page)
            "colors": "shazam", "font": "classic", "progress": True,
            "dark_only": False,   # Shazam colors: a light background swaps with the text color
+           "color_style": "normal",    # Shazam colors: COLOR_STYLES
            "flow_colors": False,  # Recently Heard in the songs' colors (Shazam's or the art's)
            "flow_reflections": True,   # Covers: the covers' reflections
+           "flow_text": "below",       # Covers: where the song's text goes (FLOW_TEXT)
            "flow_shuffle": False,      # Covers: in random order, not newest first
            "single_big": False,        # One at a time: the cover as tall as the screen
            "idle_rows": 3,             # Rows: this many songs at a time
@@ -230,7 +236,6 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "show_track": False, "show_length": False, "show_heard": False,
            "clear_art": False,         # song screen: the cover slightly see-through
            "visual_bg": False,         # the visualization as the whole background, in two colors
-           "visual_swap": False,       # ...with its two colors changing places
            "text_size": 100,           # the text on the song screen, in percent (at most, when it shrinks to fit)
            "rotate": 0,                # a key of ROTATIONS
            "night": "off", "night_start": "23:00", "night_end": "07:00"}
@@ -295,7 +300,7 @@ def load_persisted_state():
     if state and "show_artist" not in state:
         # Saved before the song screen's layouts: it goes on showing the title and artist only.
         # The background visualization's colors changed places then, so everyone starts from there.
-        state.update(show_album=False, show_year=False, visual_swap=False)
+        state.update(show_album=False, show_year=False, visual_swap=False, color_style="normal")
         if state.get("song_layout") == "big":
             state["song_layout"] = "beside"
     if state.get("song_layout") in SONG_LAYOUTS:
@@ -318,9 +323,14 @@ def load_persisted_state():
     if state.get("visual") in VISUALS:
         display["visual"] = state["visual"]
     display["visual_bg"] = state.get("visual_bg") is True
-    display["visual_swap"] = state.get("visual_swap") is True
+    # (before Color style: "Reverse colors", for the background visualization only)
+    style = state.get("color_style", "reversed" if state.get("visual_swap") is True else "normal")
+    if style in COLOR_STYLES:
+        display["color_style"] = style
     display["clear_art"] = state.get("clear_art") is True
     display["idle_albums"] = state.get("idle_albums") is True
+    if state.get("flow_text") in FLOW_TEXT:
+        display["flow_text"] = state["flow_text"]
     display["flow_shuffle"] = state.get("flow_shuffle") is True
     if state.get("text_size") in TEXT_SIZES:
         display["text_size"] = state["text_size"]
@@ -1265,7 +1275,7 @@ def filter_state() -> Dict[str, Any]:
 
 
 def in_background() -> bool:
-    """Is the visualization the song screen's background? Its two colors are set by "Reverse colors"
+    """Is the visualization the song screen's background? Its two colors are set by "Color style"
     then, so "Dark backgrounds only" doesn't count. (With "Full screen" the cover is the background.)"""
     return display["visual_bg"] and display["visual"] != "off" and display["song_layout"] != "full"
 
@@ -1670,7 +1680,7 @@ def unblock_song(index: int) -> bool:
 DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_LABELS,
                    "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES, "idle_titles": TITLE_MODES,
                    "song_layout": SONG_LAYOUTS, "art_side": ART_SIDES, "long_text": LONG_TEXT, "text_size": TEXT_SIZES,
-                   "idle_long_text": LONG_TEXT, "idle_text_size": TEXT_SIZES, "idle_rows": IDLE_ROWS,
+                   "idle_long_text": LONG_TEXT, "idle_text_size": TEXT_SIZES, "idle_rows": IDLE_ROWS, "flow_text": FLOW_TEXT, "color_style": COLOR_STYLES,
                    "visual": VISUALS, "rotate": ROTATIONS, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
                    "night_end": NIGHT_TIMES}
 
@@ -2199,7 +2209,7 @@ def current():
     data["details"] = song_details(data)
     data["long_text"] = display["long_text"]
     data["visual"], data["visual_bg"] = display["visual"], in_background()
-    data["visual_swap"], data["clear_art"] = display["visual_swap"], display["clear_art"]
+    data["color_style"], data["clear_art"] = display["color_style"], display["clear_art"]
     data["text_size"] = display["text_size"]
     data["rotate"] = display["rotate"]
     data["page"] = PAGE_ID
@@ -2224,6 +2234,7 @@ def current():
     slides = IDLE_RANGES.get(display["range"], 0) > 0
     data["idle"] = {"layout": display["layout"], "range": display["range"], "label": display["label"],
                     "text_size": display["idle_text_size"], "long_text": display["idle_long_text"], "titles": display["idle_titles"],
+                    "flow_text": display["flow_text"],
                     "rev": "|".join(str(v) for v in (
                         display["layout"], display["range"], display["idle_rows"], display["idle_albums"], display["flow_shuffle"],
                         "".join(str(int(display[k])) for k in IDLE_DETAILS), count, last, data_rev, int(now // 60) if slides else 0))}
@@ -2265,11 +2276,13 @@ def settings_display():
                      **{k: f.get(k) == "on" for k in SONG_DETAILS},
                      long_text=f.get("long_text", display["long_text"]),
                      visual=f.get("visual", display["visual"]), visual_bg=f.get("visual_bg") == "on",
-                     visual_swap=f.get("visual_swap") == "on", clear_art=f.get("clear_art") == "on",
+                     clear_art=f.get("clear_art") == "on",
                      text_size=f.get("text_size", display["text_size"], type=int),
                      idle_text_size=f.get("idle_text_size", display["idle_text_size"], type=int),
                      idle_long_text=f.get("idle_long_text", display["idle_long_text"]),
                      idle_rows=f.get("idle_rows", display["idle_rows"], type=int),
+                     flow_text=f.get("flow_text", display["flow_text"]),
+                     color_style=f.get("color_style", display["color_style"]),
                      **{k: f.get(k) == "on" for k in IDLE_DETAILS},
                      progress=f.get("progress") == "on",
                      # (the form leaves it out while the visualization is the background)

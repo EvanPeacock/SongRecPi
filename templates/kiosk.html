@@ -283,6 +283,9 @@ body.layout-covers #recent { justify-content:flex-start; inset:0; padding:calc(4
            margin-top:2px; transition:opacity .4s ease-in-out;
            position:relative; z-index:1; }          /* over the reflections, which reach down behind it */
 .cf-info.out { opacity:0; }
+/* "Song text: Above the covers": first, and down against them. Its height is fixed by fitIdleText(). */
+body.flow-text-above .cf-info { order:-1; display:flex; flex-direction:column; justify-content:flex-end; margin:0 0 4px; }
+body.flow-text-above .cf-info > * { flex:none; }
 /* Up to four lines (title, its parentheses, artist, album) in the 80 px under the covers: tight */
 .cf-info .paren-subtitle { line-height:1.2; margin-top:0.1em; }
 .cf-count { white-space:nowrap; }
@@ -716,7 +719,7 @@ function applyView() {
         (noMic ? ' no-mic' : '') + (micBusy ? ' mic-busy' : '') +
         (progressOn ? ' has-progress' : '') +
         (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
-        (flowColors.on ? ' flow-colors' : '') + (singleBig ? ' single-big' : '') +
+        (flowColors.on ? ' flow-colors' : '') + (singleBig ? ' single-big' : '') + (flowAbove ? ' flow-text-above' : '') +
         (boldText ? ' bold-text' : '') + (nightShown() ? ' night-' + night : '') +
         ' song-' + songLayout + (visual === 'off' ? '' : ' vis-on') + (visBg ? ' vis-bg' + (visual === 'dots' && !dotsPaint ? ' vis-dots' : '') : '') + (clearArt ? ' clear-art' : '');
     if (document.body.className !== cls) {                                 // every poll: only when it changes
@@ -773,7 +776,7 @@ function applyFont(stack) {
 }
 
 let insets = {t: 0, r: 0, b: 0, l: 0};
-let textScale = 1, visual = 'off', visBg = false, visSwap = false, clearArt = false;
+let textScale = 1, visual = 'off', visBg = false, clearArt = false;
 let titleMode = 'inline', songLayout = 'beside', artSide = 'left';
 let reflOn = true, singleBig = false, boldText = false;   // Display tab, applied by applyView()
 function setTitle(elem, title, mode = titleMode) {       // mode: "Parentheses in titles", the song screen's by default
@@ -816,7 +819,6 @@ function render(data) {
         visTimes = [];
     }
     if (!!data.clear_art !== clearArt) { clearArt = !clearArt; applyView(); }
-    visSwap = visBg && !!data.visual_swap;       // these two are part of trackId: the song is drawn again
     if ((data.flow_reflections !== false) !== reflOn) {
         reflOn = !reflOn;
         flowCovers.forEach(drawCover);
@@ -829,22 +831,24 @@ function render(data) {
         fitIdle();
     }
     const settling = Date.now() - lastTap < TAP_SETTLE && data.muted !== expectMuted;
-    const flowKey = !!data.flow_colors + '|' + data.colors + '|' + data.dark_only;
+    const flowKey = !!data.flow_colors + '|' + data.colors + '|' + data.dark_only + '|' + data.color_style;
     if (flowKey !== flowColors.key) {
         flowColors.key = flowKey;
         flowColors.on = !!data.flow_colors;
         flowColors.mode = data.colors;
         flowColors.darkOnly = !!data.dark_only;
+        flowColors.style = data.color_style;
         applyFlowColors();
     }
     if (data.idle) {
         labelStyle = data.idle.label || 'center';
-        const key = JSON.stringify([data.idle.text_size, data.idle.long_text, data.idle.titles, !!data.single_big]);
+        const key = JSON.stringify([data.idle.text_size, data.idle.long_text, data.idle.titles, data.idle.flow_text, !!data.single_big]);
         if (key !== idleKey) {
             idleKey = key;
             idleScale = (data.idle.text_size || 100) / 100;
             idleLong = data.idle.long_text || 'shrink';
             idleTitles = data.idle.titles || 'inline';
+            flowAbove = data.idle.flow_text === 'above';
             singleBig = !!data.single_big;
             applyView();
             if (recent.layout === 'covers') { setFlowInfo(); slideIdle(); }     // the covers stay as they are
@@ -910,7 +914,7 @@ function drawProgress(data, songId) {
 function applyColors(data, art) {
     const joe = data.colors === 'shazam' && data.joecolor && data.joecolor.b ? data.joecolor : null;
     if (joe || data.art_color || !art) colorToken++;      // drop any in-flight sampling of the cover
-    if (joe) setSongColors(joeColors(joe, data.dark_only));
+    if (joe) setSongColors(joeColors(joe, data.dark_only, data.color_style, visBg));
     else if (data.art_color) setArtColors(data.art_color);          // worked out before
     else if (art) extractAndApplyDominantColor(art, data.art_key);
     else setSongColors({base: '#202020', bg: '', p: '#ffffff', s: '#ffffff'});
@@ -930,7 +934,7 @@ function setSongColors(c) {
     const own = {bg: c.base, p: c.p, s: readable(c.s, c.base)};
     const other = ownColor(c.s, c.p) ? {bg: c.p, p: readable(c.s, c.p), s: readable(c.base, c.p)}
                                      : {bg: c.p, p: readable(c.base, c.p), s: readable(mixHex(c.base, c.p, 0.2), c.p)};
-    const [below, over] = visSwap ? [own, other] : [other, own];
+    const [below, over] = c.reversed ? [own, other] : [other, own];
     use('song', below);
     setBackground(below.bg);
     use('over', over);
@@ -996,7 +1000,7 @@ function preloadArt(url) {
 function trackId(data) {
     // art_id, not album_art: the cover's link turning into its saved copy on the Pi isn't a new song.
     return (data.title || '-') + '|' + (data.artist || '-') + '|' + (data.art_id || data.album_art || '') + '|' + data.colors +
-           '|' + JSON.stringify(data.joecolor || {}) + '|' + data.dark_only + '|' + visBg + '|' + visSwap + '|' + titleMode + '|' + longText;
+           '|' + JSON.stringify(data.joecolor || {}) + '|' + data.dark_only + '|' + visBg + '|' + data.color_style + '|' + titleMode + '|' + longText;
 }
 function renderTrack(data) {
     const newId = trackId(data);
@@ -1341,7 +1345,7 @@ function drawCanvas() {
 
 // ----- Recently Heard (idle screen) -----
 // Recently Heard's own text settings (render() keeps them current)
-let idleKey = '', idleScale = 1, idleLong = 'shrink', idleTitles = 'inline';
+let idleKey = '', idleScale = 1, idleLong = 'shrink', idleTitles = 'inline', flowAbove = false;
 const RANGE_LABELS = {latest: '', hour: 'Past hour', day: 'Past day', week: 'Past week',
                       month: 'Past month', all: 'All time'};
 
@@ -1536,6 +1540,10 @@ function fitIdleText() {
         const info = boxes[0];
         if (up) {
             room = Math.min(96 * Math.max(1, idleScale), H - info.previousSibling.getBoundingClientRect().height / PAGE_ZOOM - 32);
+            info.style.height = room + 'px';
+        } else if (flowAbove) {           // what's left over the covers, the same whatever the song
+            const box = document.getElementById('recent'), pad = parseFloat(getComputedStyle(box).paddingTop) + parseFloat(getComputedStyle(box).paddingBottom);
+            room = Math.max(40, box.clientHeight - pad - document.querySelector('.cf-stage').offsetHeight * (parseFloat(getComputedStyle(document.querySelector('.cf-stage')).zoom) || 1) - 14);
             info.style.height = room + 'px';
         } else {
             info.style.height = '';
@@ -1782,7 +1790,7 @@ function artFlowColors(item) {
 }
 function itemColors(item) {
     const joe = item.joecolor && item.joecolor.b ? item.joecolor : null;
-    return (flowColors.mode === 'shazam' && joe ? Promise.resolve(joeColors(joe, flowColors.darkOnly)) : artFlowColors(item))
+    return (flowColors.mode === 'shazam' && joe ? Promise.resolve(joeColors(joe, flowColors.darkOnly, flowColors.style)) : artFlowColors(item))
         .then(c => c || PLAIN_COLORS);
 }
 function shownItems() {

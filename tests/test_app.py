@@ -44,10 +44,10 @@ class Base(unittest.TestCase):
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
         app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", idle_titles="inline", song_layout="standard", art_side="left", long_text="wrap", text_size=100,
                            show_artist=True, show_album=False, show_year=False, show_genre=False, show_track=False, show_length=False, show_heard=False,
-                           visual="off", visual_bg=False, visual_swap=False, clear_art=False,
+                           visual="off", visual_bg=False, color_style="normal", clear_art=False,
                            progress=True, colors="art", dark_only=False, flow_colors=False,
                            flow_reflections=True, idle_albums=False, flow_shuffle=False, rotate=0, single_big=False, bold_text=False,
-                           idle_rows=3, idle_text_size=100, idle_long_text="shrink", idle_artist=True, idle_album=True, idle_year=False,
+                           idle_rows=3, flow_text="below", idle_text_size=100, idle_long_text="shrink", idle_artist=True, idle_album=True, idle_year=False,
                            idle_genre=False, idle_track=False, idle_length=False, idle_heard=False,
                            night="off", night_start="23:00", night_end="07:00")
         app.muted = False
@@ -83,12 +83,15 @@ class SongDetailsTests(Base):
         with mock.patch.object(app, "_load_json", side_effect=lambda name, d: dict(old) if name == "state.json" else d):
             app.display.update(show_album=True, show_year=True)
             app.load_persisted_state()
-            self.assertEqual([app.display[k] for k in ("song_layout", "visual_swap", "long_text", "show_artist", "show_album", "show_year")],
-                             ["beside", False, "loop", True, False, False])
+            self.assertEqual([app.display[k] for k in ("song_layout", "color_style", "long_text", "show_artist", "show_album", "show_year")],
+                             ["beside", "normal", "loop", True, False, False])
             old.update(song_layout="fade", visual_swap=True, show_artist=False, show_album=True)       # saved since
             app.load_persisted_state()
-            self.assertEqual([app.display[k] for k in ("song_layout", "visual_swap", "show_artist", "show_album")],
-                             ["fade", True, False, True])
+            self.assertEqual([app.display[k] for k in ("song_layout", "color_style", "show_artist", "show_album")],
+                             ["fade", "reversed", False, True])        # "Reverse colors" is Color style: Reversed now
+            old["color_style"] = "smart"
+            app.load_persisted_state()
+            self.assertEqual(app.display["color_style"], "smart")
 
 
 class ParseTests(Base):
@@ -805,11 +808,14 @@ class NoiseFilterTests(Base):
             self.assertFalse(app.app.test_client().get("/current").get_json()["dark_only"])
             app.display["visual"] = "off"
             self.assertTrue(app.app.test_client().get("/current").get_json()["dark_only"])
-            app.app.test_client().post("/settings/display", data={"visual": "bars", "visual_bg": "on", "visual_swap": "on", "clear_art": "on"})
+            app.app.test_client().post("/settings/display", data={"visual": "bars", "visual_bg": "on", "color_style": "smart", "clear_art": "on"})
             self.assertTrue(app.app.test_client().get("/current").get_json()["clear_art"])
-            self.assertTrue(app.display["dark_only"] and app.display["visual_swap"])       # kept for later
+            self.assertTrue(app.display["dark_only"])       # kept for later
+            self.assertEqual(app.app.test_client().get("/current").get_json()["color_style"], "smart")
             app.app.test_client().post("/settings/display", data={"visual": "wave"})
-            self.assertFalse(app.display["dark_only"] or app.display["visual_swap"])
+            self.assertFalse(app.display["dark_only"])
+            self.assertEqual(app.display["color_style"], "smart")     # whatever the visualization
+            self.assertFalse(app.set_display(color_style="upside-down"))
             app.set_display(visual="wave", visual_bg=True, song_layout="full")      # the cover is the background there
             self.assertFalse(c.get("/current").get_json()["visual_bg"])
             app.set_display(song_layout="fade")
@@ -1555,6 +1561,14 @@ class FlowColorsTests(Base):
         c.post("/settings/display", data={"idle_titles": "hidden", "titles": "subtitle"})
         d = c.get("/current").get_json()
         self.assertEqual((d["titles"], d["idle"]["titles"]), ("subtitle", "hidden"))
+        c.post("/settings/display", data={"layout": "covers", "flow_text": "above"})
+        self.assertEqual(c.get("/current").get_json()["idle"]["flow_text"], "above")
+        self.assertIn('value="above" selected', c.get("/").get_data(as_text=True))
+        self.assertFalse(app.set_display(flow_text="beside"))
+        with mock.patch.object(app, "_load_json", side_effect=lambda name, d: {"flow_text": "above"} if name == "state.json" else d):
+            app.display["flow_text"] = "below"
+            app.load_persisted_state()
+        self.assertEqual(app.display["flow_text"], "above")
         c.post("/settings/display", data={"idle_titles": "sideways"})
         self.assertEqual(app.display["idle_titles"], "hidden")       # a bad value changes nothing
         with mock.patch.object(app, "_load_json", side_effect=lambda name, d: {"titles": "newline"} if name == "state.json" else d):

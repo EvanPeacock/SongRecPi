@@ -277,6 +277,7 @@
         .title-preview b { font-size: 15px; color: #eee; }
         .title-preview small { display: block; font-size: 12px; color: #aaa; }
         .sub-choice { margin-left: 28px; }
+        .sub-head { margin-top: 10px; margin-bottom: 2px; font-weight: 600; }
         /* Little drawings of each screen option (800x480 is 5:3) */
         svg.mini { width: 70px; height: 42px; flex-shrink: 0; border-radius: 4px; background: #000; border: 1px solid #333; }
         svg.mini .a { fill: #5a5a5a; }
@@ -559,6 +560,11 @@
                     <span><b>Big art</b>The album art as tall as the screen allows, on the left; the song beside it.</span>
                 </label>
                 {% elif value == "covers" %}
+                <label class="field">Song text
+                    <select name="flow_text">
+                        {% for v, name in [("below", "Below the covers"), ("above", "Above the covers")] %}<option value="{{ v }}" {% if display.flow_text == v %}selected{% endif %}>{{ name }}</option>{% endfor %}
+                    </select>
+                </label>
                 <label class="choice sub-choice">
                     <input type="checkbox" name="flow_shuffle" {% if display.flow_shuffle %}checked{% endif %}>
                     <span><b>Shuffle</b>In a random order, a new one after each listening session. Off: newest to oldest.</span>
@@ -683,10 +689,6 @@
                 <span><b>Show in background</b>Fills the whole screen in the song's two colors, split along the bars,
                     the dots, the hills or the wave. The text switches color where they meet.</span>
             </label>
-            <label class="choice sub-choice" id="visualSwap">
-                <input type="checkbox" name="visual_swap" {% if display.visual_swap %}checked{% endif %}>
-                <span><b>Reverse colors</b>The two colors change places.</span>
-            </label>
             <script>
             (() => {
                 // "Dark backgrounds only" is off while the visualization is the background, and comes back as it was.
@@ -698,7 +700,6 @@
                     const off = document.querySelector('input[name="visual"]:checked').value === 'off' || layout === 'full', full = !off && bg.checked;
                     document.getElementById('artSide').hidden = document.getElementById('clearArt').hidden = layout === 'full' || layout === 'text';
                     box.hidden = off;
-                    document.getElementById('visualSwap').hidden = !full;
                     const only = document.querySelector('input[name="dark_only"]');
                     if (full && dark === null) { dark = only.checked; only.checked = false; }
                     if (!full && dark !== null) { only.checked = dark; dark = null; }
@@ -737,6 +738,19 @@
                 <input type="checkbox" name="{{ flag }}" {% if display[flag] %}checked{% endif %}>
                 <span><b>{{ flag_name }}</b>{{ flag_desc }}</span>
             </label>
+            {% endif %}
+            {% if value == "shazam" %}
+            <p class="sub-choice sub-head" data-for-colors="shazam">Color style</p>
+            {% for style, style_name, style_desc in [
+                ("normal", "Normal", "Apple's background, with its text colors."),
+                ("reversed", "Reversed", "The background and the title's color change places, with the visualization in the background too."),
+                ("smart", "Smart", "Like Normal. With the visualization in the background, the darkest of all the song's colors goes above the bars, dots, hills or wave and the lightest into them."),
+            ] %}
+            <label class="choice sub-choice" data-for-colors="shazam">
+                <input type="radio" name="color_style" value="{{ style }}" {% if display.color_style == style %}checked{% endif %}>
+                <span><b>{{ style_name }}</b>{{ style_desc }}</span>
+            </label>
+            {% endfor %}
             {% endif %}
             {% endfor %}
             <script>
@@ -1657,7 +1671,7 @@
         }
         window.addEventListener('resize', drawBarText);
         function songColors(d) {     // {bg, p, s}, or null for the bar's own
-            if (d.colors === 'shazam' && d.joecolor && d.joecolor.b) return joeColors(d.joecolor, d.dark_only);
+            if (d.colors === 'shazam' && d.joecolor && d.joecolor.b) return joeColors(d.joecolor, d.dark_only, d.color_style);
             if (!d.art_color) return null;
             var c = hexColors(d.art_color);
             if (d.panel === false) return c;
@@ -1745,7 +1759,7 @@
             function size(name) { var v = displayForm.elements[name].value; return v === '100' ? '' : ', ' + v + '%'; }
             var recent = picked('layout'), song = picked('song_layout'), colored = displayForm.elements.flow_colors.checked;
             var values = {recent: recent, 'recent-layout': recent, 'recent-text': picked('idle_long_text') + size('idle_text_size'), 'recent-colors': colored ? "Songs' colors" : 'Black',
-                          song: song, 'song-layout': song, 'song-text': picked('long_text') + size('text_size'), 'song-colors': picked('colors'),
+                          song: song, 'song-layout': song, 'song-text': picked('long_text') + size('text_size'), 'song-colors': picked('colors') + (picked('colors') === 'From Shazam' && picked('color_style') !== 'Normal' ? ', ' + picked('color_style').toLowerCase() : ''),
                           font: picked('font') + (displayForm.elements.bold_text.checked ? ', bold' : ''),
                           night: night.options[night.selectedIndex].text,
                           rotate: el('rotate').options[el('rotate').selectedIndex].text};

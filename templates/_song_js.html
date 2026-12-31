@@ -32,15 +32,31 @@ function mixHex(a, b, t) {
 // "Dark backgrounds only": a background brighter than this swaps with the title color.
 const DARK_ONLY_LUM = 0.4;
 
-// Apple's palette from Shazam: background, title and artist.
-function joeColors(joe, darkOnly) {
+// Apple's palette from Shazam: background, title and artist. style is "Color style" (normal, reversed,
+// smart); inBg: the visualization is the background, where setSongColors() uses both sides of the
+// colors, so Reversed puts them the other way round there and Smart picks its own.
+function joeColors(joe, darkOnly, style, inBg) {
     let bg = joe.b, title = joe.p || '#ffffff', artist = joe.s || title;
-    if (darkOnly && luminance(bg) > DARK_ONLY_LUM && luminance(title) < luminance(bg)) {
-        // The title color becomes the background, the old background the title, and the artist a
-        // slightly softer version of it (Apple's other text colors are dark here).
-        [bg, title, artist] = [title, bg, mixHex(bg, title, 0.2)];
+    // The title color becomes the background, the old background the title, and the artist a
+    // slightly softer version of it (Apple's other text colors are like the background now).
+    const swap = () => { [bg, title, artist] = [title, bg, mixHex(bg, title, 0.2)]; };
+    if (style === 'reversed' && !inBg) swap();
+    if (darkOnly && luminance(bg) > DARK_ONLY_LUM && luminance(title) < luminance(bg)) swap();
+    const c = {base: bg, bg: 'linear-gradient(135deg,' + shade(bg, -18) + ',' + bg + ')', p: title, s: artist};
+    if (inBg && style === 'reversed') c.reversed = true;
+    if (inBg && style === 'smart') {
+        // The darkest of all of Apple's colors above the bars (setSongColors() puts base there), the
+        // lightest in them; the artist takes another color of the song's where one stands out
+        const all = [...new Set(['b', 'p', 's', 't', 'q'].map(k => joe[k]).filter(Boolean))];
+        const byLum = all.slice().sort((a, b) => luminance(a) - luminance(b));
+        const dark = byLum[0], light = byLum[byLum.length - 1];
+        if (dark !== light) {
+            const rest = byLum.slice(1, -1);
+            c.base = dark; c.p = light;
+            c.s = rest.find(x => ownColor(x, dark)) || rest[rest.length - 1] || light;
+        }
     }
-    return {base: bg, bg: 'linear-gradient(135deg,' + shade(bg, -18) + ',' + bg + ')', p: title, s: artist};
+    return c;
 }
 // From the cover's own color.
 function hexColors(hex) {
