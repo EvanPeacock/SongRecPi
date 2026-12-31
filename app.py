@@ -133,7 +133,7 @@ COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (defau
 COLOR_STYLES = ("normal", "reversed", "smart")
 DISPLAY_FLAGS = SONG_DETAILS + IDLE_DETAILS + (
                  "progress", "dark_only", "flow_colors", "flow_reflections",
-                 "single_big", "bold_text", "visual_bg", "clear_art", "idle_albums", "flow_shuffle")   # the yes/no display settings
+                 "single_big", "bold_text", "visual_bg", "visual_half", "clear_art", "idle_albums", "flow_shuffle")   # the yes/no display settings
 # Fonts for the Pi's screen. The first seven are on Raspberry Pi OS already (install.sh adds any
 # Lite lacks); the rest of each of their stacks is for a phone previewing them on the settings
 # page. The others come with SongRecPi (fonts/, served from /fonts), so a phone shows them too.
@@ -219,6 +219,7 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "colors": "shazam", "font": "classic", "progress": True,
            "dark_only": False,   # Shazam colors: a light background swaps with the text color
            "color_style": "normal",    # Shazam colors: COLOR_STYLES
+           "visual_half": False,       # the background visualization goes only half as high
            "flow_colors": False,  # Recently Heard in the songs' colors (Shazam's or the art's)
            "flow_reflections": True,   # Covers: the covers' reflections
            "flow_text": "below",       # Covers: where the song's text goes (FLOW_TEXT)
@@ -323,6 +324,7 @@ def load_persisted_state():
     if state.get("visual") in VISUALS:
         display["visual"] = state["visual"]
     display["visual_bg"] = state.get("visual_bg") is True
+    display["visual_half"] = state.get("visual_half") is True
     # (before Color style: "Reverse colors", for the background visualization only)
     style = state.get("color_style", "reversed" if state.get("visual_swap") is True else "normal")
     if style in COLOR_STYLES:
@@ -2233,6 +2235,7 @@ def current():
     data["long_text"] = display["long_text"]
     data["visual"], data["visual_bg"] = display["visual"], in_background()
     data["color_style"], data["clear_art"] = display["color_style"], display["clear_art"]
+    data["visual_half"] = display["visual_half"]
     data["text_size"] = display["text_size"]
     data["rotate"] = display["rotate"]
     data["page"] = PAGE_ID
@@ -2299,6 +2302,7 @@ def settings_display():
                      **{k: f.get(k) == "on" for k in SONG_DETAILS},
                      long_text=f.get("long_text", display["long_text"]),
                      visual=f.get("visual", display["visual"]), visual_bg=f.get("visual_bg") == "on",
+                     visual_half=f.get("visual_half") == "on",
                      clear_art=f.get("clear_art") == "on",
                      text_size=f.get("text_size", display["text_size"], type=int),
                      idle_text_size=f.get("idle_text_size", display["idle_text_size"], type=int),

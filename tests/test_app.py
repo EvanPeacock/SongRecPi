@@ -45,7 +45,7 @@ class Base(unittest.TestCase):
                                  offset=0.0, duration=0.0, adamid="", joecolor={})
         app.display.update(layout="rows", range="latest", label="center", font="classic", titles="inline", idle_titles="inline", song_layout="standard", art_side="left", long_text="wrap", text_size=100,
                            show_artist=True, show_album=False, show_year=False, show_genre=False, show_track=False, show_length=False, show_heard=False,
-                           visual="off", visual_bg=False, color_style="normal", clear_art=False,
+                           visual="off", visual_bg=False, visual_half=False, color_style="normal", clear_art=False,
                            progress=True, colors="art", dark_only=False, flow_colors=False,
                            flow_reflections=True, idle_albums=False, flow_shuffle=False, rotate=0, single_big=False, bold_text=False,
                            idle_rows=3, flow_text="below", idle_text_size=100, idle_long_text="shrink", idle_artist=True, idle_album=True, idle_year=False,
@@ -817,6 +817,12 @@ class NoiseFilterTests(Base):
             self.assertFalse(app.display["dark_only"])
             self.assertEqual(app.display["color_style"], "smart")     # whatever the visualization
             self.assertFalse(app.set_display(color_style="upside-down"))
+            app.app.test_client().post("/settings/display", data={"visual": "bars", "visual_bg": "on", "visual_half": "on"})
+            self.assertTrue(app.app.test_client().get("/current").get_json()["visual_half"])
+            with mock.patch.object(app, "_load_json", side_effect=lambda name, d: {"visual_half": True} if name == "state.json" else d):
+                app.display["visual_half"] = False
+                app.load_persisted_state()
+            self.assertTrue(app.display["visual_half"])
             app.set_display(visual="wave", visual_bg=True, song_layout="full")      # the cover is the background there
             self.assertFalse(c.get("/current").get_json()["visual_bg"])
             app.set_display(song_layout="fade")

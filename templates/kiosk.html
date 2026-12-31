@@ -776,7 +776,7 @@ function applyFont(stack) {
 }
 
 let insets = {t: 0, r: 0, b: 0, l: 0};
-let textScale = 1, visual = 'off', visBg = false, clearArt = false;
+let textScale = 1, visual = 'off', visBg = false, visHalf = false, clearArt = false;
 let titleMode = 'inline', songLayout = 'beside', artSide = 'left';
 let reflOn = true, singleBig = false, boldText = false;   // Display tab, applied by applyView()
 function setTitle(elem, title, mode = titleMode) {       // mode: "Parentheses in titles", the song screen's by default
@@ -811,6 +811,7 @@ function render(data) {
     }
     visHeard = !!data.updated && data.now - data.updated < VIS_HEARD_SECS;
     visual = (!calmMotion.matches && data.visual) || 'off';
+    if (!!data.visual_half !== visHalf) { visHalf = !visHalf; if (visBg && visKind) cutOver(); }
     if ((visual !== 'off' && !!data.visual_bg) !== visBg) {
         visBg = !visBg;
         applyView();
@@ -911,10 +912,14 @@ function drawProgress(data, songId) {
 }
 
 // Colors: from the album art (sampled here), or Apple's palette from Shazam ("joecolor").
+let smartArgs = null, fadeEdge = '';     // what applyColors() had for "Smart"; the cover's edge that fades (layoutSong())
 function applyColors(data, art) {
     const joe = data.colors === 'shazam' && data.joecolor && data.joecolor.b ? data.joecolor : null;
     if (joe || data.art_color || !art) colorToken++;      // drop any in-flight sampling of the cover
-    if (joe) setSongColors(joeColors(joe, data.dark_only, data.color_style, visBg));
+    const c = joe ? joeColors(joe, data.dark_only, data.color_style, visBg) : null;
+    smartArgs = c && c.all ? [data, art] : null;
+    if (c && c.all) smartFromCover(c, art);
+    else if (joe) setSongColors(c);
     else if (data.art_color) setArtColors(data.art_color);          // worked out before
     else if (art) extractAndApplyDominantColor(art, data.art_key);
     else setSongColors({base: '#202020', bg: '', p: '#ffffff', s: '#ffffff'});
@@ -939,6 +944,53 @@ function setSongColors(c) {
     setBackground(below.bg);
     use('over', over);
     root.setProperty('--over-bg', over.bg);
+}
+// "Smart" with the visualization in the background: above the bars, the song's color nearest the
+// cover where it fades out (so it fades into it smoothly), and in them the one most unlike that.
+// Until the cover is in (or if it can't be read), Apple's background stands for it.
+function smartFromCover(c, art) {
+    const token = colorToken, done = (edge) => { if (token === colorToken) setSongColors(smartColors(c, edge || c.base)); };
+    if (!art) return done(null);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+    const late = setTimeout(() => done(null), 1500);
+    img.onload = () => { clearTimeout(late); let edge = null; try { edge = sampleEdge(img, fadeEdge); } catch (e) { } done(edge); };
+    img.onerror = () => { clearTimeout(late); done(null); };
+    img.src = art;
+}
+function smartColors(c, edge) {
+    const all = c.all, near = all.reduce((a, b) => labDistance(b, edge) < labDistance(a, edge) ? b : a);
+    const rest = all.filter((x) => x !== near);
+    if (!rest.length) return c;
+    const ratio = (a, b) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const bars = rest.reduce((a, b) => ratio(b, near) > ratio(a, near) ? b : a);
+    const others = rest.filter((x) => x !== bars);
+    return Object.assign({}, c, {base: near, p: bars, s: others.find((x) => ownColor(x, near)) || others[0] || bars});
+}
+// The cover's color where it fades out: the band the fade layout's mask turns see-through (the
+// whole cover in the other layouts)
+function sampleEdge(img, edge) {
+    const n = 64, canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+    canvas.width = canvas.height = n;
+    ctx.drawImage(img, 0, 0, n, n);
+    const [x0, y0, x1, y1] = edge === 'bottom' ? [0, 38, n, 61] : edge === 'right' ? [31, 0, 58, n] : edge === 'left' ? [6, 0, 33, n] : [0, 0, n, n];
+    const d = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+    let r = 0, g = 0, b = 0, k = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 64) { r += d[i]; g += d[i + 1]; b += d[i + 2]; k++; }
+    return k ? rgbHex([r / k, g / k, b / k].map(Math.round)) : null;
+}
+// How different two colors look (CIE Lab, plain distance)
+function labDistance(a, b) {
+    const lab = (hex) => {
+        const n = parseInt(hex.slice(1), 16), lin = (v) => (v /= 255) <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        const [r, g, bl] = [n >> 16, (n >> 8) & 255, n & 255].map(lin);
+        const f = (t) => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+        const X = f((0.4124 * r + 0.3576 * g + 0.1805 * bl) / 0.9505), Y = f(0.2126 * r + 0.7152 * g + 0.0722 * bl), Z = f((0.0193 * r + 0.1192 * g + 0.9505 * bl) / 1.089);
+        return [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)];
+    };
+    const p = lab(a), q = lab(b);
+    return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
 }
 // Is it a color of its own next to the other one, not a gray or a lighter or darker version of it?
 function ownColor(hex, other) {
@@ -1124,7 +1176,7 @@ function cutOver() {
     // They stay clear of the progress bar , which is on one color then
     const floor = progressOn ? 1 - (32 * unit + insets.b) * PAGE_ZOOM / window.innerHeight : 0.97;
     const over = document.getElementById('visOver'), levels = visKind === 'bars' || visKind === 'mirror' ? wideBars() : visNow;
-    const n = levels.length || 1;
+    const n = levels.length || 1, reach = visHalf ? 0.5 : 1;      // "Half height": half as far up
     if (visKind === 'dots') {
         const w = over.clientWidth, h = over.clientHeight * floor, cell = Math.sqrt(w * over.clientHeight / 384);
         if (!dotsPaint) return cutDots(over, w, h, cell);
@@ -1146,7 +1198,7 @@ function cutOver() {
     if (over.style.maskImage) over.style.maskImage = '';
     if (visKind === 'mirror') {                    // from the top edge too, nearly meeting at their loudest
         for (let i = 0; i < n; i++) {
-            const y = floor * 0.47 * levels[i];
+            const y = floor * 0.47 * levels[i] * reach;
             at(i / n, y);
             at((i + 1) / n, y);
         }
@@ -1157,14 +1209,14 @@ function cutOver() {
     if (visKind === 'bars' || visKind === 'mirror') {
         const tallest = visKind === 'bars' ? floor - 0.05 : floor * 0.47;
         for (let i = n - 1; i >= 0; i--) {
-            const y = floor - tallest * (levels[i] || 0);
+            const y = floor - tallest * (levels[i] || 0) * reach;
             at((i + 1) / n, y);
             at(i / n, y);
         }
     } else {
         const y = visKind === 'hills' ? (v) => floor - (floor - 0.05) * Math.max(0, Math.min(1, v))
                                       : (v) => Math.min(floor, 0.5 - 0.42 * Math.min(1.15, v));
-        smoothLevels(3).reverse().forEach(([x, v]) => at(x, y(v)));
+        smoothLevels(3).reverse().forEach(([x, v]) => at(x, floor - (floor - y(v)) * reach));
     }
     over.style.clipPath = 'polygon(' + points.join(',') + ')';
 }
@@ -1198,7 +1250,7 @@ function eachColumn(w, h, cell, fade, each) {
     const cols = Math.max(2, Math.round(w / cell)), rows = Math.max(1, Math.round(h / cell)), last = Math.max(1, visNow.length - 1);
     for (let i = 0; i < cols; i++) {
         const at = i / (cols - 1) * last, k = Math.min(last - 1, Math.floor(at)), a = visNow[k] || 0, b = visNow[k + 1] || 0;
-        each((i + 0.5) * w / cols, rows, (a + (b - a) * (at - k)) * (rows + fade - 1), i);
+        each((i + 0.5) * w / cols, rows, (a + (b - a) * (at - k)) * (rows + fade - 1) * (visBg && visHalf ? 0.5 : 1), i);
     }
 }
 // The dots shrink away around the words. {key, dots: [per column: {row: its share of the size, 0..1}]},
@@ -2555,6 +2607,11 @@ function layoutSong() {
     const put = (el, x, y, wide, high) => Object.assign(el.style, {left: x + 'px', top: y + 'px', width: Math.max(0, wide) + 'px', height: Math.max(0, high) + 'px'});
     const behind = (x, y, wide) => put(vis, x, y, wide, bottom - 4 * u - y);        // the effect, down to the progress bar
     const first = songLayout === 'first', full = songLayout === 'full', big = 38.4 * u * textScale;
+    const edge = songLayout === 'fade' ? (up ? 'bottom' : right ? 'left' : 'right') : '';
+    if (edge !== fadeEdge) {                 // "Smart" goes by that edge of the cover
+        fadeEdge = edge;
+        if (smartArgs) applyColors(...smartArgs);
+    }
     (first ? titleBox : infoBox).prepend(titleEl);
     if (full) art.after(vis); else get('bgFade').after(vis);
     const details = ['trackArtist', 'trackAlbum', 'trackMore'].map(get).filter((el) => el.firstChild);

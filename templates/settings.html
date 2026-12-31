@@ -689,6 +689,10 @@
                 <span><b>Show in background</b>Fills the whole screen in the song's two colors, split along the bars,
                     the dots, the hills or the wave. The text switches color where they meet.</span>
             </label>
+            <label class="choice sub-choice" id="visualHalf">
+                <input type="checkbox" name="visual_half" {% if display.visual_half %}checked{% endif %}>
+                <span><b>Half height</b>The bars, dots, hills and wave go only half as high.</span>
+            </label>
             <script>
             (() => {
                 // "Dark backgrounds only" is off while the visualization is the background, and comes back as it was.
@@ -700,6 +704,7 @@
                     const off = document.querySelector('input[name="visual"]:checked').value === 'off' || layout === 'full', full = !off && bg.checked;
                     document.getElementById('artSide').hidden = document.getElementById('clearArt').hidden = layout === 'full' || layout === 'text';
                     box.hidden = off;
+                    document.getElementById('visualHalf').hidden = !full;
                     const only = document.querySelector('input[name="dark_only"]');
                     if (full && dark === null) { dark = only.checked; only.checked = false; }
                     if (!full && dark !== null) { only.checked = dark; dark = null; }
@@ -744,7 +749,7 @@
             {% for style, style_name, style_desc in [
                 ("normal", "Normal", "Apple's background, with its text colors."),
                 ("reversed", "Reversed", "The background and the title's color change places, with the visualization in the background too."),
-                ("smart", "Smart", "Like Normal. With the visualization in the background, the darkest of all the song's colors goes above the bars, dots, hills or wave and the lightest into them."),
+                ("smart", "Smart", "Like Normal. With the visualization in the background, the song's color closest to the cover goes above the bars, dots, hills or wave, so the cover fades smoothly into it, and the color most unlike that one goes into them."),
             ] %}
             <label class="choice sub-choice" data-for-colors="shazam">
                 <input type="radio" name="color_style" value="{{ style }}" {% if display.color_style == style %}checked{% endif %}>

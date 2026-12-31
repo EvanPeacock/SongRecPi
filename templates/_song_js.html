@@ -44,18 +44,8 @@ function joeColors(joe, darkOnly, style, inBg) {
     if (darkOnly && luminance(bg) > DARK_ONLY_LUM && luminance(title) < luminance(bg)) swap();
     const c = {base: bg, bg: 'linear-gradient(135deg,' + shade(bg, -18) + ',' + bg + ')', p: title, s: artist};
     if (inBg && style === 'reversed') c.reversed = true;
-    if (inBg && style === 'smart') {
-        // The darkest of all of Apple's colors above the bars (setSongColors() puts base there), the
-        // lightest in them; the artist takes another color of the song's where one stands out
-        const all = [...new Set(['b', 'p', 's', 't', 'q'].map(k => joe[k]).filter(Boolean))];
-        const byLum = all.slice().sort((a, b) => luminance(a) - luminance(b));
-        const dark = byLum[0], light = byLum[byLum.length - 1];
-        if (dark !== light) {
-            const rest = byLum.slice(1, -1);
-            c.base = dark; c.p = light;
-            c.s = rest.find(x => ownColor(x, dark)) || rest[rest.length - 1] || light;
-        }
-    }
+    // Smart: all of Apple's colors, for the kiosk to pick from by the cover (smartColors())
+    if (inBg && style === 'smart') c.all = [...new Set(['b', 'p', 's', 't', 'q'].map(k => joe[k]).filter(Boolean))];
     return c;
 }
 // From the cover's own color.
