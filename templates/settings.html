@@ -525,10 +525,122 @@
             </label>
             </div>
             </details>
-            <details class="sect" id="sect-recent">
-            <summary>Recently Heard<small></small>{{ icon("down") }}</summary>
+            <details class="sect" id="sect-standby">
+            <summary>Standby<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
             <p>Shown when nothing has been heard for a while.</p>
+            {% for value, name, desc in [
+                ("recent", "Recently Heard", "The songs heard lately, in one of four layouts."),
+                ("clock", "Clock", "The time: digital, analog or a flip clock."),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="standby" value="{{ value }}" {% if display.standby == value %}checked{% endif %}>
+                <span><b>{{ name }}</b>{{ desc }}</span>
+            </label>
+            {% endfor %}
+            <details class="sect" id="sect-clock">
+            <summary>Clock<small></small>{{ icon("down") }}</summary>
+            <div class="sect-in">
+            {% for value, name, desc in [
+                ("digital", "Digital", "Big numbers, with the date above them."),
+                ("analog", "Analog", "A round face with numbers, white hands and a seconds hand in the accent color."),
+                ("flip", "Flip clock", "Cards that flip over as the minutes change, like a clock on a desk."),
+            ] %}
+            <label class="choice">
+                <input type="radio" name="clock_style" value="{{ value }}" {% if display.clock_style == value %}checked{% endif %}>
+                <span><b>{{ name }}</b>{{ desc }}</span>
+            </label>
+            {% if value == "analog" %}
+            <label class="choice sub-choice" id="clockDigital">
+                <input type="checkbox" name="clock_digital" {% if display.clock_digital %}checked{% endif %}>
+                <span><b>Digital time too</b>Beside the face, or under it with the screen upright.</span>
+            </label>
+            {% elif value == "flip" %}
+            <div id="clockCards">
+            {% for cards, cards_name, cards_desc in [
+                ("pairs", "Two cards", "One for the hours and one for the minutes."),
+                ("digits", "Four cards", "One for each digit."),
+            ] %}
+            <label class="choice sub-choice">
+                <input type="radio" name="clock_cards" value="{{ cards }}" {% if display.clock_cards == cards %}checked{% endif %}>
+                <span><b>{{ cards_name }}</b>{{ cards_desc }}</span>
+            </label>
+            {% endfor %}
+            </div>
+            {% endif %}
+            {% endfor %}
+            <h3>Time</h3>
+            {% for value, name, desc in [("off", "12-hour", "3:30, with AM or PM on the flip clock."), ("on", "24-hour", "15:30.")] %}
+            <label class="choice">
+                <input type="radio" name="clock_24h" value="{{ value }}" {% if display.clock_24h == (value == "on") %}checked{% endif %}>
+                <span><b>{{ name }}</b>{{ desc }}</span>
+            </label>
+            {% endfor %}
+            <h3>With the time</h3>
+            <label class="choice">
+                <input type="checkbox" name="clock_date" {% if display.clock_date %}checked{% endif %}>
+                <span><b>Date</b>Like “Friday, January 1”.</span>
+            </label>
+            <label class="choice">
+                <input type="checkbox" name="clock_weather" {% if display.clock_weather %}checked{% endif %}>
+                <span><b>Weather</b>The temperature now, the sky, and today's high and low, from Open-Meteo
+                    (open-meteo.com: free, no account). Updated every 15 minutes.</span>
+            </label>
+            <div class="sub-choice" id="clockWeather">
+                <label class="field">Place
+                    <input type="text" name="weather_place" value="{{ display.weather_place }}" maxlength="80"
+                           placeholder="Town, state or country, or a postal code" autocomplete="off">
+                </label>
+                <p id="weatherFound">{{ weather_status }}</p>
+                <h3>Show</h3>
+                {% for d, name in [("place", "Place name"), ("icon", "Icon"), ("temp", "Temperature"), ("sky", "Conditions, like “Partly Cloudy”"),
+                                   ("hilo", "Today's high and low"), ("feels", "Feels like"), ("rain", "Chance of rain today"),
+                                   ("humidity", "Humidity"), ("wind", "Wind")] %}
+                <label class="choice">
+                    <input type="checkbox" name="wx_{{ d }}" {% if display["wx_" + d] %}checked{% endif %}>
+                    <span><b>{{ name }}</b></span>
+                </label>
+                {% endfor %}
+                <p>Feels like, rain, humidity and wind go on a smaller second line.</p>
+                <label class="field">Units
+                    <select name="weather_units">
+                        {% for v, name in [("auto", "The place's own (°F in the US)"), ("f", "Fahrenheit, °F"), ("c", "Celsius, °C")] %}
+                        <option value="{{ v }}" {% if display.weather_units == v %}selected{% endif %}>{{ name }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+            </div>
+            <h3>Accent color</h3>
+            <p>The seconds hand and the date.</p>
+            <div class="swatches" id="clockSwatches">
+                {% for c in ["#ff9f0a", "#ff453a", "#ff375f", "#ffd60a", "#30d158", "#64d2ff", "#0a84ff", "#bf5af2", "#ffffff"] %}
+                <button type="button" style="background:{{ c }}" data-color="{{ c }}" aria-label="{{ c }}"></button>
+                {% endfor %}
+            </div>
+            <div class="color-row">
+                <input type="color" id="clockPicker" value="{{ display.clock_accent }}" aria-label="Pick a color">
+                <input type="text" name="clock_accent" id="clockHex" value="{{ display.clock_accent }}" placeholder="#ff9f0a"
+                       pattern="#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})" autocapitalize="none" autocorrect="off" spellcheck="false">
+            </div>
+            <h3>Size</h3>
+            <div class="stepper">
+                <button type="button" class="secondary" data-step="-10" aria-label="Smaller clock">A−</button>
+                <output>{{ display.clock_text_size }}%</output>
+                <button type="button" class="secondary" data-step="10" aria-label="Bigger clock">A+</button>
+                <input type="hidden" name="clock_text_size" value="{{ display.clock_text_size }}">
+            </div>
+            <p>In the font picked under Font. Smaller leaves more black around it; bigger stops where it fills the screen.</p>
+            <script>
+            (() => {
+                // The clock's color: a swatch or the picker fills the box, which saves like any other setting
+                const hex = document.getElementById('clockHex'), picker = document.getElementById('clockPicker');
+                const put = (v) => { hex.value = v; if (v.length === 7) picker.value = v; hex.dispatchEvent(new Event('change', {bubbles: true})); };
+                picker.addEventListener('change', () => put(picker.value));
+                document.querySelectorAll('#clockSwatches button').forEach(b => b.addEventListener('click', () => put(b.dataset.color)));
+            })();
+            </script>
+            </div>
+            </details>
             <details class="sect" id="sect-recent-layout">
             <summary>Layout<small></small>{{ icon("down") }}</summary>
             <div class="sect-in">
@@ -1614,7 +1726,7 @@
         }
         picker.addEventListener('input', function () { hex.value = picker.value; previewAccent(picker.value); });
         hex.addEventListener('input', function () { previewAccent(hex.value.trim()); });
-        document.querySelectorAll('.swatches button').forEach(function (b) {
+        document.querySelectorAll('#siteForm .swatches button').forEach(function (b) {
             b.addEventListener('click', function () { hex.value = b.dataset.color; previewAccent(b.dataset.color); });
         });
 
@@ -1708,6 +1820,7 @@
         }
         function refresh() {
             fetch('/current', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (d) {
+                if (d.idle && el('weatherFound').textContent !== d.idle.weather_status) el('weatherFound').textContent = d.idle.weather_status || '';
                 var song = d.view === 'song';
                 barSong = {song: song, artist: song ? d.artist : '', titles: d.titles, mode: d.long_text, font: d.font, bold: d.bold_text,
                            title: song ? d.title : d.muted ? 'Muted' : d.mic === false ? 'No Mic Found' : d.mic_busy ? 'Mic Test is open' : 'Listening…'};
@@ -1755,7 +1868,13 @@
             displayForm.querySelectorAll('.layout-subs').forEach(function (box) {
                 box.hidden = !picked || box.dataset.for !== picked.value;
             });
-            el('sect-recent-text').hidden = el('sect-recent-colors').hidden = off;    // nothing to size or color
+            var clock = displayForm.querySelector('input[name=standby][value=clock]').checked;
+            el('sect-recent-layout').hidden = clock;
+            el('sect-recent-text').hidden = el('sect-recent-colors').hidden = off || clock;    // nothing to size or color
+            el('sect-clock').hidden = !clock;
+            el('clockDigital').hidden = !displayForm.querySelector('input[name=clock_style][value=analog]').checked;
+            el('clockCards').hidden = !displayForm.querySelector('input[name=clock_style][value=flip]').checked;
+            el('clockWeather').hidden = !displayForm.elements.clock_weather.checked;
         }
         // The current choice beside each section's name, and in the menu.
         function syncValues() {
@@ -1763,13 +1882,15 @@
             var night = el('nightMode');
             function size(name) { var v = displayForm.elements[name].value; return v === '100' ? '' : ', ' + v + '%'; }
             var recent = picked('layout'), song = picked('song_layout'), colored = displayForm.elements.flow_colors.checked;
-            var values = {recent: recent, 'recent-layout': recent, 'recent-text': picked('idle_long_text') + size('idle_text_size'), 'recent-colors': colored ? "Songs' colors" : 'Black',
+            var clock = displayForm.querySelector('input[name=standby][value=clock]').checked, clockName = picked('clock_style') + size('clock_text_size');
+            var standby = clock ? 'Clock, ' + clockName.toLowerCase() : recent;
+            var values = {standby: standby, clock: clockName, 'recent-layout': recent, 'recent-text': picked('idle_long_text') + size('idle_text_size'), 'recent-colors': colored ? "Songs' colors" : 'Black',
                           song: song, 'song-layout': song, 'song-text': picked('long_text') + size('text_size'), 'song-colors': picked('colors') + (picked('colors') === 'From Shazam' && picked('color_style') !== 'Normal' ? ', ' + picked('color_style').toLowerCase() : ''),
                           font: picked('font') + (displayForm.elements.bold_text.checked ? ', bold' : ''),
                           night: night.options[night.selectedIndex].text,
                           rotate: el('rotate').options[el('rotate').selectedIndex].text};
             for (var k in values) document.querySelector('#sect-' + k + ' > summary small').textContent = values[k];
-            el('val-display').textContent = recent + ', ' + song.toLowerCase();
+            el('val-display').textContent = (clock ? 'Clock' : recent) + ', ' + song.toLowerCase();
         }
         syncValues();
         displayForm.addEventListener('change', function () {

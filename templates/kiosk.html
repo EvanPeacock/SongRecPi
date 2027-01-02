@@ -214,6 +214,56 @@ body.has-recent.label-bottom:not(.view-checking) #idle {
 }
 body.has-recent.view-listening #recent, body.has-recent.view-quiet #recent,
 body.has-recent.view-muted #recent { opacity:1; visibility:visible; }
+/* Standby: the clock, instead of Recently Heard (clock.js-like code below: drawClock, fitClock, tickClock).
+   Sizes come from fitClock() as --k (px); the font is the Display tab's. */
+#clock {
+    position:fixed; inset:0; display:flex; align-items:center; justify-content:center; box-sizing:border-box;
+    padding:calc(14px + var(--st)) calc(14px + var(--sr)) calc(34px + var(--sb)) calc(14px + var(--sl));
+    color:#fff; font-weight:600; opacity:0; visibility:hidden; pointer-events:none; transition:opacity 1.5s ease;
+}
+body.standby-clock.view-listening #clock, body.standby-clock.view-quiet #clock,
+body.standby-clock.view-muted #clock { opacity:1; visibility:visible; }
+body.bold-text #clock { font-weight:700; }
+.ck { display:flex; align-items:center; justify-content:center; gap:calc(var(--k) * 0.09); }
+.ck.up { flex-direction:column; }
+.ck-text { display:flex; flex-direction:column; align-items:center; line-height:1; white-space:nowrap; }
+.ck-date { font-size:calc(var(--k) * var(--ck-date, 0.15)); color:rgba(255,255,255,0.72); margin-bottom:0.35em; letter-spacing:0.01em; }
+.ck-time { font-size:calc(var(--k) * var(--ck-time, 1)); font-variant-numeric:tabular-nums; letter-spacing:-0.02em; }
+.ck-digital .ck-date, .ck-analog .ck-date { color:var(--ck-accent, #ff9f0a); }    /* the date in the accent color, like the iPhone's clock widget */
+.ck-wx { display:flex; flex-direction:column; align-items:center; gap:0.3em; margin-top:0.5em; font-size:calc(var(--k) * var(--ck-date, 0.15)); color:rgba(255,255,255,0.85); }
+.ck-wx:empty { display:none; }
+.wx-line { display:flex; align-items:center; gap:0.35em; }
+.wx-more { font-size:0.75em; color:rgba(255,255,255,0.6); }
+.wx-place { color:rgba(255,255,255,0.6); margin-right:0.15em; }
+.wx-icon { width:1.5em; height:1.5em; flex:none; }
+.wx-temp { color:#fff; }
+.wx-hl { color:rgba(255,255,255,0.6); margin-left:0.2em; }
+.ck-flip .ck-wx { margin-top:0.35em; }
+.ck-face { width:var(--k); height:var(--k); display:block; overflow:visible; }
+.ck-face text { fill:#fff; font-size:16px; font-weight:inherit; }
+.ck-hand { transition:transform .18s cubic-bezier(.3, 1.6, .6, 1); }
+.ck-hand.jump { transition:none; }
+/* Flip clock: a card is four halves; the two flaps turn over on a change (flipTo()) */
+.fl { display:flex; gap:calc(var(--k) * 0.09); }
+.fl.digits { gap:calc(var(--k) * 0.14); }
+.fl-grp { display:flex; gap:calc(var(--k) * 0.05); }
+.fl-card.one { width:calc(var(--k) * 0.66); }
+.ck.up .fl { flex-direction:column; }
+.fl-card { position:relative; width:calc(var(--k) * 1.08); height:var(--k); font-size:calc(var(--k) * 0.72);
+           font-variant-numeric:tabular-nums; perspective:calc(var(--k) * 4); }
+.fl-card > div { position:absolute; left:0; right:0; height:50%; overflow:hidden; color:#f2f2f2; }
+.fl-card > div span { position:absolute; left:0; right:0; height:calc(var(--k)); line-height:calc(var(--k)); text-align:center; }
+.fl-top, .fl-ftop { top:0; transform-origin:50% 100%; border-radius:calc(var(--k) * 0.08) calc(var(--k) * 0.08) 0 0;
+                    background:linear-gradient(#2e2e30, #262628); }
+.fl-top span, .fl-ftop span { top:0; }
+.fl-bot, .fl-fbot { bottom:0; transform-origin:50% 0; border-radius:0 0 calc(var(--k) * 0.08) calc(var(--k) * 0.08);
+                    background:linear-gradient(#232325, #1c1c1e); }
+.fl-bot span, .fl-fbot span { bottom:0; }
+.fl-card > .fl-ftop, .fl-card > .fl-fbot { visibility:hidden; backface-visibility:hidden; z-index:2; }
+.fl-card::after { content:''; position:absolute; left:0; right:0; top:calc(50% - 1px); height:2px; background:#000; z-index:3; }
+.fl-ampm { position:absolute; left:calc(var(--k) * 0.07); bottom:calc(var(--k) * 0.045); z-index:4;
+           font-size:calc(var(--k) * 0.085); line-height:1; color:rgba(255,255,255,0.6); letter-spacing:0.04em; }
+.ck-flip .ck-date { margin:0.5em 0 0; }
 #recentPage { transition:opacity 0.5s ease; display:flex; flex-direction:column; align-items:center; gap:10px; width:100%; }
 #recentPage.fading { opacity:0; }
 .rh-label {
@@ -555,6 +605,7 @@ html, body, body * {
   <div id="recent">
       <div id="recentPage"></div>
   </div>
+  <div id="clock" aria-hidden="true"></div>
   <div id="idle"><span>Listening&hellip;</span></div>
   <div id="holdRing"></div>
   <div id="nightShade"></div>
@@ -712,13 +763,13 @@ let labelKind = '';
 
 function applyView() {
     if (view === 'setup' || view === 'checking' || view === 'loading') qrOpen = false;
-    const bottom = !lost() && (hasRecent || labelStyle === 'bottom');
+    const bottom = !lost() && (hasRecent || labelStyle === 'bottom' || !!clockCfg);
     const off = isOffline();
     const cls = 'view-' + view + (qrOpen ? ' qr-open' : '') + (qrOpen && diagOpen ? ' diag-open' : '') +
         (qrOpen && micOpen ? ' mic-open' : '') + (off ? ' offline' : '') +
         (noMic ? ' no-mic' : '') + (micBusy ? ' mic-busy' : '') +
         (progressOn ? ' has-progress' : '') +
-        (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout +
+        (hasRecent ? ' has-recent' : '') + (bottom ? ' label-bottom' : '') + ' layout-' + recent.layout + (clockCfg ? ' standby-clock' : '') +
         (flowColors.on ? ' flow-colors' : '') + (singleBig ? ' single-big' : '') + (flowAbove ? ' flow-text-above' : '') +
         (boldText ? ' bold-text' : '') + (nightShown() ? ' night-' + night : '') +
         ' song-' + songLayout + (visual === 'off' ? '' : ' vis-on') + (visBg ? ' vis-bg' + (visual === 'dots' && !dotsPaint ? ' vis-dots' : '') : '') + (clearArt ? ' clear-art' : '');
@@ -764,7 +815,7 @@ function applyFont(stack) {
     if (!stack || stack === fontStack) return;
     fontStack = stack;
     document.documentElement.style.setProperty('--font', stack);
-    const refit = () => { fitPanel(); fitIdle(); };
+    const refit = () => { fitPanel(); fitIdle(); fitClock(); };
     if (!document.fonts) return refit();
     // A font that comes with SongRecPi (fonts.css) only loads once it's asked for: load the
     // weights the screen uses before measuring, then refit (once more when everything is in).
@@ -855,6 +906,10 @@ function render(data) {
             if (recent.layout === 'covers') { setFlowInfo(); slideIdle(); }     // the covers stay as they are
             else if (recent.items.length) drawRecent(false);
         }
+        const ck = data.idle.standby === 'clock' && data.idle.clock ? data.idle.clock : null, ckKey = JSON.stringify(ck);
+        const wx = ck && ck.weather ? data.idle.weather || null : null, wxKey = JSON.stringify(wx);
+        if (wxKey !== clockWxKey) { clockWxKey = wxKey; clockWx = wx; if (ckKey === clockKey) { drawWeather(); fitClock(); } }
+        if (ckKey !== clockKey) { clockKey = ckKey; clockCfg = ck; applyView(); drawClock(); }
         if (data.idle.rev !== recentRev) loadRecent(data.idle.rev);
     }
     if (!settling) view = data.view || 'listening';
@@ -865,6 +920,200 @@ function render(data) {
     if (view === 'setup') renderSetup(data.setup);
     if (!MIRROR && !updateResultShown && view !== 'loading') showUpdateResult();
     renderTrack(data);
+}
+
+// Standby: the clock. clockCfg: {style: digital|analog|flip, digital, date, h24, size, cards, accent, weather}
+// from /current, or null for Recently Heard; clockWx: the weather to show with it, or null.
+let clockCfg = null, clockKey = '', clockTimer = 0, clockLast = {}, clockWx = null, clockWxKey = '';
+function drawClock() {
+    const box = document.getElementById('clock');
+    clearTimeout(clockTimer);
+    clockLast = {};
+    if (!clockCfg) { box.replaceChildren(); return; }
+    const c = clockCfg, text = (withTime) => '<div class="ck-text">' + (c.date ? '<div class="ck-date"></div>' : '') +
+                                              (withTime ? '<div class="ck-time"></div>' : '') + (c.weather ? '<div class="ck-wx"></div>' : '') + '</div>';
+    box.style.setProperty('--ck-accent', c.accent || '#ff9f0a');
+    let html;
+    if (c.style === 'analog') {
+        let face = '<svg class="ck-face" viewBox="-100 -100 200 200"><circle r="99" fill="#1c1c1e"/>';
+        for (let i = 0; i < 60; i++) {
+            const a = i * Math.PI / 30, big = i % 5 === 0, r0 = big ? 86 : 90, sx = Math.sin(a), cy = -Math.cos(a);
+            face += '<line x1="' + (sx * r0).toFixed(2) + '" y1="' + (cy * r0).toFixed(2) + '" x2="' + (sx * 95).toFixed(2) + '" y2="' + (cy * 95).toFixed(2) +
+                    '" stroke="' + (big ? '#d1d1d6' : '#5a5a5e') + '" stroke-width="' + (big ? 2.4 : 1.1) + '" stroke-linecap="round"/>';
+        }
+        for (let h = 1; h <= 12; h++) {
+            const a = h * Math.PI / 6;
+            face += '<text x="' + (Math.sin(a) * 72).toFixed(2) + '" y="' + (-Math.cos(a) * 72).toFixed(2) + '" text-anchor="middle" dominant-baseline="central">' + h + '</text>';
+        }
+        const hand = (id, len, wide) => '<g class="ck-hand" id="' + id + '"><line y1="0" y2="-13" stroke="#fff" stroke-width="3" stroke-linecap="round"/>' +
+                                        '<line y1="-13" y2="' + -len + '" stroke="#fff" stroke-width="' + wide + '" stroke-linecap="round"/></g>';
+        face += hand('ckH', 50, 7.5) + hand('ckM', 80, 5.5) + '<circle r="5" fill="#fff"/>' +
+                '<g class="ck-hand" id="ckS"><line y1="16" y2="-88" style="stroke:var(--ck-accent)" stroke-width="1.6" stroke-linecap="round"/></g>' +
+                '<circle r="3" style="fill:var(--ck-accent)"/><circle r="1.2" fill="#1c1c1e"/></svg>';
+        html = '<div class="ck ck-analog">' + face + (c.digital || c.date || c.weather ? text(c.digital) : '') + '</div>';
+    } else if (c.style === 'flip') {
+        const groups = c.cards === 'digits' ? [['flH1', 'flH2'], ['flM1', 'flM2']] : [['flH'], ['flM']];
+        const card = (id, one) => '<div class="fl-card' + (one ? ' one' : '') + '" id="' + id + '"><div class="fl-top"><span></span></div><div class="fl-bot"><span></span></div>' +
+                                  '<div class="fl-ftop"><span></span></div><div class="fl-fbot"><span></span></div>' +
+                                  (id === groups[0][0] && !c.h24 ? '<b class="fl-ampm"></b>' : '') + '</div>';
+        html = '<div class="ck ck-flip up"><div class="fl' + (c.cards === 'digits' ? ' digits' : '') + '">' +
+               groups.map((g) => '<div class="fl-grp">' + g.map((id) => card(id, g.length > 1)).join('') + '</div>').join('') + '</div>' +
+               (c.date || c.weather ? text(false) : '') + '</div>';
+    } else {
+        html = '<div class="ck ck-digital">' + text(true) + '</div>';
+    }
+    box.innerHTML = html;
+    drawWeather();
+    fitClock();
+    tickClock(true);
+}
+// The weather line, like Apple's widget: the sky's icon, 72°, Partly Cloudy, H:78° L:61°
+const WX_SKY = [[[0], 'Clear', 'clear'], [[1], 'Mostly Clear', 'clear'], [[2], 'Partly Cloudy', 'partly'], [[3], 'Cloudy', 'cloud'],
+                [[45, 48], 'Fog', 'fog'], [[51, 53, 55], 'Drizzle', 'rain'], [[56, 57, 66, 67], 'Freezing Rain', 'rain'],
+                [[61], 'Light Rain', 'rain'], [[63], 'Rain', 'rain'], [[65], 'Heavy Rain', 'rain'], [[80, 81, 82], 'Showers', 'rain'],
+                [[71], 'Light Snow', 'snow'], [[73, 77], 'Snow', 'snow'], [[75], 'Heavy Snow', 'snow'], [[85, 86], 'Snow Showers', 'snow'],
+                [[95], 'Thunderstorms', 'storm'], [[96, 99], 'Thunderstorms', 'storm']];
+function wxIcon(kind, day) {
+    const cloud = (t, fill) => '<path transform="' + t + '" fill="' + fill + '" d="M10 24h13.5a5.5 5.5 0 0 0 .6-10.97A7.5 7.5 0 0 0 9.6 12.6 5.75 5.75 0 0 0 10 24z"/>';
+    const sun = (x, y, r) => {
+        let s = '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="#ffd60a"/>';
+        for (let i = 0; i < 8; i++) {
+            const a = i * Math.PI / 4, c = Math.cos(a), d = Math.sin(a);
+            s += '<line x1="' + (x + c * r * 1.45).toFixed(1) + '" y1="' + (y + d * r * 1.45).toFixed(1) + '" x2="' + (x + c * r * 1.9).toFixed(1) +
+                 '" y2="' + (y + d * r * 1.9).toFixed(1) + '" stroke="#ffd60a" stroke-width="1.8" stroke-linecap="round"/>';
+        }
+        return s;
+    };
+    const moon = (x, y, r) => '<path fill="#e5e5ea" d="M' + (x + r * 0.35) + ' ' + (y - r) + 'a' + r + ' ' + r + ' 0 1 0 ' + (r * 0.65) + ' ' + (r * 1.55) +
+                              'a' + (r * 0.8) + ' ' + (r * 0.8) + ' 0 0 1 ' + (-r * 0.65) + ' ' + (-r * 1.55) + 'z"/>';
+    const sky = (x, y, r) => day ? sun(x, y, r) : moon(x - r * 0.3, y, r * 1.1);
+    const body = kind === 'clear' ? sky(16, 16, 6.5)
+        : kind === 'partly' ? sky(11.5, 11, 4.6) + cloud('translate(3 3) scale(0.9)', '#f2f2f7')
+        : kind === 'cloud' ? cloud('translate(0 0)', '#d1d1d6')
+        : kind === 'fog' ? [11, 16, 21].map((y, i) => '<line x1="' + (6 + i % 2 * 3) + '" y1="' + y + '" x2="' + (26 - i % 2 * 3) + '" y2="' + y + '" stroke="#c7c7cc" stroke-width="2.4" stroke-linecap="round"/>').join('')
+        : cloud('translate(0 -5)', '#d1d1d6') + (kind === 'storm'
+            ? '<path fill="#ffd60a" d="M17 18l-5 7h4l-2 6 7-8h-4l2-5z"/>'
+            : [10, 16, 22].map((x) => kind === 'snow' ? '<circle cx="' + x + '" cy="25" r="1.7" fill="#fff"/>'
+                                                       : '<line x1="' + (x + 1) + '" y1="22" x2="' + (x - 1) + '" y2="28" stroke="#64d2ff" stroke-width="2" stroke-linecap="round"/>').join(''));
+    return '<svg class="wx-icon" viewBox="0 0 32 32" aria-hidden="true">' + body + '</svg>';
+}
+function drawWeather() {
+    const row = document.querySelector('#clock .ck-wx');
+    if (!row) return;
+    const w = clockWx;
+    if (!w) { row.replaceChildren(); return; }
+    const sky = WX_SKY.find(([codes]) => codes.includes(w.code)) || [[], '', 'cloud'], on = new Set(clockCfg.wx || []);
+    const esc = (v) => String(v).replace(/[&<>"]/g, (ch) => '&#' + ch.charCodeAt(0) + ';'), has = (v) => v !== null && v !== undefined;
+    const first = (on.has('place') && w.place ? '<span class="wx-place">' + esc(w.place) + '</span>' : '') +
+                  (on.has('icon') ? wxIcon(sky[2], w.day) : '') +
+                  (on.has('temp') ? '<span class="wx-temp">' + w.temp + '°</span>' : '') +
+                  (on.has('sky') && sky[1] ? '<span class="wx-sky">' + sky[1] + '</span>' : '') +
+                  (on.has('hilo') && has(w.hi) && has(w.lo) ? '<span class="wx-hl">H:' + w.hi + '° L:' + w.lo + '°</span>' : '');
+    const more = [on.has('feels') && has(w.feels) ? 'Feels like ' + w.feels + '°' : '',
+                  on.has('rain') && has(w.rain) ? 'Rain ' + w.rain + '%' : '',
+                  on.has('humidity') && has(w.humidity) ? 'Humidity ' + w.humidity + '%' : '',
+                  on.has('wind') && has(w.wind) ? 'Wind ' + w.wind + ' ' + (w.wind_unit || '') : ''].filter(Boolean);
+    row.innerHTML = (first ? '<div class="wx-line">' + first + '</div>' : '') +
+                    (more.length ? '<div class="wx-line wx-more">' + more.map(esc).join(' · ') + '</div>' : '');
+}
+// The biggest it fits, times the size picked: --k is the face, the cards' height, or the time's size.
+function fitClock() {
+    const box = document.getElementById('clock'), ck = box.firstElementChild;
+    if (!ck || !clockCfg) return;
+    const cs = getComputedStyle(box), W = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+          H = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom), up = H > W * 1.1, c = clockCfg;
+    const scale = (c.size || 100) / 100, wx = c.weather && clockWx ? 1 : 0;
+    let k;
+    if (c.style === 'analog') {
+        const side = c.digital || c.date || wx;
+        ck.classList.toggle('up', up || !side);
+        ck.style.setProperty('--ck-time', 0.3);
+        ck.style.setProperty('--ck-date', c.digital ? 0.075 : 0.09);
+        k = !side ? Math.min(W, H) * 0.92 : up ? Math.min(W * 0.86, H * (wx ? 0.56 : 0.62)) : Math.min(H * 0.92, W * 0.5);
+    } else if (c.style === 'flip') {
+        const fl = ck.querySelector('.fl'), digits = c.cards === 'digits', extra = (c.date ? 0.12 : 0) + wx * 0.12;
+        fl.style.flexDirection = up ? 'column' : 'row';
+        ck.style.setProperty('--ck-date', 0.15);
+        const wide = digits ? (up ? 1.37 : 2.88) : (up ? 1.08 : 2.25);
+        k = up ? Math.min(W * (digits ? 0.85 : 0.78) / wide, H * (0.44 - extra / 2)) : Math.min(W * 0.92 / wide, H * (0.85 - extra));
+    } else {
+        ck.style.setProperty('--ck-date', 0.16);
+        k = Math.min(W * (up ? 0.36 : 0.3), H * (0.58 - (c.date ? 0.1 : 0) - wx * 0.1));
+    }
+    k *= scale;
+    ck.style.setProperty('--k', k + 'px');
+    tickClock(true);                                  // the real text, to measure
+    const r = ck.getBoundingClientRect(), z = PAGE_ZOOM || 1, fit = Math.min(1, W / (r.width / z), H / (r.height / z));
+    if (fit < 1) ck.style.setProperty('--k', k * fit * 0.98 + 'px');
+}
+function tickClock(now) {
+    clearTimeout(clockTimer);
+    if (!clockCfg) return;
+    const d = new Date(), c = clockCfg, h = d.getHours(), m = d.getMinutes(), s = d.getSeconds();
+    const pad = (n) => (n < 10 ? '0' : '') + n, hour = c.h24 ? pad(h) : String(h % 12 || 12);
+    const box = document.getElementById('clock'), set = (sel, v) => {
+        const e = box.querySelector(sel);
+        if (e && clockLast[sel] !== v) { clockLast[sel] = v; e.textContent = v; }
+    };
+    set('.ck-time', hour + ':' + pad(m));
+    set('.ck-date', d.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'}));
+    if (c.style === 'analog') {
+        const secs = h * 3600 + m * 60 + s, turn = (id, deg) => {
+            const e = document.getElementById(id);
+            if (!e) return;
+            const back = deg < (clockLast[id] || 0);                // around midnight: no spinning back
+            e.classList.toggle('jump', !!now || back);
+            e.style.transform = 'rotate(' + deg + 'deg)';
+            clockLast[id] = deg;
+        };
+        turn('ckH', secs / 120);
+        turn('ckM', secs / 10);
+        turn('ckS', secs * 6);
+    } else if (c.style === 'flip') {
+        const calm = now || calmMotion.matches || !['listening', 'quiet', 'muted'].includes(view), mm = pad(m);
+        if (c.cards === 'digits') {
+            const hh = hour.length < 2 ? ' ' + hour : hour;                 // 9:41: the first card is blank
+            [['flH1', hh[0]], ['flH2', hh[1]], ['flM1', mm[0]], ['flM2', mm[1]]].forEach(([id, v]) => flipTo(document.getElementById(id), v, calm));
+        } else {
+            flipTo(document.getElementById('flH'), hour, calm);
+            flipTo(document.getElementById('flM'), mm, calm);
+        }
+        set('.fl-ampm', h < 12 ? 'AM' : 'PM');
+    }
+    clockTimer = setTimeout(() => tickClock(false), 1000 - d.getMilliseconds() + 5);
+}
+// A flip card to `next`: the top flap falls with the old number, then the bottom one lands with the
+// new. A newer change stops it where it is (card.turn), so a stale step never writes an old number.
+function flipTo(card, next, calm) {
+    if (!card || card.dataset.v === next) return;
+    const [top, bot, ftop, fbot] = card.children, old = card.dataset.v, turn = (card.turn || 0) + 1;
+    card.dataset.v = next;
+    card.turn = turn;
+    const put = (el, v) => { el.firstChild.textContent = v; };
+    card.getAnimations({subtree: true}).forEach((a) => a.cancel());
+    ftop.style.visibility = fbot.style.visibility = 'hidden';
+    if (calm || old === undefined) {
+        [top, bot, ftop, fbot].forEach((el) => put(el, next));
+        return;
+    }
+    put(top, next); put(bot, old); put(ftop, old); put(fbot, next);
+    ftop.style.visibility = 'visible';
+    const fall = ftop.animate([{transform: 'rotateX(0deg)'}, {transform: 'rotateX(-90deg)', filter: 'brightness(0.6)'}],
+                              {duration: 260, easing: 'ease-in', fill: 'forwards'});
+    fall.onfinish = () => {
+        if (card.turn !== turn) return;
+        ftop.style.visibility = 'hidden';
+        fall.cancel();
+        fbot.style.visibility = 'visible';
+        const land = fbot.animate([{transform: 'rotateX(90deg)', filter: 'brightness(1.4)'}, {transform: 'rotateX(0deg)'}],
+                                  {duration: 260, easing: 'cubic-bezier(.3, 1.4, .6, 1)', fill: 'forwards'});
+        land.onfinish = () => {
+            if (card.turn !== turn) return;
+            put(bot, next);
+            fbot.style.visibility = 'hidden';
+            land.cancel();
+        };
+    };
 }
 
 // Progress: the server says where in the song we are; the bar slides to it over a second.
@@ -2775,6 +3024,7 @@ function extractAndApplyDominantColor(url, key) {
 fetchTrack();
 window.addEventListener('resize', () => {
     fitPanel();
+    fitClock();
     fitIdle();
     flowCovers.forEach(drawCover);                           // turned upright they're larger
     if (recent.layout === 'columns') applyFlowColors();      // turned: the colors run the other way

@@ -99,6 +99,19 @@ MATCH_LAG = float(os.environ.get("MATCH_LAG", "14"))
 # Idle screen ("Recently Heard"): layout -> songs per page, and how far back to cycle.
 IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "covers": 1, "off": 1}
 FLOW_TEXT = ("below", "above")   # Covers: the song's text under the covers, or over them
+STANDBY = ("recent", "clock")    # what shows when nothing has been heard for a while
+CLOCK_STYLES = ("digital", "analog", "flip")
+CLOCK_FLAGS = ("clock_digital", "clock_date", "clock_24h", "clock_weather")   # Analog: the digital time too; the date; 24-hour time
+CLOCK_CARDS = ("pairs", "digits")   # Flip clock: a card for the hours and one for the minutes, or one per digit
+CLOCK_ACCENT = "#ff9f0a"          # the seconds hand and the date: the orange of Apple's clocks
+WEATHER_UNITS = ("auto", "f", "c")   # auto: Fahrenheit where the place uses it
+# What the clock's weather shows (wx_<name>, each on or off): the first line, then a smaller second one
+WEATHER_DETAILS = ("place", "icon", "temp", "sky", "hilo", "feels", "rain", "humidity", "wind")
+WX_FLAGS = tuple("wx_" + d for d in WEATHER_DETAILS)
+WX_DEFAULT = ("icon", "temp", "sky", "hilo")
+WEATHER_EVERY = 900                 # seconds between forecasts
+WEATHER_KEEP = 3 * 3600             # an older forecast isn't shown
+F_COUNTRIES = {"US", "LR", "MM", "BS", "BZ", "KY", "PW", "FM", "MH", "PR", "GU", "VI", "AS", "MP"}
 COVERS_LATEST = 12   # Covers on "latest": enough covers for a good loop
 IDLE_LABELS = ("center", "bottom")   # "Listening..." when Recently Heard is off
 # Night: between two times (the Pi's clock) the screen dims or goes dark; a tap brings it back
@@ -129,11 +142,11 @@ SONG_DETAILS = tuple("show_" + d for d in DETAILS)
 IDLE_DETAILS = tuple("idle_" + d for d in DETAILS)
 COLOR_SOURCES = ("shazam", "art")   # song screen colors: Apple's palette (default), or from the cover
 # How Apple's palette is used: as it comes, background and title changing places, or (with the
-# visualization in the background) the darkest of its colors behind and the lightest in the bars
+# visualization in the background) the color nearest the cover above the bars, so it fades into it
 COLOR_STYLES = ("normal", "reversed", "smart")
 DISPLAY_FLAGS = SONG_DETAILS + IDLE_DETAILS + (
                  "progress", "dark_only", "flow_colors", "flow_reflections",
-                 "single_big", "bold_text", "visual_bg", "visual_half", "clear_art", "idle_albums", "flow_shuffle")   # the yes/no display settings
+                 "single_big", "bold_text", "visual_bg", "visual_half", "clear_art", "idle_albums", "flow_shuffle") + CLOCK_FLAGS + WX_FLAGS   # the yes/no display settings
 # Fonts for the Pi's screen. The first seven are on Raspberry Pi OS already (install.sh adds any
 # Lite lacks); the rest of each of their stacks is for a phone previewing them on the settings
 # page. The others come with SongRecPi (fonts/, served from /fonts), so a phone shows them too.
@@ -223,6 +236,11 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "flow_colors": False,  # Recently Heard in the songs' colors (Shazam's or the art's)
            "flow_reflections": True,   # Covers: the covers' reflections
            "flow_text": "below",       # Covers: where the song's text goes (FLOW_TEXT)
+           "standby": "recent",        # STANDBY
+           "clock_style": "digital", "clock_digital": True, "clock_date": True, "clock_24h": False,
+           "clock_text_size": 100, "clock_cards": "pairs", "clock_accent": CLOCK_ACCENT,
+           "clock_weather": False, "weather_place": "", "weather_units": "auto",   # weather: from Open-Meteo
+           **{"wx_" + d: d in WX_DEFAULT for d in WEATHER_DETAILS},
            "flow_shuffle": False,      # Covers: in random order, not newest first
            "single_big": False,        # One at a time: the cover as tall as the screen
            "idle_rows": 3,             # Rows: this many songs at a time
@@ -331,6 +349,21 @@ def load_persisted_state():
         display["color_style"] = style
     display["clear_art"] = state.get("clear_art") is True
     display["idle_albums"] = state.get("idle_albums") is True
+    if state.get("standby") in STANDBY:
+        display["standby"] = state["standby"]
+    if state.get("clock_style") in CLOCK_STYLES:
+        display["clock_style"] = state["clock_style"]
+    if state.get("clock_cards") in CLOCK_CARDS:
+        display["clock_cards"] = state["clock_cards"]
+    if state.get("weather_units") in WEATHER_UNITS:
+        display["weather_units"] = state["weather_units"]
+    display["clock_accent"] = normalize_hex(state.get("clock_accent", "")) or CLOCK_ACCENT
+    display["weather_place"] = clean_place(state.get("weather_place"))
+    if state.get("clock_text_size") in TEXT_SIZES:
+        display["clock_text_size"] = state["clock_text_size"]
+    for flag in CLOCK_FLAGS + WX_FLAGS:
+        if isinstance(state.get(flag), bool):
+            display[flag] = state[flag]
     if state.get("flow_text") in FLOW_TEXT:
         display["flow_text"] = state["flow_text"]
     display["flow_shuffle"] = state.get("flow_shuffle") is True
@@ -1706,14 +1739,30 @@ DISPLAY_CHOICES = {"layout": IDLE_LAYOUTS, "range": IDLE_RANGES, "label": IDLE_L
                    "colors": COLOR_SOURCES, "font": FONTS, "titles": TITLE_MODES, "idle_titles": TITLE_MODES,
                    "song_layout": SONG_LAYOUTS, "art_side": ART_SIDES, "long_text": LONG_TEXT, "text_size": TEXT_SIZES,
                    "idle_long_text": LONG_TEXT, "idle_text_size": TEXT_SIZES, "idle_rows": IDLE_ROWS, "flow_text": FLOW_TEXT, "color_style": COLOR_STYLES,
+                   "standby": STANDBY, "clock_style": CLOCK_STYLES, "clock_text_size": TEXT_SIZES,
+                   "clock_cards": CLOCK_CARDS, "weather_units": WEATHER_UNITS,
                    "visual": VISUALS, "rotate": ROTATIONS, "night": NIGHT_MODES, "night_start": NIGHT_TIMES,
                    "night_end": NIGHT_TIMES}
+
+
+def clean_place(value: Any) -> str:
+    """Where the weather is for, as typed: a town, "Town, State" or a postal code."""
+    return " ".join(str(value or "").split())[:80]
+
+
+# Display settings that are text: each cleaned by its function (None: refused)
+DISPLAY_TEXT = {"clock_accent": lambda v: normalize_hex(v) or None, "weather_place": clean_place}
 
 
 def set_display(**changes) -> bool:
     """Change some display settings (the Display tab): choices are checked against
     DISPLAY_CHOICES, the yes/no ones (progress, bold text) made bool. Nothing changes on a bad value."""
-    for k, v in changes.items():
+    for k, v in list(changes.items()):
+        if k in DISPLAY_TEXT:                # cleaned up; None: not a good value
+            changes[k] = DISPLAY_TEXT[k](v)
+            if changes[k] is None:
+                return False
+            continue
         if k in DISPLAY_CHOICES and v not in DISPLAY_CHOICES[k]:
             return False
         if k not in DISPLAY_CHOICES and k not in DISPLAY_FLAGS:
@@ -1778,7 +1827,7 @@ def recent_per_page() -> int:
 
 def recent_items(now: float) -> List[Dict[str, Any]]:
     """Songs for the idle screen, newest first, each song once (its latest play)."""
-    if display["layout"] == "off":
+    if display["layout"] == "off" or display["standby"] == "clock":
         return []
     secs = IDLE_RANGES[display["range"]]
     # "latest": one screenful (rows, 2 columns), or 3 songs taking turns in the single layout
@@ -2260,9 +2309,14 @@ def current():
     slides = IDLE_RANGES.get(display["range"], 0) > 0
     data["idle"] = {"layout": display["layout"], "range": display["range"], "label": display["label"],
                     "text_size": display["idle_text_size"], "long_text": display["idle_long_text"], "titles": display["idle_titles"],
-                    "flow_text": display["flow_text"],
+                    "flow_text": display["flow_text"], "standby": display["standby"],
+                    "clock": {"style": display["clock_style"], "digital": display["clock_digital"], "date": display["clock_date"],
+                              "h24": display["clock_24h"], "size": display["clock_text_size"], "cards": display["clock_cards"],
+                              "accent": display["clock_accent"], "weather": display["clock_weather"],
+                              "wx": [d for d in WEATHER_DETAILS if display["wx_" + d]]},
+                    "weather": weather_shown(now), "weather_status": weather_status(),
                     "rev": "|".join(str(v) for v in (
-                        display["layout"], display["range"], display["idle_rows"], display["idle_albums"], display["flow_shuffle"],
+                        display["standby"], display["layout"], display["range"], display["idle_rows"], display["idle_albums"], display["flow_shuffle"],
                         "".join(str(int(display[k])) for k in IDLE_DETAILS), count, last, data_rev, int(now // 60) if slides else 0))}
     return jsonify(data)
 
@@ -2308,6 +2362,14 @@ def settings_display():
                      idle_text_size=f.get("idle_text_size", display["idle_text_size"], type=int),
                      idle_long_text=f.get("idle_long_text", display["idle_long_text"]),
                      idle_rows=f.get("idle_rows", display["idle_rows"], type=int),
+                     standby=f.get("standby", display["standby"]),
+                     clock_style=f.get("clock_style", display["clock_style"]),
+                     clock_text_size=f.get("clock_text_size", display["clock_text_size"], type=int),
+                     clock_cards=f.get("clock_cards", display["clock_cards"]),
+                     clock_accent=f.get("clock_accent", display["clock_accent"]),
+                     weather_place=f.get("weather_place", display["weather_place"]),
+                     weather_units=f.get("weather_units", display["weather_units"]),
+                     **{k: f.get(k) == "on" for k in CLOCK_FLAGS + WX_FLAGS},
                      flow_text=f.get("flow_text", display["flow_text"]),
                      color_style=f.get("color_style", display["color_style"]),
                      **{k: f.get(k) == "on" for k in IDLE_DETAILS},
@@ -2324,6 +2386,7 @@ def settings_display():
                      night=f.get("night", display["night"]),
                      night_start=f.get("night_start", display["night_start"]),
                      night_end=f.get("night_end", display["night_end"]))
+    weather_wake.set()                   # a new place, or the weather on: looked up now
     return saved("Display settings saved." if ok else "Unknown display setting.", ok, "display")
 
 
@@ -2941,7 +3004,7 @@ def logout():
 
 @app.context_processor
 def site_vars():
-    return {"device": wifi.DEVICE, "text_sizes": TEXT_SIZES, "idle_rows": IDLE_ROWS, "accent": site["accent"], "accent_text": accent_text(site["accent"]),
+    return {"device": wifi.DEVICE, "text_sizes": TEXT_SIZES, "idle_rows": IDLE_ROWS, "weather_status": weather_status(), "accent": site["accent"], "accent_text": accent_text(site["accent"]),
             "services": SERVICES, "service": site["service"], "fonts": FONTS,
             "auto_update": site["auto_update"], "auto_update_hour": AUTO_UPDATE_HOUR,
             "auto_update_last": auto_update_last,
@@ -3400,12 +3463,139 @@ def backlight_guard():
         backlight_check(time.monotonic(), time.time())
 
 
+# --------------------------------------------------------------------------------------
+# Weather for the clock: Open-Meteo (open-meteo.com), free and without a key. The place typed on
+# the settings page is looked up once (its geocoding), then the forecast every WEATHER_EVERY.
+# --------------------------------------------------------------------------------------
+US_STATES = dict(zip(
+    "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA "
+    "RI SC SD TN TX UT VT VA WA WV WI WY DC PR".split(),
+    ["Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "Florida", "Georgia",
+     "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine", "Maryland",
+     "Massachusetts", "Michigan", "Minnesota", "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada", "New Hampshire",
+     "New Jersey", "New Mexico", "New York", "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon", "Pennsylvania",
+     "Rhode Island", "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington",
+     "West Virginia", "Wisconsin", "Wyoming", "District of Columbia", "Puerto Rico"]))
+weather: Dict[str, Any] = {"query": "", "place": None, "now": None, "at": 0.0, "unit": "", "error": ""}
+weather_wake = threading.Event()
+
+
+def load_weather():
+    d = _load_json("weather.json", {})
+    if isinstance(d, dict) and isinstance(d.get("place"), dict):
+        weather.update(query=str(d.get("query", "")), place=d["place"],
+                       now=d.get("now") if isinstance(d.get("now"), dict) else None,
+                       at=float(d.get("at") or 0), unit=str(d.get("unit", "")))
+
+
+def weather_wanted() -> bool:
+    return display["standby"] == "clock" and display["clock_weather"] and bool(display["weather_place"])
+
+
+def weather_unit(place: Optional[Dict[str, Any]]) -> str:
+    if display["weather_units"] != "auto":
+        return display["weather_units"]
+    return "f" if place and place.get("country_code") in F_COUNTRIES else "c"
+
+
+def geocode(query: str) -> Optional[Dict[str, Any]]:
+    """"Columbus, OH", "Paris, France" or a postal code -> the place (None: not found). The first
+    part is searched for; the rest picks among the places of that name (a state, a country)."""
+    import urllib.parse
+    name, _, rest = query.partition(",")
+    name, rest = name.strip(), rest.strip().casefold()
+    found = _get_json("https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&name=" +
+                      urllib.parse.quote(name), timeout=10).get("results") or []
+    if rest:
+        want = US_STATES.get(rest.upper(), rest).casefold()
+        found = [p for p in found if any(str(p.get(k) or "").casefold().startswith(want)
+                                         for k in ("admin1", "country", "country_code", "admin2"))] or []
+    if not found:
+        return None
+    p = found[0]
+    label = ", ".join(dict.fromkeys(x for x in (p.get("name"), p.get("admin1"), p.get("country")) if x))
+    return {"name": p.get("name") or name, "label": label, "lat": p["latitude"], "lon": p["longitude"],
+            "country_code": p.get("country_code", "")}
+
+
+def forecast(place: Dict[str, Any], unit: str) -> Dict[str, Any]:
+    d = _get_json("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s"
+                  "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day"
+                  "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1"
+                  "&temperature_unit=%s&wind_speed_unit=%s"
+                  % (place["lat"], place["lon"], "fahrenheit" if unit == "f" else "celsius", "mph" if unit == "f" else "kmh"),
+                  timeout=10)
+    now, day = d["current"], d.get("daily") or {}
+    whole = lambda v: None if v is None else round(v)
+    first = lambda k: whole((day.get(k) or [None])[0])
+    return {"temp": round(now["temperature_2m"]), "code": int(now["weather_code"]), "day": bool(now.get("is_day", 1)),
+            "hi": first("temperature_2m_max"), "lo": first("temperature_2m_min"), "rain": first("precipitation_probability_max"),
+            "feels": whole(now.get("apparent_temperature")), "humidity": whole(now.get("relative_humidity_2m")),
+            "wind": whole(now.get("wind_speed_10m")), "wind_unit": "mph" if unit == "f" else "km/h"}
+
+
+def update_weather() -> float:
+    """Look the place up if it's new, and the forecast if it's due; seconds until the next."""
+    query = display["weather_place"]
+    if weather["query"] != query or not weather["place"]:
+        place = geocode(query)
+        weather.update(query=query, place=place, now=None, at=0.0, unit="", error="" if place else "not found")
+        if place:
+            log.info("Weather: %s is %s.", query, place["label"])
+        else:
+            log.info("Weather: couldn't find %r.", query)
+            return WEATHER_EVERY
+    unit = weather_unit(weather["place"])
+    if time.time() - weather["at"] >= WEATHER_EVERY - 5 or weather["unit"] != unit:
+        weather.update(now=forecast(weather["place"], unit), at=time.time(), unit=unit, error="")
+        _save_json("weather.json", {k: weather[k] for k in ("query", "place", "now", "at", "unit")})
+    return max(30.0, WEATHER_EVERY - (time.time() - weather["at"]))
+
+
+def weather_worker():
+    weather_wake.wait(15)
+    while not stop_event.is_set():
+        weather_wake.clear()
+        wait = WEATHER_EVERY
+        if weather_wanted():
+            try:
+                wait = update_weather()
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                weather["error"] = "unreachable"
+                log.info("Weather: no forecast (%s); trying again in 2 minutes.", e)
+                wait = 120
+        weather_wake.wait(wait)
+
+
+def weather_shown(now: float) -> Optional[Dict[str, Any]]:
+    """The weather for the clock, or None (off, not found yet, or too old)."""
+    if not weather_wanted() or weather["query"] != display["weather_place"] or not weather["now"] \
+            or now - weather["at"] > WEATHER_KEEP or weather["unit"] != weather_unit(weather["place"]):
+        return None
+    return dict(weather["now"], unit=weather["unit"].upper(), place=weather["place"]["name"])
+
+
+def weather_status() -> str:
+    """For the settings page: the place found, or what went wrong."""
+    if not display["clock_weather"] or not display["weather_place"]:
+        return ""
+    found = weather["query"] == display["weather_place"]
+    if weather["error"] == "unreachable" and not (found and weather["now"]):
+        return "Couldn't reach Open-Meteo for the weather yet. It tries again every 2 minutes."
+    if not found:
+        return "Looking it up…"
+    if weather["error"] == "not found":
+        return "Couldn't find that place. Try a town and its state or country, or a postal code."
+    return weather["place"]["label"] if weather["place"] else ""
+
+
 def start_background_threads():
     t1 = threading.Thread(target=songrec_worker, name="songrec-worker", daemon=True)
     t1.start()
     threading.Thread(target=mic_worker, name="mic-worker", daemon=True).start()
     threading.Thread(target=update_worker, name="update-worker", daemon=True).start()
     threading.Thread(target=art_worker, name="art-worker", daemon=True).start()
+    threading.Thread(target=weather_worker, name="weather", daemon=True).start()
     if KIOSK_WATCHDOG_SECS > 0:
         threading.Thread(target=kiosk_watchdog, name="kiosk-watchdog", daemon=True).start()
     backlight_on_at_start()
@@ -3417,6 +3607,7 @@ def start_background_threads():
 # --------------------------------------------------------------------------------------
 def main():
     load_persisted_state()
+    load_weather()
     load_auth()
     app.secret_key = secret_key()
     start_local()

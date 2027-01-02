@@ -48,7 +48,10 @@ class Base(unittest.TestCase):
                            visual="off", visual_bg=False, visual_half=False, color_style="normal", clear_art=False,
                            progress=True, colors="art", dark_only=False, flow_colors=False,
                            flow_reflections=True, idle_albums=False, flow_shuffle=False, rotate=0, single_big=False, bold_text=False,
-                           idle_rows=3, flow_text="below", idle_text_size=100, idle_long_text="shrink", idle_artist=True, idle_album=True, idle_year=False,
+                           idle_rows=3, flow_text="below", standby="recent", clock_style="digital", clock_digital=True, clock_date=True,
+                           clock_24h=False, clock_text_size=100, clock_cards="pairs", clock_accent="#ff9f0a",
+                           clock_weather=False, weather_place="", weather_units="auto",
+                           **{"wx_" + d: d in ("icon", "temp", "sky", "hilo") for d in app.WEATHER_DETAILS}, idle_text_size=100, idle_long_text="shrink", idle_artist=True, idle_album=True, idle_year=False,
                            idle_genre=False, idle_track=False, idle_length=False, idle_heard=False,
                            night="off", night_start="23:00", night_end="07:00")
         app.muted = False
@@ -1571,12 +1574,98 @@ class FlowColorsTests(Base):
         self.assertIn('name="idle_text_size" value="150"', html)
         self.assertIn('name="idle_long_text" value="wrap" checked', html)
 
+    def test_standby_clock(self):
+        c = app.app.test_client()
+        app.app.secret_key = b"x" * 32
+        app.auth.clear()
+        app.history[:] = [dict(title="T", artist="A", time=int(time.time()) - 60, key="1")]
+        self.assertEqual(len(app.recent_items(time.time())), 1)
+        form = {"standby": "clock", "clock_style": "analog", "clock_digital": "on", "clock_24h": "on", "clock_text_size": "80"}
+        c.post("/settings/display", data=form)
+        idle = c.get("/current").get_json()["idle"]
+        self.assertEqual(idle["standby"], "clock")
+        self.assertEqual(idle["clock"], {"style": "analog", "digital": True, "date": False, "h24": True, "size": 80,
+                                         "cards": "pairs", "accent": "#ff9f0a", "weather": False, "wx": []})
+        self.assertEqual(app.recent_items(time.time()), [])            # no songs behind the clock
+        self.assertTrue(idle["rev"].startswith("clock|"))               # the screen drops its songs
+        self.assertIn('name="standby" value="clock" checked', c.get("/").get_data(as_text=True))
+        c.post("/settings/display", data=dict(form, clock_24h="off", clock_cards="digits", clock_accent="30D158"))
+        idle = c.get("/current").get_json()["idle"]
+        self.assertEqual((idle["clock"]["h24"], idle["clock"]["cards"], idle["clock"]["accent"]), (False, "digits", "#30d158"))
+        for bad in ({"standby": "weather"}, {"clock_style": "sundial"}, {"clock_text_size": 5}, {"clock_cards": "three"},
+                    {"clock_accent": "orange"}, {"weather_units": "kelvin"}):
+            self.assertFalse(app.set_display(**bad))
+        saved = {"standby": "clock", "clock_style": "flip", "clock_date": True, "clock_text_size": 120}
+        with mock.patch.object(app, "_load_json", side_effect=lambda name, d: dict(saved) if name == "state.json" else d):
+            app.display.update(standby="recent", clock_style="digital", clock_date=False, clock_text_size=100)
+            app.load_persisted_state()
+        self.assertEqual([app.display[k] for k in ("standby", "clock_style", "clock_date", "clock_text_size", "clock_24h")],
+                         ["clock", "flip", True, 120, False])
+        c.post("/settings/display", data={"standby": "recent"})
+        self.assertEqual(c.get("/current").get_json()["idle"]["standby"], "recent")
+
+    def test_clock_weather(self):
+        geo = {"results": [{"name": "Columbus", "admin1": "Georgia", "country": "United States", "country_code": "US", "latitude": 32.4, "longitude": -84.9},
+                           {"name": "Columbus", "admin1": "Ohio", "country": "United States", "country_code": "US", "latitude": 39.96, "longitude": -83.0}]}
+        sky = {"current": {"temperature_2m": 41.6, "weather_code": 2, "is_day": 0, "apparent_temperature": 35.2,
+                           "relative_humidity_2m": 81, "wind_speed_10m": 11.6},
+               "daily": {"temperature_2m_max": [48.2], "temperature_2m_min": [33.9], "precipitation_probability_max": [40]}}
+        asked = []
+        def answer(url, timeout=8):
+            asked.append(url)
+            if "nowhere" in url.lower():
+                return {}
+            return geo if "geocoding" in url else sky
+        with mock.patch.dict(app.weather, {"query": "", "place": None, "now": None, "at": 0.0, "unit": "", "error": ""}), \
+                mock.patch.object(app, "_get_json", side_effect=answer), mock.patch.object(app, "_save_json"):
+            app.set_display(standby="clock", clock_weather=True, weather_place="  Columbus,   OH ")
+            self.assertEqual(app.display["weather_place"], "Columbus, OH")
+            self.assertEqual(app.weather_status(), "Looking it up…")
+            self.assertIsNone(app.weather_shown(time.time()))
+            self.assertGreater(app.update_weather(), 800)
+            self.assertTrue(asked[0].endswith("name=Columbus"))         # the town is searched for, the state picks
+            self.assertIn("latitude=39.96", asked[1])
+            self.assertIn("temperature_unit=fahrenheit", asked[1])     # in the US
+            self.assertEqual(app.weather_status(), "Columbus, Ohio, United States")
+            self.assertEqual(app.weather_shown(time.time()), {"temp": 42, "code": 2, "day": False, "hi": 48, "lo": 34,
+                                                              "rain": 40, "feels": 35, "humidity": 81, "wind": 12, "wind_unit": "mph",
+                                                              "unit": "F", "place": "Columbus"})
+            self.assertIn("wind_speed_unit=mph", asked[1])
+            self.assertEqual(app.app.test_client().get("/current").get_json()["idle"]["clock"]["wx"], ["icon", "temp", "sky", "hilo"])
+            app.app.test_client().post("/settings/display", data={"standby": "clock", "clock_weather": "on", "weather_place": "Columbus, OH",
+                                                                    "wx_temp": "on", "wx_wind": "on"})
+            self.assertEqual(app.app.test_client().get("/current").get_json()["idle"]["clock"]["wx"], ["temp", "wind"])
+            self.assertEqual(app.app.test_client().get("/current").get_json()["idle"]["weather"]["temp"], 42)
+            self.assertEqual(len(asked), 2)
+            app.update_weather()                                          # not due yet
+            self.assertEqual(len(asked), 2)
+            app.set_display(weather_units="c")                            # Celsius: fetched again
+            self.assertIsNone(app.weather_shown(time.time()))
+            app.update_weather()
+            self.assertIn("temperature_unit=celsius", asked[-1])
+            self.assertIsNone(app.weather_shown(time.time() + app.WEATHER_KEEP + 60))   # too old to show
+            app.set_display(standby="recent")
+            self.assertIsNone(app.weather_shown(time.time()))             # only with the clock
+            app.set_display(standby="clock", weather_place="Nowhere at all")
+            app.update_weather()
+            self.assertIn("Couldn't find", app.weather_status())
+            self.assertIsNone(app.weather_shown(time.time()))
+        with mock.patch.object(app, "_get_json", side_effect=OSError("no network")), \
+                mock.patch.dict(app.weather, {"query": "", "place": None, "now": None, "at": 0.0, "unit": "", "error": ""}), \
+                mock.patch.object(app.stop_event, "is_set", side_effect=[False, True]), \
+                mock.patch.object(app.weather_wake, "wait") as wait:
+            app.set_display(weather_place="Columbus, OH")
+            app.weather_worker()
+            self.assertEqual(wait.call_args_list[-1], mock.call(120))    # tried again soon
+            self.assertIn("Couldn't reach", app.weather_status())
+        app.set_display(standby="recent", clock_weather=False, weather_place="", weather_units="auto")
+
     def test_display_page_sections(self):
         c = app.app.test_client()
         app.app.secret_key = b"x" * 32
         app.auth.clear()
         html = c.get("/").get_data(as_text=True)
-        order = ["sect-font", "sect-recent", "sect-recent-layout", "sect-recent-text", "sect-recent-colors",
+        order = ["sect-font", "sect-standby", "sect-clock", "sect-recent-layout", "sect-recent-text", "sect-recent-colors",
                  "sect-song", "sect-song-layout", "sect-song-text", "sect-song-colors", "sect-night"]
         places = [html.index('id="%s"' % s) for s in order]
         self.assertEqual(places, sorted(places))
@@ -1584,7 +1673,8 @@ class FlowColorsTests(Base):
         self.assertIn('name="font"', font)
         self.assertIn('name="bold_text"', font)
         self.assertNotIn('name="text_size"', font)
-        for name, section in (("idle_titles", 3), ("titles", 7), ("flow_colors", 4), ("colors", 8)):
+        for name, section in (("standby", 1), ("clock_style", 2), ("clock_text_size", 2), ("idle_titles", 4), ("titles", 8),
+                              ("flow_colors", 5), ("colors", 9)):
             self.assertIn('name="%s"' % name, html[places[section]:places[section + 1]])
         c.post("/settings/display", data={"idle_titles": "hidden", "titles": "subtitle"})
         d = c.get("/current").get_json()
