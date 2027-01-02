@@ -46,6 +46,7 @@ Environment Variables:
 import io
 import os
 import glob
+import gzip
 import hashlib
 import sys
 import json
@@ -270,10 +271,21 @@ listen_started = time.time()     # when listening (re)started: app start or unmu
 
 
 def _load_json(name: str, default):
+    path = os.path.join(DATA_DIR, name)
     try:
-        with open(os.path.join(DATA_DIR, name), encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError:
+        return default
+    except ValueError:
+        # Damaged (a power cut, a failing SD card): kept aside, as the next save would replace it,
+        # and with history.json every play heard would be gone for good.
+        keep = "%s.damaged-%d" % (path, time.time())
+        try:
+            os.replace(path, keep)
+            log.error("%s couldn't be read: kept as %s, and started again without it.", name, os.path.basename(keep))
+        except OSError:
+            log.error("%s couldn't be read.", name)
         return default
 
 
@@ -297,6 +309,19 @@ def _save_json(name: str, data):
             os.replace(path + ".tmp", path)
     except OSError:
         log.exception("Could not save %s", name)
+
+
+_history_lock = threading.Lock()
+
+
+def save_history():
+    """Save History as it is now (not with track_lock held). Each play is copied while the lock is
+    held, so no change lands in one while it's written out; and saves go in the order they're
+    copied, so a slow one can't finish last with an older History."""
+    with _history_lock:
+        with track_lock:
+            snap = [dict(h) for h in history]
+        _save_json("history.json", snap)
 
 
 shazam_refusals = refusals.Refusals(SONGREC_INTERVAL, lambda name, data: _save_json(name, data))
@@ -693,8 +718,7 @@ def wrong_song(title: Optional[str], artist: Optional[str]) -> Optional[Dict[str
         current_track["updated"] = 0
         if history and same_song(history[-1], song):
             history.pop()
-        snapshot = list(history)
-    _save_json("history.json", snapshot)
+    save_history()
     log.info("Wrong song: %s - %s", song["artist"], song["title"])
     if local:
         local.wrong(song)
@@ -900,7 +924,7 @@ def accept_track(t: Dict[str, Any], now: Optional[int] = None):
         version_added = bool(history and same_song(history[-1], incoming) and add_version(history[-1], incoming))
         if history and fill_missing_art(history[-1], t):
             version_added = True   # saved, and its cover is saved on the Pi
-        snapshot = list(history) if (removed_blip or not repeat or version_added) else None
+        save = bool(removed_blip or not repeat or version_added)
 
     if t.get("adamid") and t["adamid"] not in durations:
         threading.Thread(target=lookup_duration, args=(t["adamid"],), daemon=True).start()
@@ -911,8 +935,8 @@ def accept_track(t: Dict[str, Any], now: Optional[int] = None):
                  removed_blip["artist"], removed_blip["title"])
     if changed:
         log.info("Track: %s - %s", t["artist"], t["title"])
-    if snapshot is not None:
-        _save_json("history.json", snapshot)
+    if save:
+        save_history()
     if changed or version_added:
         art_wake.set()   # save the new cover
 
@@ -1247,8 +1271,8 @@ def choose_version(when: int, title: Optional[str], index: int) -> Optional[Dict
                                  joecolor=v.get("joecolor") or {}, explicit=bool(v.get("explicit")),
                                  adamid=v.get("adamid", ""),
                                  **{k: v.get(k) or "" for k in ("album", "year", "genre")})
-        snap_h, snap_p = list(history), list(preferred)
-    _save_json("history.json", snap_h)
+        snap_p = list(preferred)
+    save_history()
     _save_json("versions.json", snap_p)
     art_wake.set()
     log.info("Version picked: %s - %s", v["artist"], v["title"])
@@ -1370,17 +1394,22 @@ class Levels:
     def read(self, proc):
         """Runs in a thread as long as that micfilter.py does."""
         for line in proc.stdout:
-            if line.startswith("{"):
-                if proc is filter_proc:
-                    d = json.loads(line)
-                    if "points" not in d:
-                        self.silence(d)
-                    elif local:
-                        local.tell("points", d["frames"], d["points"], time.time())
-                continue
-            with self.changed:
-                self.line, self.seq = line.strip(), self.seq + 1
-                self.changed.notify_all()
+            try:
+                if line.startswith("{"):
+                    if proc is filter_proc:
+                        d = json.loads(line)
+                        if "points" not in d:
+                            self.silence(d)
+                        elif local:
+                            local.tell("points", d["frames"], d["points"], time.time())
+                    continue
+                with self.changed:
+                    self.line, self.seq = line.strip(), self.seq + 1
+                    self.changed.notify_all()
+            except Exception:
+                # Reading goes on whatever happens: with nobody reading, micfilter.py would stop at a
+                # full pipe, and songrec would hear nothing from then on.
+                log.exception("Couldn't use a line from the noise filter: %r", line[:120])
 
     def stopped(self):
         """micfilter.py stopped (muted, Mic Test, new settings): the silence isn't watched any more."""
@@ -1717,8 +1746,8 @@ def block_song(when: Optional[int], title: Optional[str] = None, artist: Optiona
         history[:] = collapse_repeats([h for h in history if not is_blocked(h)])
         if same_song(entry, current_track):
             current_track["updated"] = 0   # off the screen now
-        snap_h, snap_b = list(history), list(blocked)
-    _save_json("history.json", snap_h)
+        snap_b = list(blocked)
+    save_history()
     _save_json("blocked.json", snap_b)
     log.info("Blocked: %s - %s", entry["artist"], entry["title"])
     if local:
@@ -2012,6 +2041,17 @@ def _git(*args, timeout=30) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(cmd, 1, "", str(e))
 
 
+_version = {"text": ""}
+
+
+def app_version() -> str:
+    """The version running, "abc1234, 2027-01-01". Installing an update restarts the app, so it's
+    looked up once (it's on every settings page)."""
+    if not _version["text"]:
+        _version["text"] = _git("log", "-1", "--format=%h, %cs").stdout.strip()
+    return _version["text"]
+
+
 def update_check() -> Dict[str, Any]:
     """{"current", "behind", "latest": {"commit", "date", "subject"}, "dirty"} or {"error"}."""
     if not os.path.isdir(os.path.join(REPO_DIR, ".git")):
@@ -2071,7 +2111,8 @@ def auto_update_once() -> str:
     if wifi.in_setup():
         return "Skipped: in Wi-Fi setup"
     status = update_status() or {}
-    if status.get("state") == "running":
+    # (self-update.sh says "updating"; one older than its service's time limit didn't finish)
+    if status.get("state") == "updating" and time.time() - float(status.get("time") or 0) < 1800:
         return "Skipped: an update is already running"
     check = update_check()
     if check.get("error"):
@@ -2161,6 +2202,40 @@ def same_origin_posts():
     if origin and urlparse(origin).netloc != request.host:
         abort(403)
     return None
+
+
+SETUP_ENDPOINTS = ("index", "connect", "captive_detect")
+
+
+@app.before_request
+def setup_portal_only():
+    """While the setup hotspot is up, whoever joins it (its password is on the screen) gets the
+    setup page and nothing else: the settings page's login is off then, so the rest stays shut.
+    The Pi's own screen has everything."""
+    if wifi.in_setup() and not from_this_pi() and request.endpoint not in SETUP_ENDPOINTS:
+        if request.method == "GET":
+            return redirect(PORTAL_URL, code=302)
+        abort(403)
+    return None
+
+
+GZIP_TYPES = ("text/html", "application/json", "text/css", "text/plain", "image/svg+xml")
+
+
+@app.after_request
+def gzip_response(response):
+    """Gzipped for phones and computers: the settings page with its History is some 900 KB, and about
+    80 KB gzipped. Not for the Pi's own screen (no network in between), nor streams (the levels)."""
+    if (response.direct_passthrough or response.is_streamed or response.status_code != 200
+            or response.mimetype not in GZIP_TYPES or "Content-Encoding" in response.headers
+            or "gzip" not in request.headers.get("Accept-Encoding", "").lower() or from_this_pi()):
+        return response
+    data = response.get_data()
+    if len(data) >= 1024:
+        response.set_data(gzip.compress(data, 5))
+        response.headers["Content-Encoding"] = "gzip"
+        response.vary.add("Accept-Encoding")
+    return response
 
 
 @app.template_filter("clock")
@@ -2538,7 +2613,7 @@ def index():
         saved=wifi.saved_networks(), visible=wifi.visible_networks(), display=display,
         learn=bool(local), can_learn=can_learn(), rotations=ROTATIONS, night_modes=NIGHT_MODES, night_times=NIGHT_TIMES, pi_clock=time.strftime("%H:%M", time.localtime(now)),
         urls=settings_urls(), auth_user=auth.get("username", ""),
-        version=_git("log", "-1", "--format=%h, %cs").stdout.strip() or "unknown",
+        version=app_version() or "unknown",
     )
 
 
@@ -2980,6 +3055,16 @@ def require_login():
     return Response("Log in first.\n", 401, mimetype="text/plain")
 
 
+# A path on this site, in characters a URL may have as they are: not "//evil.com", nor what browsers
+# read as that (a backslash for the second slash, or a tab between them, which is dropped).
+SAFE_NEXT_RE = re.compile(r"/(?!/)[A-Za-z0-9._~!$&'()*+,;=:@/%?#-]*")
+
+
+def safe_next(nxt: str) -> str:
+    """Where to go after logging in: the page that asked for it, if it's one here."""
+    return nxt if SAFE_NEXT_RE.fullmatch(nxt or "") else url_for("index")
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if not auth:
@@ -2996,8 +3081,7 @@ def login():
             session.clear()
             session.permanent = True
             session["user"] = auth["username"]
-            nxt = request.args.get("next", "")
-            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("index"))
+            return redirect(safe_next(request.args.get("next", "")))
         else:
             login_failures[ip] = recent + [time.time()]
             time.sleep(1)
@@ -3097,7 +3181,7 @@ def api_device_setup_cancel():
 @app.route("/api/device/diagnostics", methods=["POST"])
 def api_device_diagnostics():
     _settings_only()
-    version = _git("log", "-1", "--format=%h, %cs").stdout.strip()
+    version = app_version()
     report = diagnostics.report(mic["present"], wifi.online(), version)
     limits = shazam_refusals.summary(time.time())
     if limits:

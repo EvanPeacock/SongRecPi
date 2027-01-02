@@ -1863,7 +1863,8 @@
                                 body: JSON.stringify({muted: m})})
                 .then(function () { setMuted(m); refresh(); });
         });
-        setInterval(refresh, 4000);
+        setInterval(function () { if (!document.hidden) refresh(); }, 4000);      // not in a tab out of sight
+        document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
         refresh();
 
         // Display settings save as soon as they change.

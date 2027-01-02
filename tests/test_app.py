@@ -521,6 +521,16 @@ class RefusalTests(Base):
         self.assertEqual(r.summary(t + 600)["status"], "ok")
         self.assertIsNone(r.summary(t + 40 * 86400))
 
+    def test_levels_reader_keeps_reading(self):
+        proc = mock.Mock(stdout=io.StringIO('{"level": 1}\n{bad\n3 4 5\n'))      # a line it can't use, then levels
+        with mock.patch.object(app, "filter_proc", proc), self.assertLogs(app.log, "ERROR"):
+            app.Levels().read(proc)
+        lv = app.Levels()
+        with mock.patch.object(app, "filter_proc", proc), mock.patch.object(app.log, "exception"):
+            proc.stdout = io.StringIO('{bad\n3 4 5\n')
+            lv.read(proc)
+        self.assertEqual((lv.line, lv.seq), ("3 4 5", 1))
+
     def test_songrec_says_so(self):
         with mock.patch.object(app.shazam_refusals, "refused") as refused, \
                 mock.patch.object(app.shazam_refusals, "answered") as answered:
@@ -1084,6 +1094,18 @@ class AutoUpdateTests(Base):
             start.assert_not_called()
         app.site["auto_update"] = True
 
+    def test_not_during_an_update(self):
+        newer = {"behind": 2, "dirty": False, "latest": {"commit": "abc1234", "subject": "New"}}
+        with mock.patch.object(app, "update_check", return_value=newer), \
+                mock.patch.object(app.wifi, "in_setup", return_value=False), \
+                mock.patch.object(app, "update_start", return_value=None) as start, mock.patch.dict(app.site, auto_update=True):
+            with mock.patch.object(app, "update_status", return_value={"state": "updating", "time": int(time.time()) - 60}):
+                self.assertEqual(app.auto_update_once(), "Skipped: an update is already running")
+            start.assert_not_called()
+            with mock.patch.object(app, "update_status", return_value={"state": "updating", "time": int(time.time()) - 7200}):
+                self.assertIn("abc1234", app.auto_update_once())           # that one never finished
+            start.assert_called_once()
+
     def test_switch_saves(self):
         app.app.secret_key = "test"
         c = app.app.test_client()
@@ -1101,6 +1123,27 @@ class HistoryTests(Base):
         self.assertEqual(len(app.history), 1)
         app.accept_track(app.parse_track(shazam_line("A", "X")), now=1000 + app.HISTORY_REPEAT_SECS + 1)
         self.assertEqual(len(app.history), 2)
+
+    def test_a_damaged_file_is_kept(self):
+        path = os.path.join(app.DATA_DIR, "damaged-test.json")
+        with open(path, "w") as f:
+            f.write('[{"title": "A", "artist": "X", "ti')              # cut off mid-write
+        with self.assertLogs(app.log, "ERROR"):
+            self.assertEqual(app._load_json("damaged-test.json", []), [])
+        self.assertFalse(os.path.exists(path))                    # so the next save doesn't lose it
+        kept = [n for n in os.listdir(app.DATA_DIR) if n.startswith("damaged-test.json.damaged-")]
+        self.assertEqual(len(kept), 1)
+        with open(os.path.join(app.DATA_DIR, kept[0])) as f:
+            self.assertIn('"title": "A"', f.read())
+        os.remove(os.path.join(app.DATA_DIR, kept[0]))
+
+    def test_saved_as_copies(self):
+        app.history.append({"title": "A", "artist": "X", "time": 5})
+        with mock.patch.object(app, "_save_json") as save:
+            app.save_history()
+        name, snap = save.call_args[0]
+        self.assertEqual((name, snap), ("history.json", [{"title": "A", "artist": "X", "time": 5}]))
+        self.assertIsNot(snap[0], app.history[0])                 # a change meanwhile isn't in what's written
 
     def test_blip_dropped(self):
         a, b = app.parse_track(shazam_line("Real", "X", key="1")), app.parse_track(shazam_line("Fake", "Y", key="2"))
@@ -1345,6 +1388,54 @@ class RouteTests(Base):
 
     def test_wrong_host(self):
         self.assertEqual(app.app.test_client().get("/", headers={"Host": "evil.com"}).status_code, 421)
+
+    def test_login_goes_back_only_here(self):
+        from urllib.parse import quote
+        from werkzeug.security import generate_password_hash
+        phone = {"REMOTE_ADDR": "192.168.1.9"}
+        with mock.patch.dict(app.auth, {"username": "u", "hash": generate_password_hash("secret1")}), \
+                mock.patch.object(app, "load_auth"), mock.patch.object(app.os.path, "exists", return_value=True):
+            for nxt, went in (("/display", "/display"), ("/?stats=week", "/?stats=week"), ("/history?limit=300", "/history?limit=300"),
+                              ("//evil.example", "/"), ("/\\evil.example", "/"), ("/\t/evil.example", "/"),
+                              ("/\n/evil.example", "/"), ("https://evil.example/", "/"), ("", "/")):
+                app.login_failures.clear()
+                r = self.c.post("/login?next=" + quote(nxt, safe=""), data={"username": "u", "password": "secret1"},
+                                environ_base=phone)
+                self.assertEqual((r.status_code, r.headers["Location"]), (302, went), repr(nxt))
+
+    def test_only_the_setup_page_during_setup(self):
+        phone = {"REMOTE_ADDR": "10.42.0.23"}
+        with mock.patch.object(app.wifi, "in_setup", return_value=True), \
+                mock.patch.object(app.wifi, "scanned_networks", return_value=[]), \
+                mock.patch.object(app.wifi, "read_state", return_value={"mode": "setup", "status": "waiting"}), \
+                mock.patch.object(app, "save_auth") as save_auth, mock.patch.object(app.wifi, "add_network") as add:
+            self.assertEqual(self.c.get("/", environ_base=phone).status_code, 200)               # the setup page
+            self.assertIn('action="/connect"', self.c.get("/", environ_base=phone).get_data(as_text=True))
+            self.assertEqual(self.c.get("/hotspot-detect.html", environ_base=phone).headers["Location"], app.PORTAL_URL)
+            for url in ("/history", "/current", "/display", "/kiosk", "/api/recent", "/stats"):
+                r = self.c.get(url, environ_base=phone)
+                self.assertEqual((r.status_code, r.headers.get("Location")), (302, app.PORTAL_URL), url)
+            for url, form in (("/settings/login", {"action": "off"}), ("/wifi/add", {"ssid": "Evil", "password": "12345678"}),
+                              ("/api/mute", {"muted": "1"}), ("/history/block", {"time": "1"})):
+                self.assertEqual(self.c.post(url, data=form, environ_base=phone).status_code, 403, url)
+            save_auth.assert_not_called()
+            add.assert_not_called()
+            self.assertEqual(self.c.get("/current").status_code, 200)                            # the Pi's own screen
+            with mock.patch.object(app.wifi, "connect_lock", mock.Mock(**{"locked.return_value": True})):   # (no join)
+                self.assertEqual(self.c.post("/connect", data={"ssid": "Home"}, environ_base=phone).status_code, 303)
+
+    def test_gzipped_for_phones(self):
+        import gzip
+        app.history.extend({"title": "Song %d" % i, "artist": "X", "time": int(time.time()) - i} for i in range(40))
+        phone, zipped = {"REMOTE_ADDR": "192.168.1.9"}, {"Accept-Encoding": "gzip, deflate"}
+        r = self.c.get("/history", environ_base=phone, headers=zipped)
+        self.assertEqual((r.headers.get("Content-Encoding"), r.headers.get("Vary")), ("gzip", "Accept-Encoding"))
+        self.assertIn("Song 39", gzip.decompress(r.data).decode("utf-8"))
+        self.assertEqual(int(r.headers["Content-Length"]), len(r.data))
+        self.assertNotIn("Content-Encoding", self.c.get("/history", environ_base=phone).headers)      # didn't ask
+        self.assertNotIn("Content-Encoding", self.c.get("/history", headers=zipped).headers)          # the Pi's screen
+        with mock.patch.dict(app.display, visual="bars"), mock.patch.object(app.levels, "watch", lambda: iter(["x" * 2000])):
+            self.assertNotIn("Content-Encoding", self.c.get("/api/levels", environ_base=phone, headers=zipped).headers)
 
     def test_screen_only(self):
         r = app.app.test_client().post("/api/device/fix-wifi", json={}, environ_base={"REMOTE_ADDR": "192.168.1.9"})
