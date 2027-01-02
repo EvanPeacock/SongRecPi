@@ -2314,7 +2314,7 @@ def current():
                               "h24": display["clock_24h"], "size": display["clock_text_size"], "cards": display["clock_cards"],
                               "accent": display["clock_accent"], "weather": display["clock_weather"],
                               "wx": [d for d in WEATHER_DETAILS if display["wx_" + d]]},
-                    "weather": weather_shown(now), "weather_status": weather_status(),
+                    "weather": weather_shown(now), "weather_status": weather_status(), "weather_place": display["weather_place"],
                     "rev": "|".join(str(v) for v in (
                         display["standby"], display["layout"], display["range"], display["idle_rows"], display["idle_albums"], display["flow_shuffle"],
                         "".join(str(int(display[k])) for k in IDLE_DETAILS), count, last, data_rev, int(now // 60) if slides else 0))}
@@ -2367,7 +2367,6 @@ def settings_display():
                      clock_text_size=f.get("clock_text_size", display["clock_text_size"], type=int),
                      clock_cards=f.get("clock_cards", display["clock_cards"]),
                      clock_accent=f.get("clock_accent", display["clock_accent"]),
-                     weather_place=f.get("weather_place", display["weather_place"]),
                      weather_units=f.get("weather_units", display["weather_units"]),
                      **{k: f.get(k) == "on" for k in CLOCK_FLAGS + WX_FLAGS},
                      flow_text=f.get("flow_text", display["flow_text"]),
@@ -2386,8 +2385,16 @@ def settings_display():
                      night=f.get("night", display["night"]),
                      night_start=f.get("night_start", display["night_start"]),
                      night_end=f.get("night_end", display["night_end"]))
-    weather_wake.set()                   # a new place, or the weather on: looked up now
+    weather_wake.set()                   # the weather on: looked up now
     return saved("Display settings saved." if ok else "Unknown display setting.", ok, "display")
+
+
+@app.route("/settings/weather", methods=["POST"])
+def settings_weather():
+    """The clock's weather place, by itself: the Display form never sends it (see settings.html)."""
+    ok = set_display(weather_place=request.form.get("weather_place", display["weather_place"]))
+    weather_wake.set()
+    return saved("Weather place saved." if ok else "Couldn't save the place.", ok, "display")
 
 
 @app.route("/api/mute", methods=["POST"])

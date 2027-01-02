@@ -588,7 +588,7 @@
             </label>
             <div class="sub-choice" id="clockWeather">
                 <label class="field">Place
-                    <input type="text" name="weather_place" value="{{ display.weather_place }}" maxlength="80"
+                    <input type="text" name="weather_place" form="weatherForm" id="weatherPlace" value="{{ display.weather_place }}" maxlength="80"
                            placeholder="Town, state or country, or a postal code" autocomplete="off">
                 </label>
                 <p id="weatherFound">{{ weather_status }}</p>
@@ -952,6 +952,9 @@
                Wi-Fi Setup, Diagnostics, Mic Test and Reboot.</p>
             <button type="submit" class="secondary" id="displaySave">Save</button>
         </form>
+        {# The weather's place saves on its own: a page the browser restores can show an empty box (it's
+           autocomplete="off"), and saving the rest of the Screen settings then can't wipe the place. #}
+        <form method="POST" action="/settings/weather" id="weatherForm"></form>
     </section>
 
     <section class="panel" id="panel-mic">
@@ -1821,6 +1824,7 @@
         function refresh() {
             fetch('/current', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (d) {
                 if (d.idle && el('weatherFound').textContent !== d.idle.weather_status) el('weatherFound').textContent = d.idle.weather_status || '';
+                if (d.idle) syncPlace(d.idle.weather_place);
                 var song = d.view === 'song';
                 barSong = {song: song, artist: song ? d.artist : '', titles: d.titles, mode: d.long_text, font: d.font, bold: d.bold_text,
                            title: song ? d.title : d.muted ? 'Muted' : d.mic === false ? 'No Mic Found' : d.mic_busy ? 'Mic Test is open' : 'Listening…'};
@@ -1893,6 +1897,17 @@
             el('val-display').textContent = (clock ? 'Clock' : recent) + ', ' + song.toLowerCase();
         }
         syncValues();
+        // The place: saved by itself (weatherForm), and kept as the Pi has it unless it's being typed or saved
+        var placeBox = el('weatherPlace'), placeSaving = 0;
+        placeBox.addEventListener('change', function (e) {
+            e.stopPropagation();                     // not the rest of the Screen settings
+            placeSaving++;
+            saveInBackground(el('weatherForm')).then(function () { placeSaving--; refresh(); });
+        });
+        el('weatherForm').addEventListener('submit', function (e) { e.preventDefault(); e.stopPropagation(); placeBox.blur(); });
+        function syncPlace(place) {
+            if (typeof place === 'string' && !placeSaving && document.activeElement !== placeBox && placeBox.value !== place) placeBox.value = place;
+        }
         displayForm.addEventListener('change', function () {
             syncValues();
             syncLayoutOpts();

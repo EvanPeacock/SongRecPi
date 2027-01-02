@@ -1632,9 +1632,17 @@ class FlowColorsTests(Base):
                                                               "unit": "F", "place": "Columbus"})
             self.assertIn("wind_speed_unit=mph", asked[1])
             self.assertEqual(app.app.test_client().get("/current").get_json()["idle"]["clock"]["wx"], ["icon", "temp", "sky", "hilo"])
-            app.app.test_client().post("/settings/display", data={"standby": "clock", "clock_weather": "on", "weather_place": "Columbus, OH",
-                                                                    "wx_temp": "on", "wx_wind": "on"})
-            self.assertEqual(app.app.test_client().get("/current").get_json()["idle"]["clock"]["wx"], ["temp", "wind"])
+            c = app.app.test_client()
+            c.post("/settings/display", data={"standby": "clock", "clock_weather": "on", "weather_place": "", "wx_temp": "on", "wx_wind": "on"})
+            idle = c.get("/current").get_json()["idle"]
+            self.assertEqual(idle["clock"]["wx"], ["temp", "wind"])
+            self.assertEqual(idle["weather_place"], "Columbus, OH")       # the Screen settings never change the place
+            self.assertTrue(c.post("/settings/weather", data={"weather_place": " Dayton,  OH"}, headers={"X-Requested-With": "fetch"}).get_json()["ok"])
+            self.assertEqual(app.display["weather_place"], "Dayton, OH")
+            with mock.patch.object(app.weather_wake, "set") as wake:
+                c.post("/settings/weather", data={"weather_place": "Columbus, OH"})
+            wake.assert_called_once()                                     # looked up right away
+            self.assertEqual(app.display["weather_place"], "Columbus, OH")
             self.assertEqual(app.app.test_client().get("/current").get_json()["idle"]["weather"]["temp"], 42)
             self.assertEqual(len(asked), 2)
             app.update_weather()                                          # not due yet
