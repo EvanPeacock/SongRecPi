@@ -581,6 +581,11 @@
                 <input type="checkbox" name="clock_date" {% if display.clock_date %}checked{% endif %}>
                 <span><b>Date</b>Like “Friday, January 1”.</span>
             </label>
+            <label class="choice" id="clockWords">
+                <input type="checkbox" name="clock_words" {% if display.clock_words %}checked{% endif %}>
+                <span><b>Time in words</b>Like “Quarter to midnight” or “Twenty-five past two”, to the nearest five minutes.
+                    With the Digital and Analog clocks.</span>
+            </label>
             <label class="choice">
                 <input type="checkbox" name="clock_weather" {% if display.clock_weather %}checked{% endif %}>
                 <span><b>Weather</b>The temperature now, the sky, and today's high and low, from Open-Meteo
@@ -1877,7 +1882,8 @@
             el('sect-recent-text').hidden = el('sect-recent-colors').hidden = off || clock;    // nothing to size or color
             el('sect-clock').hidden = !clock;
             el('clockDigital').hidden = !displayForm.querySelector('input[name=clock_style][value=analog]').checked;
-            el('clockCards').hidden = !displayForm.querySelector('input[name=clock_style][value=flip]').checked;
+            el('clockCards').hidden = el('clockWords').hidden = !displayForm.querySelector('input[name=clock_style][value=flip]').checked;
+            el('clockWords').hidden = !el('clockCards').hidden;
             el('clockWeather').hidden = !displayForm.elements.clock_weather.checked;
         }
         // The current choice beside each section's name, and in the menu.

@@ -101,7 +101,8 @@ IDLE_LAYOUTS = {"rows": 3, "single": 1, "columns": 2, "covers": 1, "off": 1}
 FLOW_TEXT = ("below", "above")   # Covers: the song's text under the covers, or over them
 STANDBY = ("recent", "clock")    # what shows when nothing has been heard for a while
 CLOCK_STYLES = ("digital", "analog", "flip")
-CLOCK_FLAGS = ("clock_digital", "clock_date", "clock_24h", "clock_weather")   # Analog: the digital time too; the date; 24-hour time
+CLOCK_FLAGS = ("clock_digital", "clock_date", "clock_24h", "clock_weather", "clock_words")   # Analog: the digital time too; the date;
+                                 # 24-hour time; the weather; the time in words ("Quarter to midnight", Digital and Analog)
 CLOCK_CARDS = ("pairs", "digits")   # Flip clock: a card for the hours and one for the minutes, or one per digit
 CLOCK_ACCENT = "#ff9f0a"          # the seconds hand and the date: the orange of Apple's clocks
 WEATHER_UNITS = ("auto", "f", "c")   # auto: Fahrenheit where the place uses it
@@ -240,6 +241,7 @@ display = {"layout": "rows", "range": "week", "label": "center",   # idle screen
            "clock_style": "digital", "clock_digital": True, "clock_date": True, "clock_24h": False,
            "clock_text_size": 100, "clock_cards": "pairs", "clock_accent": CLOCK_ACCENT,
            "clock_weather": False, "weather_place": "", "weather_units": "auto",   # weather: from Open-Meteo
+           "clock_words": False,
            **{"wx_" + d: d in WX_DEFAULT for d in WEATHER_DETAILS},
            "flow_shuffle": False,      # Covers: in random order, not newest first
            "single_big": False,        # One at a time: the cover as tall as the screen
@@ -2312,7 +2314,7 @@ def current():
                     "flow_text": display["flow_text"], "standby": display["standby"],
                     "clock": {"style": display["clock_style"], "digital": display["clock_digital"], "date": display["clock_date"],
                               "h24": display["clock_24h"], "size": display["clock_text_size"], "cards": display["clock_cards"],
-                              "accent": display["clock_accent"], "weather": display["clock_weather"],
+                              "accent": display["clock_accent"], "weather": display["clock_weather"], "words": display["clock_words"],
                               "wx": [d for d in WEATHER_DETAILS if display["wx_" + d]]},
                     "weather": weather_shown(now), "weather_status": weather_status(), "weather_place": display["weather_place"],
                     "rev": "|".join(str(v) for v in (

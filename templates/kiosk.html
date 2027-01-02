@@ -232,6 +232,7 @@ body.bold-text #clock { font-weight:700; }
 .ck-digital .ck-date, .ck-analog .ck-date { color:var(--ck-accent, #ff9f0a); }    /* the date in the accent color, like the iPhone's clock widget */
 .ck-wx { display:flex; flex-direction:column; align-items:center; gap:0.3em; margin-top:0.5em; font-size:calc(var(--k) * var(--ck-date, 0.15)); color:rgba(255,255,255,0.85); }
 .ck-wx:empty { display:none; }
+.ck-words { font-size:calc(var(--k) * var(--ck-words, 0.2)); margin-top:0.3em; white-space:nowrap; color:rgba(255,255,255,0.82); letter-spacing:0.01em; }
 .wx-line { display:flex; align-items:center; gap:0.35em; }
 .wx-more { font-size:0.75em; color:rgba(255,255,255,0.6); }
 .wx-place { color:rgba(255,255,255,0.6); margin-right:0.15em; }
@@ -930,8 +931,9 @@ function drawClock() {
     clearTimeout(clockTimer);
     clockLast = {};
     if (!clockCfg) { box.replaceChildren(); return; }
-    const c = clockCfg, text = (withTime) => '<div class="ck-text">' + (c.date ? '<div class="ck-date"></div>' : '') +
-                                              (withTime ? '<div class="ck-time"></div>' : '') + (c.weather ? '<div class="ck-wx"></div>' : '') + '</div>';
+    const c = clockCfg, words = c.words && c.style !== 'flip';
+    const text = (withTime) => '<div class="ck-text">' + (c.date ? '<div class="ck-date"></div>' : '') + (withTime ? '<div class="ck-time"></div>' : '') +
+                               (words ? '<div class="ck-words"></div>' : '') + (c.weather ? '<div class="ck-wx"></div>' : '') + '</div>';
     box.style.setProperty('--ck-accent', c.accent || '#ff9f0a');
     let html;
     if (c.style === 'analog') {
@@ -950,7 +952,7 @@ function drawClock() {
         face += hand('ckH', 50, 7.5) + hand('ckM', 80, 5.5) + '<circle r="5" fill="#fff"/>' +
                 '<g class="ck-hand" id="ckS"><line y1="16" y2="-88" style="stroke:var(--ck-accent)" stroke-width="1.6" stroke-linecap="round"/></g>' +
                 '<circle r="3" style="fill:var(--ck-accent)"/><circle r="1.2" fill="#1c1c1e"/></svg>';
-        html = '<div class="ck ck-analog">' + face + (c.digital || c.date || c.weather ? text(c.digital) : '') + '</div>';
+        html = '<div class="ck ck-analog">' + face + (c.digital || c.date || c.weather || words ? text(c.digital) : '') + '</div>';
     } else if (c.style === 'flip') {
         const groups = c.cards === 'digits' ? [['flH1', 'flH2'], ['flM1', 'flM2']] : [['flH'], ['flM']];
         const card = (id, one) => '<div class="fl-card' + (one ? ' one' : '') + '" id="' + id + '"><div class="fl-top"><span></span></div><div class="fl-bot"><span></span></div>' +
@@ -1022,14 +1024,15 @@ function fitClock() {
     if (!ck || !clockCfg) return;
     const cs = getComputedStyle(box), W = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
           H = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom), up = H > W * 1.1, c = clockCfg;
-    const scale = (c.size || 100) / 100, wx = c.weather && clockWx ? 1 : 0;
+    const scale = (c.size || 100) / 100, wx = c.weather && clockWx ? 1 : 0, words = c.words && c.style !== 'flip' ? 1 : 0;
     let k;
     if (c.style === 'analog') {
-        const side = c.digital || c.date || wx;
+        const side = c.digital || c.date || wx || words;
         ck.classList.toggle('up', up || !side);
         ck.style.setProperty('--ck-time', 0.3);
         ck.style.setProperty('--ck-date', c.digital ? 0.075 : 0.09);
-        k = !side ? Math.min(W, H) * 0.92 : up ? Math.min(W * 0.86, H * (wx ? 0.56 : 0.62)) : Math.min(H * 0.92, W * 0.5);
+        ck.style.setProperty('--ck-words', c.digital ? 0.085 : 0.11);
+        k = !side ? Math.min(W, H) * 0.92 : up ? Math.min(W * 0.86, H * (0.62 - (wx || words ? 0.06 : 0) - (wx && words ? 0.04 : 0))) : Math.min(H * 0.92, W * 0.5);
     } else if (c.style === 'flip') {
         const fl = ck.querySelector('.fl'), digits = c.cards === 'digits', extra = (c.date ? 0.12 : 0) + wx * 0.12;
         fl.style.flexDirection = up ? 'column' : 'row';
@@ -1038,12 +1041,16 @@ function fitClock() {
         k = up ? Math.min(W * (digits ? 0.85 : 0.78) / wide, H * (0.44 - extra / 2)) : Math.min(W * 0.92 / wide, H * (0.85 - extra));
     } else {
         ck.style.setProperty('--ck-date', 0.16);
-        k = Math.min(W * (up ? 0.36 : 0.3), H * (0.58 - (c.date ? 0.1 : 0) - wx * 0.1));
+        ck.style.setProperty('--ck-words', 0.2);
+        k = Math.min(W * (up ? 0.36 : 0.3), H * (0.58 - (c.date ? 0.1 : 0) - wx * 0.1 - words * 0.12));
     }
     k *= scale;
     ck.style.setProperty('--k', k + 'px');
     tickClock(true);                                  // the real text, to measure
+    const wd = ck.querySelector('.ck-words'), said = wd && wd.textContent;
+    if (wd) wd.textContent = 'Twenty-five past midnight';        // the longest words, so it fits all day
     const r = ck.getBoundingClientRect(), z = PAGE_ZOOM || 1, fit = Math.min(1, W / (r.width / z), H / (r.height / z));
+    if (wd) wd.textContent = said;
     if (fit < 1) ck.style.setProperty('--k', k * fit * 0.98 + 'px');
 }
 function tickClock(now) {
@@ -1057,6 +1064,7 @@ function tickClock(now) {
     };
     set('.ck-time', hour + ':' + pad(m));
     set('.ck-date', d.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'}));
+    if (c.words) set('.ck-words', timeInWords(h, m + s / 60));
     if (c.style === 'analog') {
         const secs = h * 3600 + m * 60 + s, turn = (id, deg) => {
             const e = document.getElementById(id);
@@ -1081,6 +1089,18 @@ function tickClock(now) {
         set('.fl-ampm', h < 12 ? 'AM' : 'PM');
     }
     clockTimer = setTimeout(() => tickClock(false), 1000 - d.getMilliseconds() + 5);
+}
+// "Quarter to midnight": to the nearest five minutes, twelve o'clock being noon or midnight
+const WORD_HOURS = ['midnight', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven',
+                    'noon', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'];
+const WORD_MINUTES = ['', 'five past', 'ten past', 'quarter past', 'twenty past', 'twenty-five past', 'half past',
+                      'twenty-five to', 'twenty to', 'quarter to', 'ten to', 'five to'];
+function timeInWords(h, minutes) {
+    let step = Math.round(minutes / 5);
+    if (step >= 12) { step = 0; h = (h + 1) % 24; }
+    const hour = WORD_HOURS[step > 6 ? (h + 1) % 24 : h], plain = hour === 'noon' || hour === 'midnight';
+    const words = step === 0 ? (plain ? hour : hour + ' o’clock') : WORD_MINUTES[step] + ' ' + hour;
+    return words.charAt(0).toUpperCase() + words.slice(1);
 }
 // A flip card to `next`: the top flap falls with the old number, then the bottom one lands with the
 // new. A newer change stops it where it is (card.turn), so a stale step never writes an old number.

@@ -50,7 +50,7 @@ class Base(unittest.TestCase):
                            flow_reflections=True, idle_albums=False, flow_shuffle=False, rotate=0, single_big=False, bold_text=False,
                            idle_rows=3, flow_text="below", standby="recent", clock_style="digital", clock_digital=True, clock_date=True,
                            clock_24h=False, clock_text_size=100, clock_cards="pairs", clock_accent="#ff9f0a",
-                           clock_weather=False, weather_place="", weather_units="auto",
+                           clock_weather=False, weather_place="", weather_units="auto", clock_words=False,
                            **{"wx_" + d: d in ("icon", "temp", "sky", "hilo") for d in app.WEATHER_DETAILS}, idle_text_size=100, idle_long_text="shrink", idle_artist=True, idle_album=True, idle_year=False,
                            idle_genre=False, idle_track=False, idle_length=False, idle_heard=False,
                            night="off", night_start="23:00", night_end="07:00")
@@ -1585,7 +1585,9 @@ class FlowColorsTests(Base):
         idle = c.get("/current").get_json()["idle"]
         self.assertEqual(idle["standby"], "clock")
         self.assertEqual(idle["clock"], {"style": "analog", "digital": True, "date": False, "h24": True, "size": 80,
-                                         "cards": "pairs", "accent": "#ff9f0a", "weather": False, "wx": []})
+                                         "cards": "pairs", "accent": "#ff9f0a", "weather": False, "words": False, "wx": []})
+        c.post("/settings/display", data=dict(form, clock_words="on"))
+        self.assertTrue(c.get("/current").get_json()["idle"]["clock"]["words"])
         self.assertEqual(app.recent_items(time.time()), [])            # no songs behind the clock
         self.assertTrue(idle["rev"].startswith("clock|"))               # the screen drops its songs
         self.assertIn('name="standby" value="clock" checked', c.get("/").get_data(as_text=True))
